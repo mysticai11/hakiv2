@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PEAK — Performance System & 3D Visual Architecture</title>
+<style>
+  /* ── Reset & Theme ── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:          #0A0A0D;
+    --surface:     #121216;
+    --surface-sub: #17171C;
+    --border:      rgba(255, 255, 255, 0.07);
+    --border-sub:  rgba(255, 255, 255, 0.04);
+    --accent:      #FF6A00;
+    --accent-dim:  #C44800;
+    --text:        #FFFFFF;
+    --text-2:      #A1A1AA;
+    --text-3:      #52525B;
+    --radius:      16px;
+    --radius-sm:   10px;
+    --pad:         24px;
+  }
+
+  /* ── Minimal, Sophisticated Atmospheric Background ── */
+  html, body {
+    min-height: 100%;
+    background-color: var(--bg);
+    background-image: radial-gradient(circle at 50% 0%, rgba(255, 106, 0, 0.10) 0%, rgba(10, 10, 13, 0) 55%);
+    background-repeat: no-repeat;
+    background-size: 100% 650px;
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── Layout & Generous Negative Space ── */
+  .app-wrap {
+    max-width: 460px;
+    margin: 0 auto;
+    padding: 44px 20px 100px;
+  }
+
+  /* ── Minimal Section Titles ── */
+  .section-heading {
+    font-family: 'JetBrains Mono', 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 2.5px;
+    color: var(--text-3);
+    text-transform: uppercase;
+    margin: 48px 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .section-heading::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border-sub);
+  }
+  .section-heading:first-of-type { margin-top: 0; }
+
+  /* ── Sculptural Cards (Glass Depth + Restraint) ── */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: var(--pad);
+    margin-bottom: 20px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 32px rgba(0, 0, 0, 0.55);
+    transition: border-color 0.2s ease;
+  }
+  .card:hover {
+    border-color: rgba(255, 255, 255, 0.12);
+  }
+
+  .card-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: var(--text-2);
+    text-transform: uppercase;
+    margin-bottom: 16px;
+  }
+
+  /* ── Primary Calorie Dial Component ── */
+  .dial-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .dial-center {
+    position: absolute;
+    text-align: center;
+    pointer-events: none;
+  }
+  .dial-center .value {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--text);
+    letter-spacing: 0.5px;
+    line-height: 1;
+    margin-bottom: 6px;
+  }
+  .dial-center .label {
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--text-2);
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+  }
+  .dial-center .sub {
+    font-size: 9px;
+    color: var(--text-3);
+    letter-spacing: 0.5px;
+    margin-top: 3px;
+  }
+
+  /* ── 3D Visual Gallery Grid ── */
+  .artwork-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .artwork-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 12px 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+  .artwork-caption {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    letter-spacing: 1.5px;
+    color: var(--text-2);
+    text-transform: uppercase;
+  }
+
+  /* ── Macro Gauges ── */
+  .macro-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 16px;
+  }
+  .macro-col {
+    display: flex;
+    flex-direction: column;
+  }
+  .macro-title {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    letter-spacing: 1.5px;
+    color: var(--text-2);
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  .macro-sub {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9px;
+    color: var(--text-3);
+    margin-top: 4px;
+  }
+  .prog-track {
+    height: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 2px;
+    overflow: hidden;
+    margin-top: 8px;
+  }
+  .prog-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+
+  /* ── Minimal Button ── */
+  .btn-primary {
+    width: 100%;
+    padding: 16px;
+    background: var(--accent);
+    border: none;
+    border-radius: var(--radius-sm);
+    color: #0A0A0D;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    cursor: pointer;
+    box-shadow: 0 4px 20px rgba(255, 106, 0, 0.35);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  .btn-primary:active {
+    transform: scale(0.99);
+  }
+
+  /* ── Swatches ── */
+  .swatch-group {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .swatch-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch-box {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .swatch-meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 8px;
+    color: var(--text-3);
+  }
+
+  /* ── Footer ── */
+  .app-footer {
+    margin-top: 64px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border-sub);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    color: var(--text-3);
+    letter-spacing: 1.5px;
+    text-align: center;
+    line-height: 1.8;
+  }
+</style>
+</head>
+<body>
+
+<div class="app-wrap">
+
+  <!-- ════════════════════════════════════════════════════════════
+       01. BRAND HERO: MONOLITH + SIGNATURE LOGO
+  ════════════════════════════════════════════════════════════ -->
+  <header style="text-align:center;margin-bottom:52px;padding-top:12px;">
+    <div id="hero-brand-mark" style="display:flex;justify-content:center;margin-bottom:14px;"></div>
+    <div id="hero-dot-title" style="display:flex;justify-content:center;margin-bottom:8px;"></div>
+    <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:3px;color:var(--text-3);text-transform:uppercase;">
+      TRAIN · FUEL · EVOLVE
+    </div>
+  </header>
+
+  <!-- ════════════════════════════════════════════════════════════
+       02. PRIMARY FOCUS: 3D ANATOMICAL & BIOMECHANICAL ARTWORK
+  ════════════════════════════════════════════════════════════ -->
+  <div class="section-heading">01 · 3D Biometric Visual Architecture</div>
+
+  <div class="artwork-grid">
+    <!-- Sculptural 3D Swordsman -->
+    <div class="artwork-card">
+      <div id="art-swordsman" style="width:100%;display:flex;justify-content:center;"></div>
+      <div class="artwork-caption">Sculptural Avatar</div>
+    </div>
+
+    <!-- 3D Biomechanical Incline Press -->
+    <div class="artwork-card">
+      <div id="art-barbell" style="width:100%;display:flex;justify-content:center;"></div>
+      <div class="artwork-caption">3D Incline Press</div>
+    </div>
+  </div>
+
+  <!-- Medical-Grade 3D Anatomical Body Map -->
+  <div class="card" style="margin-top:16px;display:flex;flex-direction:column;align-items:center;padding:24px 16px;">
+    <div class="card-label" style="align-self:flex-start;">3D Muscle Activation Scanner</div>
+    <div id="art-bodymap" style="width:100%;display:flex;justify-content:center;"></div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════
+       03. PERFORMANCE INSTRUMENTATION: CALORIE DIAL
+  ════════════════════════════════════════════════════════════ -->
+  <div class="section-heading">02 · Precision Metric Dial</div>
+
+  <div class="card" style="display:flex;justify-content:center;padding:32px 16px;">
+    <div class="dial-wrap">
+      <div id="primary-dial-ring" style="width:250px;height:250px;display:flex;align-items:center;justify-content:center;"></div>
+      <div class="dial-center">
+        <div class="value">1,980</div>
+        <div class="label">KCAL REMAINING</div>
+        <div class="sub">OF 3,000 GOAL</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════
+       04. VOLUMETRIC DATA VISUALIZATION: TRENDS
+  ════════════════════════════════════════════════════════════ -->
+  <div class="section-heading">03 · Performance Analytics</div>
+
+  <div class="card">
+    <div class="card-label">Discipline / Adherence % (Last 8 Weeks)</div>
+    <div id="chart-mount" style="width:100%;height:160px;"></div>
+    <div style="display:flex;justify-content:space-between;margin-top:8px;padding:0 6px;font-family:'JetBrains Mono',monospace;font-size:8.5px;color:var(--text-3);">
+      <span>SEP 7</span>
+      <span>SEP 28</span>
+      <span>OCT 19</span>
+      <span>OCT 26</span>
+    </div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════
+       05. MACRO TARGET READOUTS
+  ════════════════════════════════════════════════════════════ -->
+  <div class="section-heading">04 · Fuel Targets</div>
+
+  <div class="card">
+    <div class="macro-grid">
+      <div class="macro-col">
+        <div class="macro-title">Protein</div>
+        <div id="macro-prot"></div>
+        <div class="macro-sub">120 / 160g</div>
+        <div class="prog-track"><div class="prog-fill" style="width:75%;"></div></div>
+      </div>
+      <div class="macro-col">
+        <div class="macro-title">Carbs</div>
+        <div id="macro-carbs"></div>
+        <div class="macro-sub">240 / 320g</div>
+        <div class="prog-track"><div class="prog-fill" style="width:75%;"></div></div>
+      </div>
+      <div class="macro-col">
+        <div class="macro-title">Fats</div>
+        <div id="macro-fats"></div>
+        <div class="macro-sub">48 / 65g</div>
+        <div class="prog-track"><div class="prog-fill" style="width:74%;"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════
+       06. SELECTIVE DOT-MATRIX TYPOGRAPHY
+  ════════════════════════════════════════════════════════════ -->
+  <div class="section-heading">05 · Dot-Matrix Typography System</div>
+
+  <div class="card">
+    <div class="card-label">Numeric Readouts & Units</div>
+    <div id="type-numbers" style="display:flex;justify-content:center;margin-bottom:16px;"></div>
+    <div id="type-units" style="display:flex;justify-content:center;"></div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════
+       07. PRIMARY ACTION
+  ════════════════════════════════════════════════════════════ -->
+  <div style="margin-top:32px;">
+    <button class="btn-primary">START SESSION →</button>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════
+       08. COLOR PALETTE TOKENS
+  ════════════════════════════════════════════════════════════ -->
+  <div class="section-heading">06 · Material & Palette Tokens</div>
+
+  <div class="card">
+    <div class="swatch-group">
+      <div class="swatch-item">
+        <div class="swatch-box" style="background:#0A0A0D;"></div>
+        <span class="swatch-meta">#0A0A0D</span>
+      </div>
+      <div class="swatch-item">
+        <div class="swatch-box" style="background:#121216;"></div>
+        <span class="swatch-meta">#121216</span>
+      </div>
+      <div class="swatch-item">
+        <div class="swatch-box" style="background:#17171C;"></div>
+        <span class="swatch-meta">#17171C</span>
+      </div>
+      <div class="swatch-item">
+        <div class="swatch-box" style="background:#FF6A00;box-shadow:0 0 12px rgba(255,106,0,0.5);"></div>
+        <span class="swatch-meta" style="color:#FF6A00;">#FF6A00</span>
+      </div>
+      <div class="swatch-item">
+        <div class="swatch-box" style="background:#FFFFFF;"></div>
+        <span class="swatch-meta">#FFFFFF</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <footer class="app-footer">
+    PEAK · LUXURY PERFORMANCE SYSTEM · PRODUCTION V1.0<br>
+    <span style="color:#27272A;margin-top:4px;display:block;">MINIMAL · DIMENSIONAL · PRECISE · EXCEPTIONAL</span>
+  </footer>
+
+</div>
+
+<script type="module">
+import { T } from './js/peak/tokens.js';
+import { dotTextSVG } from './js/peak/dot-matrix.js';
+import {
+  peakBrandMarkSVG,
+  swordsmanSVG,
+  barbellPressSVG,
+  bodyMapSVG,
+  dotRingSVG,
+  trendChartSVG
+} from './js/peak/illustrations.js';
+
+// ── 01. BRAND HERO ────────────────────────────────────────────────────────
+document.getElementById('hero-brand-mark').innerHTML = peakBrandMarkSVG(56);
+document.getElementById('hero-dot-title').innerHTML  = dotTextSVG('PEAK', 'XXL', {
+  color: '#FF6A00', glow: true
+});
+
+// ── 02. 3D VISUALIZATIONS ────────────────────────────────────────────────
+document.getElementById('art-swordsman').innerHTML = swordsmanSVG(180, 240);
+document.getElementById('art-barbell').innerHTML   = barbellPressSVG(200, 160);
+document.getElementById('art-bodymap').innerHTML   = bodyMapSVG(220, 250, ['chest', 'back']);
+
+// ── 03. METRIC DIAL ──────────────────────────────────────────────────────
+document.getElementById('primary-dial-ring').innerHTML = dotRingSVG(240, 0.66, { dotR: 2.8, count: 68 });
+
+// ── 04. TREND CHART ──────────────────────────────────────────────────────
+document.getElementById('chart-mount').innerHTML = trendChartSVG(420, 150);
+
+// ── 05. FUEL READOUTS ────────────────────────────────────────────────────
+document.getElementById('macro-prot').innerHTML  = dotTextSVG('120', 'MD', { color: '#FF6A00' });
+document.getElementById('macro-carbs').innerHTML = dotTextSVG('240', 'MD', { color: '#FF6A00' });
+document.getElementById('macro-fats').innerHTML  = dotTextSVG('48', 'MD', { color: '#FF6A00' });
+
+// ── 06. TYPOGRAPHY ───────────────────────────────────────────────────────
+document.getElementById('type-numbers').innerHTML = dotTextSVG('0123456789', 'MD', {
+  color: '#FF6A00', bgColor: '#1A1A1E'
+});
+document.getElementById('type-units').innerHTML = dotTextSVG('KG · KCAL · BPM · RIR', 'XS', {
+  color: '#FFF1D6'
+});
+
+console.log('[PEAK] Premium Product Upgrade successfully rendered');
+</script>
+</body>
+</html>

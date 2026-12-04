@@ -1,0 +1,51 @@
+name: Build HAKI Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Android APK (HAKI v1.0 Beta)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Keystore Signing Secrets Safety Check
+        run: |
+          if [ "${{ github.event_name }}" = "release" ] || [ "${{ env.REQUIRE_SIGNING }}" = "true" ]; then
+            if [ -z "${{ secrets.KEYSTORE_BASE64 }}" ] || [ -z "${{ secrets.KEY_PASSWORD }}" ]; then
+              echo "CRITICAL: Keystore signing secrets are missing or empty. Never silently fall back to debug key."
+              exit 1
+            fi
+          fi
+
+      - name: Install, Build, and Sync Capacitor
+        run: npm ci && npm run build && npx cap sync android
+
+      - name: Compile Android APK
+        run: |
+          cd android
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HAKI-v1.0-beta
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

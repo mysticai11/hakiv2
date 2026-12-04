@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="viewport" id="haki-viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <link rel="preload" as="font" href="/fonts/instrument-sans-latin-var.woff2" type="font/woff2" crossorigin />
+  <link rel="preload" as="font" href="/fonts/jetbrains-mono-latin-var.woff2" type="font/woff2" crossorigin />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#050608" />
+  <meta name="color-scheme" content="dark light" />
+  <title>HAKI</title>
+  <style>
+    html, body, #root { height: 100%; height: 100dvh; background-color: #050608; }
+    html.theme-light, html.theme-light body, html.theme-light #root { background-color: #E3E5EA; }
+    .haki-preboot {
+      height: 100%;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      font-family: 'Instrument Sans', 'Instrument Fallback', system-ui, -apple-system, sans-serif;
+    }
+    .haki-preboot-mark { display: flex; flex-direction: column; align-items: center; transform: translateY(-16px); }
+    .haki-preboot-word { margin-top: 20px; font-size: 19px; font-weight: 600; letter-spacing: 0.26em; padding-left: 0.26em; color: #ECECEF; line-height: 1; }
+    .haki-preboot-dot { margin-top: 12px; width: 32px; height: 2px; border-radius: 999px; background: #FF5533; }
+    .haki-preboot-plate { fill: #8E939E; }
+    .haki-preboot-pillar { fill: #ECECEF; }
+    .haki-preboot-bar { fill: #FF5533; }
+    html.theme-light .haki-preboot-word { color: #141418; }
+    html.theme-light .haki-preboot-dot { background: #C42E10; }
+    html.theme-light .haki-preboot-plate { fill: #585D68; }
+    html.theme-light .haki-preboot-pillar { fill: #141418; }
+    html.theme-light .haki-preboot-bar { fill: #C42E10; }
+  </style>
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem('haki_preferences');
+        var prefs = raw ? JSON.parse(raw) : {};
+        var theme = prefs.theme || localStorage.getItem('haki_theme') || 'dark';
+        var isLight = theme === 'light';
+        var root = document.documentElement;
+        root.dataset.skin = 'instrument';
+        root.classList.toggle('theme-light', isLight);
+        root.classList.toggle('theme-dark', !isLight);
+        var bg = isLight ? '#E3E5EA' : '#050608';
+        root.style.backgroundColor = bg;
+        root.style.colorScheme = isLight ? 'light' : 'dark';
+        var metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', bg);
+      } catch (e) {
+        document.documentElement.style.backgroundColor = '#050608';
+      }
+    })();
+  </script>
+</head>
+
+<body class="antialiased select-none overscroll-none">
+  <div id="root">
+    <div class="haki-preboot" aria-hidden="true">
+      <div class="haki-preboot-mark">
+        <svg viewBox="0 0 64 64" width="80" height="80" fill="none" aria-hidden="true">
+          <rect x="5" y="19" width="5" height="26" rx="2" class="haki-preboot-plate" />
+          <rect x="13" y="10" width="10" height="44" rx="2.5" class="haki-preboot-pillar" />
+          <rect x="25" y="28" width="14" height="8" rx="2" class="haki-preboot-bar" />
+          <rect x="41" y="10" width="10" height="44" rx="2.5" class="haki-preboot-pillar" />
+          <rect x="54" y="19" width="5" height="26" rx="2" class="haki-preboot-plate" />
+        </svg>
+        <span class="haki-preboot-word">HAKI</span>
+        <span class="haki-preboot-dot"></span>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
+</html>

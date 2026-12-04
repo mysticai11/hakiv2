@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_hydration_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:background="@drawable/widget_chassis_dark">
+
+    <!-- WATER row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:padding="10dp"
+        android:background="@drawable/widget_well_dark">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="WATER"
+            android:textColor="#8A8A96"
+            android:textSize="8sp"
+            android:letterSpacing="0.12"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="2dp">
+
+            <TextView
+                android:id="@+id/tv_hydration_value"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="2,250 ml"
+                android:textColor="#F5F4F0"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_add_water_250"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="+250"
+                android:textColor="#070709"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:background="@drawable/widget_pill_cta_dark" />
+        </LinearLayout>
+
+        <!-- Water progress -->
+        <ProgressBar
+            android:id="@+id/view_water_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="6dp"
+            android:max="100"
+            android:progress="75"
+            android:progressTint="#FF4524"
+            android:progressBackgroundTint="#1E1F2A" />
+
+        <TextView
+            android:id="@+id/tv_hydration_goal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="of 3,000 ml"
+            android:textColor="#8A8A96"
+            android:textSize="9sp" />
+    </LinearLayout>
+
+    <!-- STEPS row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical"
+        android:padding="10dp"
+        android:background="@drawable/widget_well_dark">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="STEPS"
+            android:textColor="#8A8A96"
+            android:textSize="8sp"
+            android:letterSpacing="0.12"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="2dp">
+
+            <TextView
+                android:id="@+id/tv_steps_value"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="8,420"
+                android:textColor="#F5F4F0"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_steps_goal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="/ 10k"
+                android:textColor="#8A8A96"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- Steps progress -->
+        <ProgressBar
+            android:id="@+id/view_steps_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="6dp"
+            android:max="100"
+            android:progress="84"
+            android:progressTint="#FF4524"
+            android:progressBackgroundTint="#1E1F2A" />
+    </LinearLayout>
+</LinearLayout>

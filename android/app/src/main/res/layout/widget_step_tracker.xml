@@ -1,0 +1,120 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_step_tracker_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:background="@drawable/widget_chassis_dark">
+
+    <!-- Kicker + delta badge -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="BODY WEIGHT"
+            android:textColor="#8A8A96"
+            android:textSize="8sp"
+            android:letterSpacing="0.12"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_weight_delta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="&#x25BC; 0.3 kg"
+            android:textColor="#34D399"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:background="@drawable/widget_well_dark" />
+    </LinearLayout>
+
+    <!-- Hero weight number -->
+    <TextView
+        android:id="@+id/tv_step_count"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="78.4"
+        android:textColor="#F5F4F0"
+        android:textSize="36sp"
+        android:textStyle="bold"
+        android:letterSpacing="-0.02" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="kg"
+        android:textColor="#8A8A96"
+        android:textSize="12sp"
+        android:layout_marginTop="-4dp" />
+
+    <!-- Days tracked sub-line -->
+    <TextView
+        android:id="@+id/tv_step_goal"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="Logged 7 days in a row"
+        android:textColor="#8A8A96"
+        android:textSize="10sp" />
+
+    <!-- 3-keycap quick actions -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="10dp">
+
+        <TextView
+            android:id="@+id/btn_weight_log"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:text="LOG"
+            android:textColor="#070709"
+            android:textSize="9sp"
+            android:letterSpacing="0.06"
+            android:textStyle="bold"
+            android:gravity="center"
+            android:background="@drawable/widget_pill_cta_dark" />
+
+        <TextView
+            android:id="@+id/btn_weight_trend"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:text="TREND"
+            android:textColor="#F5F4F0"
+            android:textSize="9sp"
+            android:letterSpacing="0.06"
+            android:textStyle="bold"
+            android:gravity="center"
+            android:background="@drawable/widget_keycap_dark" />
+
+        <TextView
+            android:id="@+id/btn_weight_history"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:text="HISTORY"
+            android:textColor="#F5F4F0"
+            android:textSize="9sp"
+            android:letterSpacing="0.06"
+            android:textStyle="bold"
+            android:gravity="center"
+            android:background="@drawable/widget_keycap_dark" />
+    </LinearLayout>
+</LinearLayout>

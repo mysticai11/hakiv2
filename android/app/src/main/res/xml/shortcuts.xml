@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="start_workout"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_start_workout_short"
+        android:shortcutLongLabel="@string/shortcut_start_workout_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.mysticai.haki"
+            android:targetClass="com.mysticai.haki.MainActivity"
+            android:data="haki://workout" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="log_weight"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_log_weight_short"
+        android:shortcutLongLabel="@string/shortcut_log_weight_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.mysticai.haki"
+            android:targetClass="com.mysticai.haki.MainActivity"
+            android:data="haki://weight" />
+    </shortcut>
+</shortcuts>

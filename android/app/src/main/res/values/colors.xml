@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#050608</color>
+    <color name="colorPrimaryDark">#050608</color>
+    <color name="colorAccent">#FF5533</color>
+    <color name="windowBackground">#050608</color>
+    <color name="colorWarmCream">#E3E5EA</color>
+</resources>

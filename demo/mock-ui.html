@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PEAK — Tactical Biometric HUD (3-Screen System)</title>
+<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
+
+  :root {
+    --bg-void: #070605;
+    --surface: #0F0F0F;
+    --card: #141416;
+    --card-elevated: #1A1A1E;
+    --border: #242428;
+    --border-highlight: rgba(255, 106, 0, 0.4);
+    --primary: #FF6A00;
+    --primary-glow: rgba(255, 106, 0, 0.35);
+    --primary-dim: #993F00;
+    --text-primary: #EDEDED;
+    --text-muted: #847C74;
+    --text-dim: #45403B;
+    --success: #32D74B;
+    --alert: #FF3B30;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    background-color: var(--bg-void);
+    color: var(--text-primary);
+    font-family: 'JetBrains Mono', monospace;
+    -webkit-font-smoothing: antialiased;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* Dot Grid Atmosphere */
+  .bg-tactical-grid {
+    background-color: #070605;
+    background-image: 
+      radial-gradient(circle at 50% 0%, rgba(255, 106, 0, 0.12) 0%, transparent 65%),
+      linear-gradient(rgba(255, 106, 0, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 106, 0, 0.03) 1px, transparent 1px);
+    background-size: 100% 100%, 28px 28px, 28px 28px;
+    background-position: center top;
+  }
+
+  /* Phone Bezel Frame */
+  .phone-frame {
+    width: 390px;
+    min-height: 844px;
+    background: #0A0A0C;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 44px;
+    box-shadow: 
+      0 0 0 10px #121214,
+      0 0 0 12px rgba(255, 106, 0, 0.18),
+      0 24px 64px rgba(0, 0, 0, 0.85);
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    margin: 0 auto;
+  }
+
+  /* Glow Filters & Text Shimmer */
+  .text-glow {
+    text-shadow: 0 0 12px rgba(255, 106, 0, 0.65), 0 0 24px rgba(255, 106, 0, 0.3);
+  }
+  .box-glow {
+    box-shadow: 0 0 20px rgba(255, 106, 0, 0.35), inset 0 0 12px rgba(255, 106, 0, 0.15);
+  }
+  .btn-pill-glow {
+    background: #141416;
+    border: 1.5px solid #FF6A00;
+    color: #EDEDED;
+    box-shadow: 0 0 18px rgba(255, 106, 0, 0.45);
+    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .btn-pill-glow:hover {
+    background: rgba(255, 106, 0, 0.15);
+    box-shadow: 0 0 28px rgba(255, 106, 0, 0.65);
+    transform: translateY(-1px);
+  }
+  .btn-pill-glow:active {
+    transform: scale(0.98);
+  }
+
+  .btn-solid-orange {
+    background: #FF6A00;
+    color: #070605;
+    font-weight: 800;
+    box-shadow: 0 0 24px rgba(255, 106, 0, 0.55);
+    transition: all 0.2s ease;
+  }
+  .btn-solid-orange:hover {
+    background: #FF7B1A;
+    box-shadow: 0 0 34px rgba(255, 106, 0, 0.75);
+    transform: translateY(-1px);
+  }
+
+  /* Custom scrollbar */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #26262B; border-radius: 2px; }
+
+  /* Dot Matrix Glyph simulation */
+  .dot-font {
+    font-family: 'JetBrains Mono', monospace;
+    letter-spacing: 2px;
+    font-weight: 700;
+  }
+
+  /* Pulse animation */
+  @keyframes phosphor-pulse {
+    0%, 100% { opacity: 0.85; filter: drop-shadow(0 0 4px #FF6A00); }
+    50% { opacity: 1; filter: drop-shadow(0 0 10px #FF6A00); }
+  }
+  .animate-phosphor {
+    animation: phosphor-pulse 3s infinite ease-in-out;
+  }
+</style>
+</head>
+<body class="bg-tactical-grid min-h-screen text-[var(--text-primary)] p-4 md:p-8">
+
+  <!-- ══════════════════════════════════════════════════════════════
+       GLOBAL TOP BAR & SCREEN CONTROLLER
+  ══════════════════════════════════════════════════════════════ -->
+  <header class="max-w-6xl mx-auto mb-8 flex flex-col md:flex-row items-center justify-between gap-4 border-b border-[#222226] pb-6">
+    <div class="flex items-center gap-3">
+      <!-- Monolith Logo -->
+      <svg width="34" height="34" viewBox="0 0 44 44" fill="none">
+        <polygon points="22,4 40,38 4,38" stroke="#FF6A00" stroke-width="2.5" fill="rgba(255,106,0,0.12)" filter="drop-shadow(0 0 8px #FF6A00)"/>
+        <line x1="22" y1="12" x2="22" y2="34" stroke="#FF6A00" stroke-width="2"/>
+        <line x1="14" y1="28" x2="30" y2="28" stroke="#FF6A00" stroke-width="1.5" stroke-dasharray="2 2"/>
+      </svg>
+      <div>
+        <div class="text-sm font-extrabold tracking-[3px] text-[#EDEDED] flex items-center gap-2">
+          PEAK <span class="text-[10px] px-2 py-0.5 rounded bg-[#1F1F24] border border-[#33333A] text-[#FF6A00]">V1.0 HUD</span>
+        </div>
+        <div class="text-[10px] text-[#847C74] tracking-widest uppercase">TRAIN · FUEL · EVOLVE</div>
+      </div>
+    </div>
+
+    <!-- Screen Switcher Pills -->
+    <div class="flex flex-wrap items-center gap-1.5 p-1.5 bg-[#101014] border border-[#24242A] rounded-full shadow-inner">
+      <button onclick="setMode('screen1')" id="nav-btn-screen1" class="px-4 py-2 rounded-full text-xs font-semibold tracking-wider transition-all duration-200 bg-[#FF6A00] text-[#070605] shadow-[0_0_14px_rgba(255,106,0,0.4)]">
+        01 HOME HUD
+      </button>
+      <button onclick="setMode('screen2')" id="nav-btn-screen2" class="px-4 py-2 rounded-full text-xs font-semibold tracking-wider transition-all duration-200 text-[#847C74] hover:text-white">
+        02 WORKOUT PLAN (W1)
+      </button>
+      <button onclick="setMode('screen3')" id="nav-btn-screen3" class="px-4 py-2 rounded-full text-xs font-semibold tracking-wider transition-all duration-200 text-[#847C74] hover:text-white">
+        03 ACTIVE SET LOGGER (W2)
+      </button>
+      <button onclick="setMode('all')" id="nav-btn-all" class="px-4 py-2 rounded-full text-xs font-semibold tracking-wider transition-all duration-200 text-[#847C74] hover:text-[#FF6A00] hidden lg:inline-flex items-center gap-1">
+        <span>☷</span> 3-SCREEN MULTI-VIEW
+      </button>
+    </div>
+  </header>
+
+  <!-- ══════════════════════════════════════════════════════════════
+       MAIN DISPLAY CONTAINER (Responsive Single or Multi-View)
+  ══════════════════════════════════════════════════════════════ -->
+  <main id="screens-container" class="max-w-7xl mx-auto flex flex-wrap justify-center items-start gap-8 pb-16">
+
+    <!-- ────────────────────────────────────────────────────────────
+         SCREEN 1: HOME HUD DASHBOARD (Cards 01, 02, 03, 05, 08)
+    ──────────────────────────────────────────────────────────── -->
+    <div id="screen-home" class="phone-frame screen-card">
+      <!-- Status Bar -->
+      <div class="h-10 px-6 flex items-center justify-between text-[11px] text-[#A1A1AA] pt-2 z-10">
+        <span class="font-bold tracking-wider text-white">09:41</span>
+        <div class="flex items-center gap-2">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3c-4.97 0-9 4.03-9 9 0 2.12.74 4.07 1.97 5.61L12 22l7.03-4.39C20.26 16.07 21 14.12 21 12c0-4.97-4.03-9-9-9z"/></svg>
+          <div class="w-4 h-2.5 border border-[#A1A1AA] rounded-sm p-0.5 flex items-center"><div class="h-full w-2.5 bg-white rounded-2xs"></div></div>
+        </div>
+      </div>
+
+      <!-- Scrollable Content -->
+      <div class="flex-1 overflow-y-auto px-4 pb-24 pt-2 space-y-4">
+        
+        <!-- Header -->
+        <div class="flex items-center justify-between border-b border-[#202024] pb-3">
+          <div>
+            <div class="text-[9px] text-[#847C74] tracking-[2px] uppercase">OPERATING SYSTEM V1.0</div>
+            <div class="text-base font-extrabold tracking-widest text-white flex items-center gap-2">
+              PEAK <span class="w-1.5 h-1.5 rounded-full bg-[#FF6A00] animate-pulse"></span>
+            </div>
+          </div>
+          <!-- Avatar Icon -->
+          <div class="w-9 h-9 rounded-full bg-[#18181C] border border-[#FF6A00] flex items-center justify-center shadow-[0_0_10px_rgba(255,106,0,0.3)]">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FF6A00" stroke-width="1.8">
+              <circle cx="12" cy="7" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/><path d="M19 8l3-3m-3 0l3 3"/>
+            </svg>
+          </div>
+        </div>
+
+        <!-- CARD 01: TODAY'S SESSION -->
+        <div class="bg-[#121215] border border-[#232328] rounded-2xl p-4 relative overflow-hidden group hover:border-[#383842] transition-colors">
+          <div class="absolute -top-10 -right-10 w-32 h-32 bg-[#FF6A00] opacity-5 rounded-full blur-2xl pointer-events-none"></div>
+          <div class="flex justify-between items-center mb-2">
+            <span class="text-[9.5px] font-bold tracking-[2px] text-[#847C74] uppercase">01 · TODAY'S TRAINING</span>
+            <span class="text-[10px] text-[#32D74B] bg-[#32D74B]/10 px-2 py-0.5 rounded border border-[#32D74B]/20 font-semibold">ON SCHEDULE</span>
+          </div>
+
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <div class="text-lg font-bold tracking-wider text-white">CHEST &amp; BACK A</div>
+              <div class="text-[11px] text-[#847C74] mt-1 space-x-2">
+                <span>5 Exercises</span> · <span>~45 min</span> · <span class="text-[#FF6A00]">Hypertrophy</span>
+              </div>
+            </div>
+            <!-- Mini Muscle Scan -->
+            <div class="w-16 h-16 bg-[#18181D] rounded-xl border border-[#2A2A32] flex items-center justify-center p-1">
+              <svg width="48" height="48" viewBox="0 0 60 60">
+                <!-- Head & Shoulders Silhouette -->
+                <circle cx="30" cy="14" r="7" fill="#2E2E36"/>
+                <path d="M16 32 C16 23 44 23 44 32 L40 50 L20 50 Z" fill="#222228"/>
+                <!-- Glowing Pectorals -->
+                <path d="M21 27 C24 27 28 30 29 33 C25 35 22 34 21 32 Z" fill="#FF6A00" filter="drop-shadow(0 0 4px #FF6A00)"/>
+                <path d="M39 27 C36 27 32 30 31 33 C35 35 38 34 39 32 Z" fill="#FF6A00" filter="drop-shadow(0 0 4px #FF6A00)"/>
+              </svg>
+            </div>
+          </div>
+
+          <button onclick="setMode('screen2')" class="w-full mt-3.5 py-2.5 rounded-xl bg-[#1B1B20] hover:bg-[#24242C] border border-[#2E2E38] text-[11px] font-bold text-[#EDEDED] tracking-widest flex items-center justify-center gap-2 transition-all">
+            VIEW SESSION PLAN <span class="text-[#FF6A00]">→</span>
+          </button>
+        </div>
+
+        <!-- CARD 02: CALORIE TARGET (Circular Meter) -->
+        <div class="bg-[#121215] border border-[#232328] rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <div class="text-[9.5px] font-bold tracking-[2px] text-[#847C74] uppercase mb-1">02 · CALORIE BALANCE</div>
+            <div class="text-2xl font-black text-white tracking-wide">1,980</div>
+            <div class="text-[10px] text-[#847C74] tracking-wider uppercase mt-0.5">KCAL REMAINING</div>
+            <div class="text-[9px] text-[#4E4A45] mt-1">Goal: 3,000 kcal · Burn: 2,420</div>
+          </div>
+
+          <!-- Circular SVG Gauge -->
+          <div class="relative w-24 h-24 flex items-center justify-center">
+            <svg class="w-24 h-24 transform -rotate-90" viewBox="0 0 100 100">
+              <circle cx="50" cy="50" r="40" stroke="#1E1E24" stroke-width="7" fill="transparent" stroke-dasharray="4 6" stroke-linecap="round"/>
+              <circle cx="50" cy="50" r="40" stroke="#FF6A00" stroke-width="7" fill="transparent" stroke-dasharray="165 260" stroke-linecap="round" filter="drop-shadow(0 0 6px #FF6A00)"/>
+            </svg>
+            <div class="absolute text-[11px] font-bold text-white">66%</div>
+          </div>
+        </div>
+
+        <!-- CARD 03: MACRONUTRIENT BARS -->
+        <div class="bg-[#121215] border border-[#232328] rounded-2xl p-4">
+          <div class="text-[9.5px] font-bold tracking-[2px] text-[#847C74] uppercase mb-3">03 · MACRONUTRIENT TARGETS</div>
+          <div class="grid grid-cols-3 gap-3 text-center">
+            <!-- Protein -->
+            <div class="p-2 rounded-xl bg-[#17171C] border border-[#23232A]">
+              <div class="text-[9px] text-[#847C74] uppercase tracking-wider">Protein</div>
+              <div class="text-sm font-bold text-white mt-0.5">120<span class="text-[9px] text-[#847C74]">/160g</span></div>
+              <div class="w-full bg-[#24242C] h-1.5 rounded-full mt-2 overflow-hidden">
+                <div class="bg-[#FF6A00] h-full w-[75%] rounded-full shadow-[0_0_6px_#FF6A00]"></div>
+              </div>
+            </div>
+            <!-- Carbs -->
+            <div class="p-2 rounded-xl bg-[#17171C] border border-[#23232A]">
+              <div class="text-[9px] text-[#847C74] uppercase tracking-wider">Carbs</div>
+              <div class="text-sm font-bold text-white mt-0.5">240<span class="text-[9px] text-[#847C74]">/320g</span></div>
+              <div class="w-full bg-[#24242C] h-1.5 rounded-full mt-2 overflow-hidden">
+                <div class="bg-[#FF6A00] h-full w-[75%] rounded-full shadow-[0_0_6px_#FF6A00]"></div>
+              </div>
+            </div>
+            <!-- Fats -->
+            <div class="p-2 rounded-xl bg-[#17171C] border border-[#23232A]">
+              <div class="text-[9px] text-[#847C74] uppercase tracking-wider">Fats</div>
+              <div class="text-sm font-bold text-white mt-0.5">48<span class="text-[9px] text-[#847C74]">/65g</span></div>
+              <div class="w-full bg-[#24242C] h-1.5 rounded-full mt-2 overflow-hidden">
+                <div class="bg-[#FF6A00] h-full w-[74%] rounded-full shadow-[0_0_6px_#FF6A00]"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CARD 05 & 08: PROGRESS SPARKLINE & WEEK STRIP -->
+        <div class="bg-[#121215] border border-[#232328] rounded-2xl p-4">
+          <div class="flex justify-between items-center mb-2">
+            <span class="text-[9.5px] font-bold tracking-[2px] text-[#847C74] uppercase">05 · 8-WEEK WEIGHT TREND</span>
+            <span class="text-[11px] font-bold text-[#32D74B]">80.0 kg (-0.8)</span>
+          </div>
+
+          <!-- Trend SVG Line Chart -->
+          <div class="w-full h-20 relative my-1">
+            <svg class="w-full h-full" viewBox="0 0 320 80" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#FF6A00" stop-opacity="0.35"/>
+                  <stop offset="100%" stop-color="#FF6A00" stop-opacity="0.0"/>
+                </linearGradient>
+              </defs>
+              <path d="M0,25 Q40,30 80,38 T160,45 T240,55 T320,62 L320,80 L0,80 Z" fill="url(#chartGrad)"/>
+              <path d="M0,25 Q40,30 80,38 T160,45 T240,55 T320,62" fill="none" stroke="#FF6A00" stroke-width="2.5" filter="drop-shadow(0 0 6px #FF6A00)"/>
+              <circle cx="320" cy="62" r="3.5" fill="#FFFFFF" stroke="#FF6A00" stroke-width="2"/>
+            </svg>
+          </div>
+
+          <!-- Week Strip -->
+          <div class="pt-3 border-t border-[#1C1C22] flex items-center justify-between">
+            <span class="text-[9px] text-[#847C74] uppercase tracking-wider">Week 2/12:</span>
+            <div class="flex items-center gap-1.5">
+              <span class="w-6 h-6 rounded-md bg-[#FF6A00]/20 text-[#FF6A00] border border-[#FF6A00]/50 text-[10px] font-bold flex items-center justify-center">M</span>
+              <span class="w-6 h-6 rounded-md bg-[#FF6A00] text-[#070605] text-[10px] font-black flex items-center justify-center shadow-[0_0_8px_#FF6A00]">T</span>
+              <span class="w-6 h-6 rounded-md bg-[#18181D] text-[#847C74] text-[10px] flex items-center justify-center">W</span>
+              <span class="w-6 h-6 rounded-md bg-[#18181D] text-[#847C74] text-[10px] flex items-center justify-center">T</span>
+              <span class="w-6 h-6 rounded-md bg-[#18181D] text-[#847C74] text-[10px] flex items-center justify-center">F</span>
+              <span class="w-6 h-6 rounded-md bg-[#18181D] text-[#847C74] text-[10px] flex items-center justify-center">S</span>
+              <span class="w-6 h-6 rounded-md bg-[#18181D] text-[#444] text-[10px] flex items-center justify-center">S</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- QUICK ACTIONS ROW -->
+        <div class="grid grid-cols-3 gap-2 pt-1">
+          <button class="py-2.5 rounded-xl bg-[#141418] border border-[#26262E] text-[10px] font-semibold text-[#A29A90] hover:text-white hover:border-[#FF6A00] transition-colors flex flex-col items-center gap-1">
+            <span class="text-xs">⚖</span> + Log Weight
+          </button>
+          <button class="py-2.5 rounded-xl bg-[#141418] border border-[#26262E] text-[10px] font-semibold text-[#A29A90] hover:text-white hover:border-[#FF6A00] transition-colors flex flex-col items-center gap-1">
+            <span class="text-xs">🥗</span> + Log Food
+          </button>
+          <button class="py-2.5 rounded-xl bg-[#141418] border border-[#26262E] text-[10px] font-semibold text-[#A29A90] hover:text-white hover:border-[#FF6A00] transition-colors flex flex-col items-center gap-1">
+            <span class="text-xs">💊</span> Supplements
+          </button>
+        </div>
+
+      </div>
+
+      <!-- 5-Tab Bottom HUD Bar -->
+      <nav class="absolute bottom-0 inset-x-0 h-16 bg-[#0E0E12]/90 backdrop-blur-md border-t border-[#1F1F26] flex items-center justify-around px-2 z-20">
+        <button class="flex flex-col items-center gap-1 text-[#FF6A00] font-bold text-[9px] relative py-1 px-3">
+          <span class="text-sm">⌂</span>
+          <span>HOME</span>
+          <div class="absolute -bottom-1 w-5 h-0.5 bg-[#FF6A00] rounded-full shadow-[0_0_8px_#FF6A00]"></div>
+        </button>
+        <button onclick="setMode('screen2')" class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">🏋️</span>
+          <span>WORKOUT</span>
+        </button>
+        <button class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">🥗</span>
+          <span>NUTRITION</span>
+        </button>
+        <button class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">📈</span>
+          <span>PROGRESS</span>
+        </button>
+        <button class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">👤</span>
+          <span>PROFILE</span>
+        </button>
+      </nav>
+    </div>
+
+
+    <!-- ────────────────────────────────────────────────────────────
+         SCREEN 2: WORKOUT PLAN / TODAY (W1)
+    ──────────────────────────────────────────────────────────── -->
+    <div id="screen-plan" class="phone-frame screen-card">
+      <!-- Status Bar -->
+      <div class="h-10 px-6 flex items-center justify-between text-[11px] text-[#A1A1AA] pt-2 z-10">
+        <span class="font-bold tracking-wider text-white">09:41</span>
+        <div class="flex items-center gap-2">
+          <span class="text-[10px] text-[#FF6A00] font-bold">W2·D2</span>
+          <div class="w-4 h-2.5 border border-[#A1A1AA] rounded-sm p-0.5 flex items-center"><div class="h-full w-2.5 bg-white rounded-2xs"></div></div>
+        </div>
+      </div>
+
+      <!-- Scrollable Plan Content -->
+      <div class="flex-1 overflow-y-auto px-4 pb-28 pt-1 space-y-4">
+        
+        <!-- Top Nav & Subtabs -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-2">
+              <button onclick="setMode('screen1')" class="text-white hover:text-[#FF6A00] transition-colors p-1">←</button>
+              <div class="text-base font-extrabold tracking-widest text-white flex items-center gap-2">
+                TRAIN <span class="text-[10px] text-[#847C74] font-normal tracking-wider">/ ENGINE</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-3 text-sm text-[#847C74]">
+              <button class="hover:text-white">📅</button>
+              <button class="hover:text-white">⚙</button>
+              <button class="hover:text-white">···</button>
+            </div>
+          </div>
+
+          <!-- Subtabs -->
+          <div class="flex items-center gap-4 border-b border-[#202026] pb-2 text-[11px] tracking-wider font-semibold">
+            <span class="text-[#FF6A00] flex items-center gap-1.5 pb-1 relative">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#FF6A00]"></span> PLAN
+              <div class="absolute -bottom-2 inset-x-0 h-0.5 bg-[#FF6A00]"></div>
+            </span>
+            <span class="text-[#847C74] hover:text-white cursor-pointer">TODAY</span>
+            <span class="text-[#847C74] hover:text-white cursor-pointer">PROGRAM</span>
+            <span class="text-[#847C74] hover:text-white cursor-pointer">HISTORY</span>
+          </div>
+        </div>
+
+        <!-- Active Program Banner -->
+        <div class="bg-[#121216] border border-[#222228] rounded-xl px-4 py-2.5 flex items-center justify-between">
+          <div>
+            <div class="text-[9px] text-[#847C74] tracking-widest uppercase">ACTIVE PROGRAM</div>
+            <div class="text-xs font-bold text-white tracking-wider">HYPERTHROPHY</div>
+          </div>
+          <div class="text-right">
+            <div class="text-[9px] text-[#847C74] tracking-widest">WEEK 2 / 12</div>
+            <div class="text-[11px] font-bold text-[#FF6A00]">17% COMPLETE</div>
+          </div>
+        </div>
+
+        <!-- 01 TODAY'S SESSION HERO CARD (With Volumetric Body Scan) -->
+        <div class="bg-[#141418] border border-[#272730] rounded-2xl p-4">
+          <div class="flex justify-between items-center mb-1">
+            <span class="text-[9.5px] font-bold tracking-[2px] text-[#847C74] uppercase">01 · TODAY'S SESSION</span>
+            <span class="text-[9.5px] text-[#FF6A00] tracking-widest">[ TARGET RIR 1–2 ]</span>
+          </div>
+          <div class="text-xl font-black text-white tracking-wide">CHEST &amp; BACK A</div>
+          <div class="text-[11px] text-[#847C74] mt-0.5 mb-3">5 EXERCISES · ~45 MIN · HYPERTHROPHY</div>
+
+          <!-- High-Fidelity Dual Anatomical Body Scanner (Front & Back) -->
+          <div class="bg-[#0B0B0E] border border-[#1E1E24] rounded-xl p-3 flex items-center justify-around relative overflow-hidden">
+            <div class="absolute top-2 left-2 text-[8px] text-[#FF6A00] tracking-widest uppercase flex items-center gap-1">
+              <span class="w-1 h-1 rounded-full bg-[#FF6A00] animate-ping"></span> 3D MUSCLE RECONSTRUCTION
+            </div>
+
+            <!-- Front Silhouette -->
+            <div class="flex flex-col items-center">
+              <svg width="105" height="150" viewBox="0 0 100 140">
+                <!-- Outer glow mesh -->
+                <circle cx="50" cy="22" r="10" fill="#1C1C22" stroke="#2E2E38" stroke-width="1.5"/>
+                <!-- Neck & Traps -->
+                <path d="M43 32 L57 32 L64 40 L36 40 Z" fill="#24242C"/>
+                <!-- Torso Outline -->
+                <path d="M30 40 L70 40 L65 75 L50 90 L35 75 Z" fill="#16161B" stroke="#2C2C36" stroke-width="1.2"/>
+                <!-- Glowing Pectorals (Primary Muscle Group) -->
+                <path d="M34 44 C42 43 49 48 49 56 C40 59 34 56 32 50 Z" fill="#FF6A00" filter="drop-shadow(0 0 8px #FF6A00)"/>
+                <path d="M66 44 C58 43 51 48 51 56 C60 59 66 56 68 50 Z" fill="#FF6A00" filter="drop-shadow(0 0 8px #FF6A00)"/>
+                <!-- Abdominal Core Lines -->
+                <line x1="50" y1="58" x2="50" y2="82" stroke="#383844" stroke-width="1.5"/>
+                <line x1="42" y1="66" x2="58" y2="66" stroke="#383844" stroke-width="1.2"/>
+                <line x1="43" y1="74" x2="57" y2="74" stroke="#383844" stroke-width="1.2"/>
+                <!-- Arms / Delts -->
+                <path d="M28 41 C24 45 22 55 20 65 L26 67 L31 46 Z" fill="#202028"/>
+                <path d="M72 41 C76 45 78 55 80 65 L74 67 L69 46 Z" fill="#202028"/>
+                <!-- Legs -->
+                <path d="M35 88 L47 88 L45 130 L37 130 Z" fill="#1C1C24"/>
+                <path d="M53 88 L65 88 L63 130 L55 130 Z" fill="#1C1C24"/>
+              </svg>
+              <span class="text-[9px] text-[#A29A90] font-semibold mt-1">ANTERIOR (CHEST)</span>
+            </div>
+
+            <!-- Divider line -->
+            <div class="h-28 w-[1px] bg-[#1E1E26]"></div>
+
+            <!-- Back Silhouette -->
+            <div class="flex flex-col items-center">
+              <svg width="105" height="150" viewBox="0 0 100 140">
+                <circle cx="50" cy="22" r="10" fill="#1C1C22" stroke="#2E2E38" stroke-width="1.5"/>
+                <!-- Upper Back & Traps (Glowing Orange) -->
+                <path d="M36 40 L64 40 L50 62 Z" fill="#FF6A00" filter="drop-shadow(0 0 8px #FF6A00)"/>
+                <!-- Lats (Wings) Glowing Orange -->
+                <path d="M31 45 C38 52 42 66 45 76 L36 72 Z" fill="#FF7B1A" filter="drop-shadow(0 0 5px #FF6A00)"/>
+                <path d="M69 45 C62 52 58 66 55 76 L64 72 Z" fill="#FF7B1A" filter="drop-shadow(0 0 5px #FF6A00)"/>
+                <!-- Lower back & Glutes -->
+                <path d="M36 77 L64 77 L60 92 L40 92 Z" fill="#22222A"/>
+                <!-- Legs Posterior -->
+                <path d="M35 92 L48 92 L46 130 L38 130 Z" fill="#1C1C24"/>
+                <path d="M52 92 L65 92 L62 130 L54 130 Z" fill="#1C1C24"/>
+              </svg>
+              <span class="text-[9px] text-[#A29A90] font-semibold mt-1">POSTERIOR (LATS)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 02 EXERCISE LIST (Interactive Rows) -->
+        <div class="bg-[#121216] border border-[#222228] rounded-2xl p-4 space-y-2.5">
+          <div class="flex justify-between items-center mb-1">
+            <span class="text-[9.5px] font-bold tracking-[2px] text-[#847C74] uppercase">02 · EXERCISE PRESCRIPTION</span>
+            <span class="text-[10px] text-[#EDEDED] font-mono">5 MOVES</span>
+          </div>
+
+          <!-- Exercise Item 01 (Active) -->
+          <div onclick="setMode('screen3')" class="p-3 bg-[#1A1A20] border-l-4 border-l-[#FF6A00] border-t border-r border-b border-[#282832] rounded-xl flex items-center justify-between cursor-pointer hover:border-[#FF6A00] transition-all group">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold text-[#FF6A00]">01</span>
+                <span class="text-xs font-bold text-white group-hover:text-[#FF6A00] transition-colors">INCLINE BARBELL PRESS</span>
+              </div>
+              <div class="text-[10px] text-[#847C74] mt-1 space-x-2">
+                <span class="text-white font-semibold">3 sets</span> · <span>8–12 reps</span> · <span class="text-[#FF6A00]">RIR 2</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] px-2 py-0.5 rounded bg-[#FF6A00]/10 text-[#FF6A00] font-bold">READY</span>
+              <span class="text-white font-bold text-sm">→</span>
+            </div>
+          </div>
+
+          <!-- Exercise Item 02 -->
+          <div class="p-3 bg-[#15151A] border border-[#202026] rounded-xl flex items-center justify-between hover:border-[#33333E] transition-all">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold text-[#847C74]">02</span>
+                <span class="text-xs font-semibold text-[#D1D1D6]">CHEST-SUPPORTED ROW</span>
+              </div>
+              <div class="text-[10px] text-[#847C74] mt-1">3 sets · 8–12 reps · RIR 2</div>
+            </div>
+            <span class="text-xs text-[#555]">→</span>
+          </div>
+
+          <!-- Exercise Item 03 -->
+          <div class="p-3 bg-[#15151A] border border-[#202026] rounded-xl flex items-center justify-between hover:border-[#33333E] transition-all">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold text-[#847C74]">03</span>
+                <span class="text-xs font-semibold text-[#D1D1D6]">PEC DECK FLY</span>
+              </div>
+              <div class="text-[10px] text-[#847C74] mt-1">2 sets · 12–15 reps · RIR 1</div>
+            </div>
+            <span class="text-xs text-[#555]">→</span>
+          </div>
+
+          <!-- Exercise Item 04 -->
+          <div class="p-3 bg-[#15151A] border border-[#202026] rounded-xl flex items-center justify-between hover:border-[#33333E] transition-all">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold text-[#847C74]">04</span>
+                <span class="text-xs font-semibold text-[#D1D1D6]">LAT PULLDOWN (CLOSE GRIP)</span>
+              </div>
+              <div class="text-[10px] text-[#847C74] mt-1">3 sets · 8–12 reps · RIR 2</div>
+            </div>
+            <span class="text-xs text-[#555]">→</span>
+          </div>
+
+          <!-- Exercise Item 05 -->
+          <div class="p-3 bg-[#15151A] border border-[#202026] rounded-xl flex items-center justify-between hover:border-[#33333E] transition-all">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold text-[#847C74]">05</span>
+                <span class="text-xs font-semibold text-[#D1D1D6]">SEATED CHEST PRESS</span>
+              </div>
+              <div class="text-[10px] text-[#847C74] mt-1">2 sets · 10–12 reps · RIR 1</div>
+            </div>
+            <span class="text-xs text-[#555]">→</span>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Sticky Start Workout Button -->
+      <div class="absolute bottom-16 inset-x-0 p-4 bg-gradient-to-t from-[#0A0A0C] via-[#0A0A0C] to-transparent z-10">
+        <button onclick="setMode('screen3')" class="w-full py-3.5 rounded-full btn-solid-orange text-xs tracking-[2px] flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(255,106,0,0.6)]">
+          <span>▶</span> START WORKOUT
+        </button>
+      </div>
+
+      <!-- Bottom Nav -->
+      <nav class="absolute bottom-0 inset-x-0 h-16 bg-[#0E0E12]/95 backdrop-blur-md border-t border-[#1F1F26] flex items-center justify-around px-2 z-20">
+        <button onclick="setMode('screen1')" class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">⌂</span>
+          <span>HOME</span>
+        </button>
+        <button class="flex flex-col items-center gap-1 text-[#FF6A00] font-bold text-[9px] relative py-1 px-3">
+          <span class="text-sm">🏋️</span>
+          <span>WORKOUT</span>
+          <div class="absolute -bottom-1 w-5 h-0.5 bg-[#FF6A00] rounded-full shadow-[0_0_8px_#FF6A00]"></div>
+        </button>
+        <button class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">🥗</span>
+          <span>NUTRITION</span>
+        </button>
+        <button class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">📈</span>
+          <span>PROGRESS</span>
+        </button>
+      </nav>
+    </div>
+
+
+    <!-- ────────────────────────────────────────────────────────────
+         SCREEN 3: ACTIVE LIVE SET LOGGER (W2)
+    ──────────────────────────────────────────────────────────── -->
+    <div id="screen-logger" class="phone-frame screen-card">
+      <!-- Status Bar -->
+      <div class="h-10 px-6 flex items-center justify-between text-[11px] text-[#A1A1AA] pt-2 z-10">
+        <span class="font-bold tracking-wider text-white">09:41</span>
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-[#32D74B] animate-ping"></span>
+          <span class="text-[9px] text-[#32D74B] font-bold">LIVE LOGGING</span>
+        </div>
+      </div>
+
+      <!-- Main Logger Container -->
+      <div class="flex-1 overflow-y-auto px-4 pb-24 pt-1 space-y-3.5">
+        
+        <!-- Header -->
+        <div class="flex items-center justify-between">
+          <button onclick="setMode('screen2')" class="text-white hover:text-[#FF6A00] flex items-center gap-1 text-xs font-bold tracking-wider">
+            <span>←</span> TRAIN
+          </button>
+          <div class="flex items-center gap-2">
+            <span class="text-[10px] text-[#847C74]">EXERCISE 1 OF 5</span>
+            <button class="text-xs text-[#847C74] hover:text-white px-1">⛶</button>
+          </div>
+        </div>
+
+        <!-- Exercise Banner Card -->
+        <div class="bg-[#131317] border border-[#24242E] rounded-xl p-3 flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <div class="w-1.5 h-7 bg-[#FF6A00] rounded-full shadow-[0_0_8px_#FF6A00]"></div>
+            <div>
+              <div class="text-xs font-black tracking-wide text-white">INCLINE BARBELL PRESS</div>
+              <div class="text-[10px] text-[#847C74]">Chest · Clavicular Head · Compound</div>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full bg-[#1F1F28] border border-[#30303D] text-[11px] font-extrabold text-[#FF6A00]" id="current-set-label">
+            SET 1 / 3
+          </span>
+        </div>
+
+        <!-- 3D Biomechanical Wireframe: Incline Bench Presser -->
+        <div class="bg-[#0C0C0F] border border-[#202028] rounded-2xl p-3 flex flex-col items-center justify-center relative overflow-hidden">
+          <div class="absolute top-2 right-3 text-[8px] text-[#847C74] tracking-widest uppercase">
+            3D VOLUMETRIC RIG
+          </div>
+
+          <svg width="250" height="135" viewBox="0 0 280 150">
+            <!-- Incline Bench Structure (30 degrees) -->
+            <line x1="60" y1="130" x2="220" y2="130" stroke="#25252E" stroke-width="4" stroke-linecap="round"/>
+            <line x1="80" y1="130" x2="160" y2="60" stroke="#383844" stroke-width="5" stroke-linecap="round"/>
+            <line x1="160" y1="60" x2="190" y2="130" stroke="#25252E" stroke-width="4"/>
+            <!-- Seat pad -->
+            <line x1="70" y1="110" x2="105" y2="125" stroke="#484856" stroke-width="6" stroke-linecap="round"/>
+            <!-- Incline Back Pad -->
+            <line x1="95" y1="118" x2="175" y2="52" stroke="#FF6A00" stroke-opacity="0.3" stroke-width="8" stroke-linecap="round"/>
+
+            <!-- Lifter Body Wireframe -->
+            <!-- Torso on Bench -->
+            <line x1="105" y1="112" x2="165" y2="62" stroke="#A1A1AA" stroke-width="7" stroke-linecap="round"/>
+            <!-- Head -->
+            <circle cx="178" cy="50" r="10" fill="#2A2A34" stroke="#A1A1AA" stroke-width="1.5"/>
+            <!-- Glowing Active Muscle Group: Upper Chest -->
+            <ellipse cx="148" cy="74" rx="9" ry="6" transform="rotate(-38 148 74)" fill="#FF6A00" filter="drop-shadow(0 0 8px #FF6A00)"/>
+
+            <!-- Arms pressing upward -->
+            <polyline points="152,72 165,42 162,18" stroke="#D1D1D6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline points="144,78 155,48 152,24" stroke="#888894" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+            <!-- Barbell & Olympic Weight Plates -->
+            <line x1="110" y1="12" x2="210" y2="28" stroke="#FFFFFF" stroke-width="3" filter="drop-shadow(0 0 4px #FFFFFF)"/>
+            <!-- Left Plate -->
+            <rect x="122" y="0" width="6" height="32" rx="2" fill="#FF6A00" filter="drop-shadow(0 0 6px #FF6A00)"/>
+            <!-- Right Plate -->
+            <rect x="192" y="12" width="6" height="32" rx="2" fill="#FF6A00" filter="drop-shadow(0 0 6px #FF6A00)"/>
+          </svg>
+
+          <!-- Real-Time Phase Cue -->
+          <div class="mt-1 flex items-center gap-2">
+            <span class="text-[9px] px-2 py-0.5 rounded bg-[#FF6A00]/15 text-[#FF6A00] font-bold tracking-widest border border-[#FF6A00]/30 animate-pulse">
+              PHASE: CONCENTRIC PRESS
+            </span>
+            <span class="text-[9px] text-[#847C74]">Tempo 2-0-1-0</span>
+          </div>
+        </div>
+
+        <!-- 3 TACTILE GYM STEPPERS (Weight, Reps, RIR) -->
+        <div class="bg-[#121215] border border-[#24242C] rounded-2xl p-4 space-y-3">
+          
+          <!-- Stepper 1: Weight -->
+          <div class="flex items-center justify-between">
+            <div class="w-24">
+              <div class="text-[9px] text-[#847C74] uppercase tracking-wider font-bold">LOAD</div>
+              <div class="text-[11px] text-white">WEIGHT (KG)</div>
+            </div>
+            <div class="flex items-center gap-3">
+              <button onclick="adjustVal('weight', -2.5)" class="w-10 h-10 rounded-full bg-[#1A1A20] hover:bg-[#25252E] border border-[#2E2E38] text-lg font-bold text-white flex items-center justify-center active:scale-95 transition-all">-</button>
+              <span class="w-16 text-center text-xl font-black text-white tabular-nums tracking-wide" id="val-weight">60.0</span>
+              <button onclick="adjustVal('weight', 2.5)" class="w-10 h-10 rounded-full bg-[#1A1A20] hover:bg-[#25252E] border border-[#2E2E38] text-lg font-bold text-[#FF6A00] flex items-center justify-center active:scale-95 transition-all">+</button>
+            </div>
+          </div>
+
+          <div class="h-[1px] bg-[#1E1E26]"></div>
+
+          <!-- Stepper 2: Reps -->
+          <div class="flex items-center justify-between">
+            <div class="w-24">
+              <div class="text-[9px] text-[#847C74] uppercase tracking-wider font-bold">VOLUME</div>
+              <div class="text-[11px] text-white">REPS</div>
+            </div>
+            <div class="flex items-center gap-3">
+              <button onclick="adjustVal('reps', -1)" class="w-10 h-10 rounded-full bg-[#1A1A20] hover:bg-[#25252E] border border-[#2E2E38] text-lg font-bold text-white flex items-center justify-center active:scale-95 transition-all">-</button>
+              <span class="w-16 text-center text-xl font-black text-white tabular-nums tracking-wide" id="val-reps">10</span>
+              <button onclick="adjustVal('reps', 1)" class="w-10 h-10 rounded-full bg-[#1A1A20] hover:bg-[#25252E] border border-[#2E2E38] text-lg font-bold text-[#FF6A00] flex items-center justify-center active:scale-95 transition-all">+</button>
+            </div>
+          </div>
+
+          <div class="h-[1px] bg-[#1E1E26]"></div>
+
+          <!-- Stepper 3: RIR -->
+          <div class="flex items-center justify-between">
+            <div class="w-24">
+              <div class="text-[9px] text-[#847C74] uppercase tracking-wider font-bold">EFFORT</div>
+              <div class="text-[11px] text-white">RIR (RESERVE)</div>
+            </div>
+            <div class="flex items-center gap-3">
+              <button onclick="adjustVal('rir', -1)" class="w-10 h-10 rounded-full bg-[#1A1A20] hover:bg-[#25252E] border border-[#2E2E38] text-lg font-bold text-white flex items-center justify-center active:scale-95 transition-all">-</button>
+              <span class="w-16 text-center text-xl font-black text-white tabular-nums tracking-wide text-[#FF6A00]" id="val-rir">2</span>
+              <button onclick="adjustVal('rir', 1)" class="w-10 h-10 rounded-full bg-[#1A1A20] hover:bg-[#25252E] border border-[#2E2E38] text-lg font-bold text-[#FF6A00] flex items-center justify-center active:scale-95 transition-all">+</button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- REST TIMER DOCK -->
+        <div class="bg-[#101014] border border-[#262630] rounded-2xl p-3.5 flex items-center justify-between">
+          <div>
+            <div class="text-[9px] text-[#847C74] uppercase tracking-wider font-bold flex items-center gap-1.5">
+              <span>⏱</span> REST TIMER
+            </div>
+            <div class="text-xl font-black text-white tracking-widest mt-0.5" id="rest-timer-display">
+              01:30
+            </div>
+          </div>
+
+          <!-- Progress bar & +30s -->
+          <div class="flex items-center gap-3">
+            <div class="w-24 bg-[#1E1E26] h-2 rounded-full overflow-hidden">
+              <div class="bg-[#FF6A00] h-full w-[65%] rounded-full shadow-[0_0_8px_#FF6A00]" id="rest-progress-bar"></div>
+            </div>
+            <button onclick="addRestTime(30)" class="px-2.5 py-1.5 rounded-lg bg-[#1D1D24] hover:bg-[#2A2A34] border border-[#33333F] text-[10px] font-bold text-[#FF6A00] active:scale-95 transition-all">
+              +30s
+            </button>
+          </div>
+        </div>
+
+        <!-- PRIMARY SET COMPLETION BUTTONS -->
+        <div class="space-y-2 pt-1">
+          <button onclick="completeCurrentSet()" id="complete-btn" class="w-full py-3.5 rounded-full btn-pill-glow text-xs font-bold tracking-[2px] flex items-center justify-center gap-2">
+            <span>✓</span> COMPLETE SET
+          </button>
+          <button onclick="skipCurrentSet()" class="w-full py-1.5 text-center text-[10px] font-bold tracking-widest text-[#847C74] hover:text-white transition-colors">
+            SKIP SET
+          </button>
+        </div>
+
+      </div>
+
+      <!-- Bottom Nav Bar -->
+      <nav class="absolute bottom-0 inset-x-0 h-16 bg-[#0E0E12]/95 backdrop-blur-md border-t border-[#1F1F26] flex items-center justify-around px-2 z-20">
+        <button onclick="setMode('screen1')" class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">⌂</span>
+          <span>HOME</span>
+        </button>
+        <button class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">🥗</span>
+          <span>NUTRITION</span>
+        </button>
+        <button class="flex flex-col items-center gap-1 text-[#FF6A00] font-bold text-[9px] relative py-1 px-3">
+          <span class="text-sm">🏋️</span>
+          <span>WORKOUT</span>
+          <div class="absolute -bottom-1 w-5 h-0.5 bg-[#FF6A00] rounded-full shadow-[0_0_8px_#FF6A00]"></div>
+        </button>
+        <button class="flex flex-col items-center gap-1 text-[#847C74] hover:text-white text-[9px] py-1 px-3">
+          <span class="text-sm">📈</span>
+          <span>PROGRESS</span>
+        </button>
+      </nav>
+    </div>
+
+  </main>
+
+  <!-- ══════════════════════════════════════════════════════════════
+       INTERACTIVE JAVASCRIPT LOGIC
+  ══════════════════════════════════════════════════════════════ -->
+  <script>
+    // State
+    let currentSet = 1;
+    const maxSets = 3;
+    let weight = 60.0;
+    let reps = 10;
+    let rir = 2;
+    let restSeconds = 90;
+    let timerInterval = null;
+
+    // View Modes: 'screen1' (Home), 'screen2' (Plan), 'screen3' (Logger), 'all' (Multi-view)
+    function setMode(mode) {
+      const s1 = document.getElementById('screen-home');
+      const s2 = document.getElementById('screen-plan');
+      const s3 = document.getElementById('screen-logger');
+
+      // Update button styling
+      ['screen1', 'screen2', 'screen3', 'all'].forEach(m => {
+        const btn = document.getElementById('nav-btn-' + m);
+        if (!btn) return;
+        if (m === mode) {
+          btn.className = "px-4 py-2 rounded-full text-xs font-semibold tracking-wider transition-all duration-200 bg-[#FF6A00] text-[#070605] shadow-[0_0_14px_rgba(255,106,0,0.4)]";
+        } else {
+          btn.className = "px-4 py-2 rounded-full text-xs font-semibold tracking-wider transition-all duration-200 text-[#847C74] hover:text-white";
+        }
+      });
+
+      if (mode === 'all') {
+        s1.style.display = 'flex';
+        s2.style.display = 'flex';
+        s3.style.display = 'flex';
+      } else if (mode === 'screen1') {
+        s1.style.display = 'flex';
+        s2.style.display = 'none';
+        s3.style.display = 'none';
+      } else if (mode === 'screen2') {
+        s1.style.display = 'none';
+        s2.style.display = 'flex';
+        s3.style.display = 'none';
+      } else if (mode === 'screen3') {
+        s1.style.display = 'none';
+        s2.style.display = 'none';
+        s3.style.display = 'flex';
+      }
+    }
+
+    // Stepper adjusters
+    function adjustVal(type, delta) {
+      if (type === 'weight') {
+        weight = Math.max(0, Number((weight + delta).toFixed(1)));
+        document.getElementById('val-weight').innerText = weight.toFixed(1);
+      } else if (type === 'reps') {
+        reps = Math.max(1, reps + delta);
+        document.getElementById('val-reps').innerText = reps;
+      } else if (type === 'rir') {
+        rir = Math.max(0, Math.min(5, rir + delta));
+        document.getElementById('val-rir').innerText = rir;
+      }
+    }
+
+    // Rest timer logic
+    function startTimer() {
+      if (timerInterval) clearInterval(timerInterval);
+      timerInterval = setInterval(() => {
+        if (restSeconds > 0) {
+          restSeconds--;
+          updateTimerDisplay();
+        } else {
+          clearInterval(timerInterval);
+        }
+      }, 1000);
+    }
+
+    function addRestTime(seconds) {
+      restSeconds += seconds;
+      updateTimerDisplay();
+    }
+
+    function updateTimerDisplay() {
+      const mins = Math.floor(restSeconds / 60);
+      const secs = restSeconds % 60;
+      document.getElementById('rest-timer-display').innerText = 
+        `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      
+      const pct = Math.min(100, (restSeconds / 90) * 100);
+      document.getElementById('rest-progress-bar').style.width = pct + '%';
+    }
+
+    // Complete set action
+    function completeCurrentSet() {
+      const btn = document.getElementById('complete-btn');
+      btn.innerHTML = `<span class="text-[#32D74B]">✓</span> LOGGED TO SQLite`;
+      btn.style.borderColor = '#32D74B';
+      btn.style.boxShadow = '0 0 20px rgba(50, 215, 75, 0.4)';
+
+      setTimeout(() => {
+        if (currentSet < maxSets) {
+          currentSet++;
+          document.getElementById('current-set-label').innerText = `SET ${currentSet} / ${maxSets}`;
+          restSeconds = 90;
+          startTimer();
+          btn.innerHTML = `<span>✓</span> COMPLETE SET`;
+          btn.style.borderColor = '#FF6A00';
+          btn.style.boxShadow = '0 0 18px rgba(255, 106, 0, 0.45)';
+        } else {
+          alert('Workout Exercise Complete! Double Progression Rule Qualified.');
+          setMode('screen2');
+        }
+      }, 700);
+    }
+
+    function skipCurrentSet() {
+      if (confirm('Skip this set?')) {
+        if (currentSet < maxSets) {
+          currentSet++;
+          document.getElementById('current-set-label').innerText = `SET ${currentSet} / ${maxSets}`;
+        }
+      }
+    }
+
+    // Initialize timer on load
+    startTimer();
+  </script>
+</body>
+</html>

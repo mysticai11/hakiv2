@@ -1,0 +1,5 @@
+/* PEAK Design System — placeholder, full build coming */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: #0F0F0F; color: #EDEDED; font-family: monospace; }
+#peak-loading { display: grid; place-items: center; height: 100dvh; color: #FF6A00; font-size: 32px; letter-spacing: 8px; }
+

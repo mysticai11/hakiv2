@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_calorie_macro_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:background="@drawable/widget_chassis_dark">
+
+    <!-- Kicker row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="KCAL"
+            android:textColor="#8A8A96"
+            android:textSize="9sp"
+            android:letterSpacing="0.12"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/tv_calorie_remaining_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="LEFT"
+            android:textColor="#FF4524"
+            android:textSize="8sp"
+            android:letterSpacing="0.08"
+            android:textStyle="bold"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:background="@drawable/widget_pill_ember" />
+    </LinearLayout>
+
+    <!-- Hero calorie number -->
+    <TextView
+        android:id="@+id/tv_calorie_total"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="1,850"
+        android:textColor="#F5F4F0"
+        android:textSize="30sp"
+        android:textStyle="bold"
+        android:letterSpacing="-0.02" />
+
+    <!-- Calorie target sub-line -->
+    <TextView
+        android:id="@+id/tv_calorie_target"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="of 2,400 kcal"
+        android:textColor="#8A8A96"
+        android:textSize="10sp" />
+
+    <!-- Progress bar track -->
+    <ProgressBar
+        android:id="@+id/view_calorie_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="8dp"
+        android:max="100"
+        android:progress="77"
+        android:progressTint="#FF4524"
+        android:progressBackgroundTint="#1E1F2A" />
+
+    <!-- Macro trio -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:padding="6dp"
+            android:background="@drawable/widget_well_dark">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="P"
+                android:textColor="#FF4524"
+                android:textSize="8sp"
+                android:letterSpacing="0.08"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/tv_macro_p"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="145g"
+                android:textColor="#F5F4F0"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
+            android:orientation="vertical"
+            android:padding="6dp"
+            android:background="@drawable/widget_well_dark">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="C"
+                android:textColor="#60A5FA"
+                android:textSize="8sp"
+                android:letterSpacing="0.08"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/tv_macro_c"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="210g"
+                android:textColor="#F5F4F0"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:padding="6dp"
+            android:background="@drawable/widget_well_dark">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="F"
+                android:textColor="#F59E0B"
+                android:textSize="8sp"
+                android:letterSpacing="0.08"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/tv_macro_f"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="55g"
+                android:textColor="#F5F4F0"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- + LOG pill -->
+    <TextView
+        android:id="@+id/btn_log_food"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="+ LOG FOOD"
+        android:textColor="#070709"
+        android:textSize="10sp"
+        android:letterSpacing="0.08"
+        android:textStyle="bold"
+        android:gravity="center"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:background="@drawable/widget_pill_cta_dark" />
+</LinearLayout>
