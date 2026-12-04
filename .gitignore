@@ -39,7 +39,10 @@ android/.gradle/
 android/build/
 android/app/build/
 android/capacitor-cordova-android-plugins/build/
-!android/app/haki-beta.keystore
+# Expo CNG native build outputs
+.expo/
+/android
+/ios
 audit-screenshots/
 scratch/
 

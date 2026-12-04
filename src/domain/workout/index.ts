@@ -1,0 +1,254 @@
+/**
+ * HAKIV2 Pure Workout Session Operations — 100% Pure TypeScript
+ * Warmup ramps, duration snapping, session creation, set duplication, and finalization.
+ */
+
+import { computeE1RM, getExerciseHistorySeries, isWorkingSet } from '../analytics';
+import { getExerciseById } from '../exercises/catalog';
+import { computeSessionDurationMinutes } from '../timers';
+import type {
+  ActiveSession,
+  ExerciseDefinition,
+  ProgramDay,
+  TrainingProgram,
+  WorkoutExercise,
+  WorkoutRecord,
+  WorkoutSet,
+} from '../types';
+
+/**
+ * +5 minute snapping for Finish Workout sheet:
+ * 1 -> 5 -> 10 -> 15 -> 20 ...
+ */
+export function snapDurationPlus5(currentMinutes: number): number {
+  const safe = Math.max(1, Math.floor(Number.isFinite(currentMinutes) ? currentMinutes : 1));
+  if (safe < 5) return 5;
+  return Math.floor(safe / 5) * 5 + 5;
+}
+
+/**
+ * -5 minute snapping clamped strictly at floor 1 min:
+ * 15 -> 10 -> 5 -> 1 -> 1 ...
+ */
+export function snapDurationMinus5(currentMinutes: number): number {
+  const safe = Math.max(1, Math.floor(Number.isFinite(currentMinutes) ? currentMinutes : 1));
+  const next = safe % 5 === 0 ? safe - 5 : Math.floor(safe / 5) * 5;
+  return Math.max(1, next);
+}
+
+export function isShortSessionDuration(durationMinutes: number): boolean {
+  return durationMinutes < 10;
+}
+
+/**
+ * Generates a 3-step warmup ramp (50% · 70% · 90% of working weight) snapped to `incrementKg`.
+ */
+export function buildWarmupRampSets(
+  workingWeightKg: number,
+  incrementKg = 2.5,
+  idPrefix = 'wu'
+): WorkoutSet[] {
+  const safeWork = Math.max(0, workingWeightKg);
+  const step = Math.max(0.5, incrementKg);
+  const stages = [
+    { pct: 0.5, reps: 8 },
+    { pct: 0.7, reps: 5 },
+    { pct: 0.9, reps: 2 },
+  ] as const;
+
+  return stages.map((stage, idx) => {
+    const raw = safeWork * stage.pct;
+    const snapped =
+      safeWork > 0 ? Math.max(step, Math.round(raw / step) * step) : null;
+    const exactSnapped = snapped !== null ? Math.round(snapped * 100) / 100 : null;
+    return {
+      id: `${idPrefix}_${idx + 1}`,
+      setNumber: idx + 1,
+      weightKg: exactSnapped,
+      plannedWeightKg: exactSnapped,
+      reps: stage.reps,
+      plannedReps: stage.reps,
+      setType: 'warmup',
+      isCompleted: false,
+      rir: null,
+      effortSelected: false,
+      isPR: false,
+      completedAtMs: null,
+    };
+  });
+}
+
+export function renumberSets(sets: readonly WorkoutSet[]): WorkoutSet[] {
+  return sets.map((s, idx) => ({ ...s, setNumber: idx + 1 }));
+}
+
+export function getPreviousExerciseSets(
+  workouts: readonly WorkoutRecord[],
+  exerciseId: string,
+  customExercises: readonly ExerciseDefinition[] = []
+): readonly WorkoutSet[] {
+  const history = getExerciseHistorySeries(workouts, exerciseId, customExercises);
+  if (history.length === 0) return [];
+  return history[history.length - 1]!.sets;
+}
+
+export function createActiveSessionFromProgramDay(params: {
+  readonly sessionId: string;
+  readonly profileId: string;
+  readonly dateKey: string;
+  readonly nowMs: number;
+  readonly program: TrainingProgram | null;
+  readonly day: ProgramDay;
+  readonly workouts: readonly WorkoutRecord[];
+  readonly customExercises?: readonly ExerciseDefinition[];
+  readonly isExtra?: boolean;
+}): ActiveSession {
+  const custom = params.customExercises ?? [];
+
+  const exercises: WorkoutExercise[] = params.day.lifts.map((lift, exIdx) => {
+    const cat = getExerciseById(lift.exerciseId, custom);
+    const prevSets = getPreviousExerciseSets(params.workouts, lift.exerciseId, custom);
+    const setCount = Math.max(1, lift.sets || cat?.sets || 3);
+
+    const sets: WorkoutSet[] = Array.from({ length: setCount }, (_, sIdx) => {
+      const prev = prevSets[sIdx] ?? prevSets[prevSets.length - 1] ?? null;
+      return {
+        id: `${params.sessionId}_e${exIdx}_s${sIdx + 1}`,
+        setNumber: sIdx + 1,
+        weightKg: prev?.weightKg ?? null,
+        reps: prev?.reps ?? lift.repMin,
+        plannedWeightKg: prev?.weightKg ?? null,
+        plannedReps: prev?.reps ?? lift.repMin,
+        setType: 'working',
+        isCompleted: false,
+        rir: null,
+        effortSelected: false,
+        isPR: false,
+        completedAtMs: null,
+      };
+    });
+
+    return {
+      id: `${params.sessionId}_e${exIdx}`,
+      exerciseId: lift.exerciseId,
+      name: cat?.name ?? lift.exerciseId,
+      primaryMuscle: cat?.primaryMuscle ?? 'other',
+      secondaryMuscle: cat?.secondaryMuscle ?? null,
+      equipment: cat?.equipment ?? 'barbell',
+      bodyweight: Boolean(cat?.bodyweight),
+      targetSets: setCount,
+      targetReps: `${lift.repMin}-${lift.repMax}`,
+      restSeconds: lift.restSec || cat?.rest || 90,
+      incrementKg: lift.increment ?? undefined,
+      supersetGroupId: null,
+      cue: lift.cue ?? cat?.cue,
+      sets,
+    };
+  });
+
+  return {
+    id: params.sessionId,
+    profileId: params.profileId,
+    name: params.day.title,
+    dateKey: params.dateKey,
+    programId: params.program?.id ?? null,
+    programDayId: params.day.id,
+    isExtra: Boolean(params.isExtra),
+    startedAtMs: params.nowMs,
+    isPaused: false,
+    pausedAtMs: null,
+    accumulatedPausedMs: 0,
+    exercises,
+  };
+}
+
+export function createEmptyActiveSession(params: {
+  readonly sessionId: string;
+  readonly profileId: string;
+  readonly dateKey: string;
+  readonly nowMs: number;
+  readonly name?: string;
+}): ActiveSession {
+  return {
+    id: params.sessionId,
+    profileId: params.profileId,
+    name: params.name ?? 'Custom Workout',
+    dateKey: params.dateKey,
+    programId: null,
+    programDayId: null,
+    isExtra: true,
+    startedAtMs: params.nowMs,
+    isPaused: false,
+    pausedAtMs: null,
+    accumulatedPausedMs: 0,
+    exercises: [],
+  };
+}
+
+export function finalizeActiveSessionToWorkout(params: {
+  readonly session: ActiveSession;
+  readonly nowMs: number;
+  readonly overrideDurationMinutes?: number;
+  readonly notes?: string;
+  readonly priorWorkouts: readonly WorkoutRecord[];
+  readonly customExercises?: readonly ExerciseDefinition[];
+}): { readonly workout: WorkoutRecord; readonly prCount: number } {
+  const custom = params.customExercises ?? [];
+  const durationMinutes = Math.max(
+    1,
+    Math.round(
+      params.overrideDurationMinutes ??
+        computeSessionDurationMinutes(params.session, params.nowMs)
+    )
+  );
+
+  let prCount = 0;
+
+  const finalizedExercises: WorkoutExercise[] = params.session.exercises
+    .map((ex) => {
+      const history = getExerciseHistorySeries(params.priorWorkouts, ex.exerciseId, custom);
+      let priorBestE1rm = 0;
+      for (const h of history) {
+        if (h.bestE1rmKg !== null && h.bestE1rmKg > priorBestE1rm) {
+          priorBestE1rm = h.bestE1rmKg;
+        }
+      }
+
+      const completedSets = ex.sets
+        .filter((s) => s.isCompleted)
+        .map((s) => {
+          let isPR = false;
+          if (isWorkingSet(s)) {
+            const e1rm = computeE1RM(s.weightKg, s.reps);
+            if (e1rm !== null && priorBestE1rm > 0 && e1rm > priorBestE1rm) {
+              isPR = true;
+              priorBestE1rm = e1rm;
+              prCount += 1;
+            }
+          }
+          return { ...s, isPR };
+        });
+
+      return {
+        ...ex,
+        sets: renumberSets(completedSets),
+      };
+    })
+    .filter((ex) => ex.sets.length > 0);
+
+  const workout: WorkoutRecord = {
+    id: params.session.id,
+    profileId: params.session.profileId,
+    dateKey: params.session.dateKey,
+    name: params.session.name,
+    programId: params.session.programId ?? null,
+    programDayId: params.session.programDayId ?? null,
+    startTime: new Date(params.session.startedAtMs).toISOString(),
+    endTime: new Date(params.nowMs).toISOString(),
+    durationMinutes,
+    notes: params.notes ?? params.session.notes,
+    exercises: finalizedExercises,
+  };
+
+  return { workout, prCount };
+}
