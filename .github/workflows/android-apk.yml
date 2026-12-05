@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build-release-apk:
     name: Assemble Release APK (Hermes V1 + R8)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     steps:
@@ -89,6 +89,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease \
             -PreactNativeArchitectures=${{ inputs.architectures || 'arm64-v8a' }} \
+            --max-workers=2 \
             --no-daemon \
             --stacktrace
 
