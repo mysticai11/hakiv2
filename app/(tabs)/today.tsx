@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
@@ -10,24 +10,26 @@ import {
   computeWeeklySplitStreak,
   getIsoWeekStartKey,
 } from '../../src/domain/analytics';
-import { CANONICAL_MUSCLE_ORDER } from '../../domain/exercises/catalog';
+import { CANONICAL_MUSCLE_ORDER } from '../../src/domain/exercises/catalog';
 import {
   formatBodyweight,
   formatBodyweightDelta,
   formatDateShort,
   formatMuscleLabel,
   formatTonnage,
-} from '../../domain/formatters';
-import { getScheduledDaysPerWeek, getTrainingDayForDate } from '../../domain/program';
-import { haptics } from '../../native/haptics';
-import type { MainTabParamList, RootStackParamList } from '../../navigation/types';
-import { useActiveSessionStore } from '../../state/activeSessionStore';
-import { usePreferencesStore } from '../../state/preferencesStore';
-import { useTheme } from '../../theme/ThemeProvider';
-import { LiveSessionClock } from '../../ui/clocks/LiveSessionClock';
-import { Button } from '../../ui/primitives/Button';
-import { ScreenStateFrame } from '../../ui/primitives/ChartLowData';
-import { StatStrip, type StatStripItem } from '../../ui/primitives/StatStrip';
+} from '../../src/domain/formatters';
+import { getProgramTrainingDaysCount } from '../../src/domain/program';
+import { haptics } from '../../src/native/haptics';
+import type { MainTabParamList, RootStackParamList } from '../../src/navigation/types';
+import { useActiveSessionStore } from '../../src/state/activeSessionStore';
+import { usePreferencesStore } from '../../src/state/preferencesStore';
+import { useTheme } from '../../src/theme/ThemeProvider';
+import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
+import { OnboardingFlow } from '../../src/ui/onboarding/OnboardingFlow';
+import { Button } from '../../src/ui/primitives/Button';
+import { ScreenStateFrame } from '../../src/ui/primitives/ChartLowData';
+import { StatStrip, type StatStripItem } from '../../src/ui/primitives/StatStrip';
+import { ProfileSheet } from '../../src/ui/profile/ProfileSheet';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Today'>,
@@ -60,9 +62,10 @@ export function TodayScreen({ navigation }: Props): React.JSX.Element {
   const hydrate = useActiveSessionStore((s) => s.hydrate);
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
   const unit = usePreferencesStore((s) => s.unit);
+  const [profileSheetVisible, setProfileSheetVisible] = useState(false);
 
   const todayKey = useMemo(() => getTodayDateKey(), []);
-  const workouts = profile?.workouts ?? [];
+  const workouts = useMemo(() => profile?.workouts ?? [], [profile?.workouts]);
   const activeProgram = profile?.program ?? null;
 
   const targetDaysPerWeek = useMemo(
@@ -189,30 +192,84 @@ export function TodayScreen({ navigation }: Props): React.JSX.Element {
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
-          {/* Editorial Date & Greeting Header */}
-          <View style={styles.header}>
-            <Text
-              style={[
-                styles.dateLabel,
-                {
-                  color: tokens.color.text.muted,
-                  fontFamily: tokens.typography.family.mono,
-                },
-              ]}
-            >
-              {formatDateShort(todayKey).toUpperCase()}
-            </Text>
-            <Text
-              style={[
-                styles.screenTitle,
-                {
-                  color: tokens.color.text.primary,
-                  fontSize: tokens.typography.size.h1,
-                },
-              ]}
-            >
-              Today
-            </Text>
+          {/* Editorial Date & Greeting Header with Profile + Settings actions */}
+          <View style={styles.headerRow}>
+            <View style={styles.header}>
+              <Text
+                style={[
+                  styles.dateLabel,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                  },
+                ]}
+              >
+                {formatDateShort(todayKey).toUpperCase()}
+              </Text>
+              <Text
+                style={[
+                  styles.screenTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontSize: tokens.typography.size.h1,
+                  },
+                ]}
+              >
+                Today
+              </Text>
+            </View>
+
+            <View style={styles.headerActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open profile"
+                hitSlop={8}
+                onPress={() => {
+                  haptics.lightTick();
+                  setProfileSheetVisible(true);
+                }}
+                style={[
+                  styles.iconBtn,
+                  {
+                    backgroundColor: tokens.color.control.secondaryBg,
+                    borderColor: tokens.color.control.secondaryBorder,
+                    borderRadius: tokens.radius.full,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.iconBtnText,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.heading,
+                    },
+                  ]}
+                >
+                  {(profile?.name ?? 'H').trim().slice(0, 1).toUpperCase()}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open settings"
+                hitSlop={8}
+                onPress={() => {
+                  haptics.lightTick();
+                  navigation.navigate('Settings');
+                }}
+                style={[
+                  styles.iconBtn,
+                  {
+                    backgroundColor: tokens.color.control.secondaryBg,
+                    borderColor: tokens.color.control.secondaryBorder,
+                    borderRadius: tokens.radius.sm,
+                  },
+                ]}
+              >
+                <Text style={[styles.iconBtnText, { color: tokens.color.text.primary }]}>⚙</Text>
+              </Pressable>
+            </View>
           </View>
 
           {/* Single Hero Session Card */}
@@ -344,17 +401,20 @@ export function TodayScreen({ navigation }: Props): React.JSX.Element {
               >
                 Weekly muscle targets
               </Text>
-              <Text
-                style={[
-                  styles.cardMeta,
-                  {
-                    color: tokens.color.text.muted,
-                    fontFamily: tokens.typography.family.mono,
-                  },
-                ]}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Inspect muscle distribution in Stats"
+                hitSlop={10}
+                onPress={() => {
+                  haptics.lightTick();
+                  navigation.navigate('History', { initialTab: 'stats', focusMuscles: true });
+                }}
+                style={styles.linkBtn}
               >
-                Sets / wk
-              </Text>
+                <Text style={[styles.linkText, { color: tokens.color.text.secondary }]}>
+                  Stats ›
+                </Text>
+              </Pressable>
             </View>
 
             {targetedMuscles.length === 0 ? (
@@ -451,7 +511,7 @@ export function TodayScreen({ navigation }: Props): React.JSX.Element {
                 hitSlop={10}
                 onPress={() => {
                   haptics.lightTick();
-                  navigation.navigate('History', { initialSection: 'body' });
+                  navigation.navigate('Body');
                 }}
                 style={styles.linkBtn}
               >
@@ -492,6 +552,17 @@ export function TodayScreen({ navigation }: Props): React.JSX.Element {
           </View>
         </ScrollView>
       </ScreenStateFrame>
+
+      <ProfileSheet
+        visible={profileSheetVisible}
+        onClose={() => setProfileSheetVisible(false)}
+      />
+
+      <OnboardingFlow
+        visible={status === 'ready' && Boolean(profile) && !profile?.hasCompletedSetup}
+        onStartFirstWorkout={() => void handleStartToday()}
+        onFinishLater={() => undefined}
+      />
     </SafeAreaView>
   );
 }
@@ -505,9 +576,31 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingBottom: 28,
   },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 2,
+  },
   header: {
     gap: 2,
-    marginBottom: 2,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconBtnText: {
+    fontSize: 16,
+    fontWeight: '700',
   },
   dateLabel: {
     fontSize: 12,

@@ -13,30 +13,30 @@ import {
   computeWorkoutVolumeKg,
   suggestNextProgression,
 } from '../../src/domain/analytics';
-import { EXERCISE_CATALOG, getExerciseById } from '../../domain/exercises/catalog';
+import { EXERCISE_CATALOG, getExerciseById } from '../../src/domain/exercises/catalog';
 import {
   EMPTY_METRIC,
   formatLoadNumber,
   formatLoadWithUnit,
   formatPrevSet,
   formatTonnage,
-} from '../../domain/formatters';
-import type { SetType, WorkoutExercise, WorkoutSet } from '../../domain/types';
-import { getPreviousExerciseSets } from '../../domain/workout';
-import { haptics } from '../../native/haptics';
-import type { RootStackParamList } from '../../navigation/types';
-import { useActiveSessionStore } from '../../state/activeSessionStore';
-import { useKeypadStore } from '../../state/keypadStore';
-import { usePreferencesStore } from '../../state/preferencesStore';
-import { useTheme } from '../../theme/ThemeProvider';
-import { LiveRestTimerPill } from '../../ui/clocks/LiveRestTimerPill';
-import { LiveSessionClock } from '../../ui/clocks/LiveSessionClock';
-import { CustomKeypad } from '../../ui/keypad/CustomKeypad';
-import { Button } from '../../ui/primitives/Button';
-import { ScreenStateFrame } from '../../ui/primitives/ChartLowData';
-import { SheetScaffold } from '../../ui/primitives/SheetScaffold';
-import { SwipeRow } from '../../ui/primitives/SwipeRow';
-import { FinishWorkoutChainSheet } from '../../ui/workout/FinishWorkoutChainSheet';
+} from '../../src/domain/formatters';
+import type { SetType, WorkoutExercise, WorkoutSet } from '../../src/domain/types';
+import { getPreviousExerciseSets } from '../../src/domain/workout';
+import { haptics } from '../../src/native/haptics';
+import type { RootStackParamList } from '../../src/navigation/types';
+import { useActiveSessionStore } from '../../src/state/activeSessionStore';
+import { useKeypadStore } from '../../src/state/keypadStore';
+import { usePreferencesStore } from '../../src/state/preferencesStore';
+import { useTheme } from '../../src/theme/ThemeProvider';
+import { LiveRestTimerPill } from '../../src/ui/clocks/LiveRestTimerPill';
+import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
+import { CustomKeypad } from '../../src/ui/keypad/CustomKeypad';
+import { Button } from '../../src/ui/primitives/Button';
+import { ScreenStateFrame } from '../../src/ui/primitives/ChartLowData';
+import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
+import { SwipeRow } from '../../src/ui/primitives/SwipeRow';
+import { FinishWorkoutChainSheet } from '../../src/ui/workout/FinishWorkoutChainSheet';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'WorkoutLogger'>;
 
@@ -567,9 +567,9 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                           exerciseIndex: exIdx,
                           setIndex: sIdx,
                           field: 'reps',
-                          initialWeightKg: setRow.weightKg,
-                          initialReps: setRow.reps,
-                          initialRir: setRow.rir ?? null,
+                          weightKg: setRow.weightKg,
+                          reps: setRow.reps,
+                          rir: setRow.rir ?? null,
                           isBodyweight: Boolean(ex.bodyweight),
                           unit,
                         });
@@ -1262,8 +1262,8 @@ const styles = StyleSheet.create({
   undoBanner: {
     marginHorizontal: 12,
     marginTop: 8,
-    paddingLeft: 12,
-    paddingRight: 4,
+    paddingStart: 12,
+    paddingEnd: 4,
     paddingVertical: 4,
     borderWidth: 1,
     flexDirection: 'row',

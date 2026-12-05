@@ -1,21 +1,17 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, Text, type AccessibilityRole } from 'react-native';
+import { Pressable } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { haptics } from '../../native/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
 
-export type ButtonTier =
-  | 'primary'
-  | 'logSet'
-  | 'selected'
-  | 'secondary'
-  | 'tertiary'
-  | 'destructive';
+export type ButtonTier = 'primary' | 'logSet' | 'secondary' | 'tertiary' | 'destructive';
 
 export interface ButtonProps {
   readonly label: string;
@@ -25,12 +21,21 @@ export interface ButtonProps {
   readonly fullWidth?: boolean;
   readonly compact?: boolean;
   readonly accessibilityLabel?: string;
+  readonly accessibilityRole?: AccessibilityRole;
   readonly testID?: string;
-  readonly style?: StyleProp<ViewStyle>;
 }
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const PRESS_RETENTION = { top: 20, bottom: 20, left: 20, right: 20 } as const;
 
+/**
+ * 5-Tier Control Hierarchy Button (Gesture Handler 3 Pressable + Reanimated 4):
+ * - Primary CTA: light `#F4F4F5` / dark ink (or dark `#18181B` in Light mode), max 1 per viewport.
+ * - `logSet`: ember-orange `#F97316` EXCLUSIVELY for in-workout `Log set`.
+ * - Secondary: `#18181B` + `1px` `#27272A` hairline border.
+ * - Tertiary: text-only 14px medium (never heavier than section label).
+ * - Destructive: crimson `#EF4444`.
+ * - Press-in scales subtly to `0.97` (`120 ms`), commits on press-out; `>= 48dp` effective hit target.
+ */
 export function Button({
   label,
   onPress,
@@ -39,40 +44,37 @@ export function Button({
   fullWidth = false,
   compact = false,
   accessibilityLabel,
+  accessibilityRole = 'button',
   testID,
-  style,
 }: ButtonProps): React.JSX.Element {
   const tokens = useTheme();
   const reducedMotion = useReducedMotion();
   const scale = useSharedValue(1);
 
-  const animStyle = useAnimatedStyle(() => ({
+  const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.get() }],
   }));
 
   const handlePressIn = (): void => {
-    if (disabled) return;
-    if (reducedMotion) {
-      scale.set(1);
-    } else {
-      scale.set(
-        withTiming(tokens.motion.pressScale, {
-          duration: tokens.motion.durationMs.press,
-        })
-      );
-    }
+    if (disabled || reducedMotion) return;
+    scale.set(
+      withTiming(tokens.motion.pressScale, {
+        duration: tokens.motion.durationMs.press,
+      })
+    );
   };
 
   const handlePressOut = (): void => {
     if (reducedMotion) {
       scale.set(1);
-    } else {
-      scale.set(
-        withTiming(1, {
-          duration: tokens.motion.durationMs.press,
-        })
-      );
+      return;
     }
+    scale.set(
+      withSpring(1, {
+        duration: tokens.motion.spring.snap.duration,
+        dampingRatio: tokens.motion.spring.snap.dampingRatio,
+      })
+    );
   };
 
   const handlePress = (): void => {
@@ -87,115 +89,98 @@ export function Button({
     onPress();
   };
 
-  const palette = (() => {
-    switch (tier) {
-      case 'primary':
-        return {
-          bg: tokens.color.control.primaryBg,
-          border: tokens.color.control.primaryBg,
-          ink: tokens.color.control.primaryInk,
-          borderWidth: 1,
-          weight: '700' as const,
-        };
-      case 'logSet':
-        return {
-          bg: tokens.color.control.logSetBg,
-          border: tokens.color.control.logSetBg,
-          ink: tokens.color.control.logSetInk,
-          borderWidth: 1,
-          weight: '700' as const,
-        };
-      case 'selected':
-        return {
-          bg: tokens.color.control.selectedBg,
-          border: tokens.color.control.selectedBorder,
-          ink: tokens.color.control.selectedInk,
-          borderWidth: 1,
-          weight: '600' as const,
-        };
-      case 'tertiary':
-        return {
-          bg: 'transparent',
-          border: 'transparent',
-          ink: tokens.color.text.secondary,
-          borderWidth: 0,
-          weight: '500' as const,
-        };
-      case 'destructive':
-        return {
-          bg: tokens.color.control.destructiveBg,
-          border: tokens.color.control.destructiveBorder,
-          ink: tokens.color.control.destructiveInk,
-          borderWidth: 1,
-          weight: '600' as const,
-        };
-      case 'secondary':
-      default:
-        return {
-          bg: tokens.color.control.secondaryBg,
-          border: tokens.color.control.secondaryBorder,
-          ink: tokens.color.control.secondaryInk,
-          borderWidth: 1,
-          weight: '600' as const,
-        };
-    }
-  })();
+  const bgColor =
+    tier === 'primary'
+      ? tokens.color.control.primaryBg
+      : tier === 'logSet'
+        ? tokens.color.control.logSetBg
+        : tier === 'secondary'
+          ? tokens.color.control.secondaryBg
+          : tier === 'destructive'
+            ? tokens.color.control.destructiveBg
+            : 'transparent';
 
+  const borderColor =
+    tier === 'secondary'
+      ? tokens.color.control.secondaryBorder
+      : tier === 'destructive'
+        ? tokens.color.control.destructiveBorder
+        : 'transparent';
+
+  const textColor =
+    tier === 'primary'
+      ? tokens.color.control.primaryInk
+      : tier === 'logSet'
+        ? tokens.color.control.logSetInk
+        : tier === 'destructive'
+          ? tokens.color.control.destructiveInk
+          : tier === 'tertiary'
+            ? tokens.color.text.secondary
+            : tokens.color.control.secondaryInk;
+
+  const isTertiary = tier === 'tertiary';
   const minHeight = compact ? tokens.spacing.touchCompact : tokens.spacing.touchMin;
-  const hitSlopPad = compact ? Math.max(0, Math.ceil((tokens.spacing.touchMin - minHeight) / 2)) : 0;
+  const hitSlop = compact ? { top: 6, bottom: 6, left: 6, right: 6 } : undefined;
+  const useShadow = tier === 'primary' || tier === 'logSet';
 
   return (
-    <AnimatedPressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      hitSlop={hitSlopPad > 0 ? { top: hitSlopPad, bottom: hitSlopPad, left: 6, right: 6 } : undefined}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
-      onPress={handlePress}
-      style={[
-        styles.base,
-        {
-          minHeight,
-          borderRadius: tokens.radius.md,
-          paddingHorizontal: tier === 'tertiary' ? tokens.spacing.xs : tokens.spacing.md,
-          backgroundColor: palette.bg,
-          borderColor: palette.border,
-          borderWidth: palette.borderWidth,
-          opacity: disabled ? 0.45 : 1,
-        },
-        fullWidth && styles.fullWidth,
-        animStyle,
-        style,
-      ]}
-    >
-      <Text
-        numberOfLines={1}
+    <Animated.View style={[fullWidth && styles.fullWidth, animatedStyle]}>
+      <Pressable
+        testID={testID}
+        accessibilityRole={accessibilityRole}
+        accessibilityLabel={accessibilityLabel ?? label}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        hitSlop={hitSlop}
+        pressRetentionOffset={PRESS_RETENTION}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        onPress={handlePress}
         style={[
-          styles.label,
+          styles.base,
           {
-            color: palette.ink,
-            fontSize: tier === 'tertiary' ? tokens.typography.size.meta : tokens.typography.size.meta,
-            fontWeight: palette.weight,
+            minHeight,
+            backgroundColor: bgColor,
+            borderColor,
+            borderWidth: tier === 'secondary' || tier === 'destructive' ? 1 : 0,
+            borderRadius: tokens.radius.md,
+            borderCurve: 'continuous',
+            boxShadow: useShadow ? tokens.shadow.card : undefined,
+            paddingHorizontal: isTertiary ? tokens.spacing.xs : tokens.spacing.md,
+            opacity: disabled ? 0.45 : 1,
           },
         ]}
       >
-        {label}
-      </Text>
-    </AnimatedPressable>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.label,
+            {
+              color: textColor,
+              fontSize: isTertiary ? tokens.typography.size.meta : tokens.typography.size.meta,
+              fontWeight: isTertiary ? '500' : '600',
+              fontFamily: isTertiary
+                ? tokens.typography.family.body
+                : tokens.typography.family.heading,
+            },
+          ]}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
+  fullWidth: {
+    width: '100%',
+  },
   base: {
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
-  },
-  fullWidth: {
-    width: '100%',
+    gap: 8,
   },
   label: {
     letterSpacing: 0.1,

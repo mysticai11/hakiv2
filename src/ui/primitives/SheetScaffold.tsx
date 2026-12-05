@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,6 +9,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import { TrueSheet } from '@lodev09/react-native-true-sheet';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
@@ -18,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
+import { registerOpenSheet, unregisterOpenSheet } from '../../navigation/sheetRegistry';
 import { useTheme } from '../../theme/ThemeProvider';
 
 export interface SheetScaffoldProps {
@@ -27,6 +30,7 @@ export interface SheetScaffoldProps {
   readonly onClose: () => void;
   readonly footer?: React.ReactNode;
   readonly persistentBackdrop?: boolean;
+  readonly detents?: Array<'auto' | number>;
   readonly children: React.ReactNode;
 }
 
@@ -35,11 +39,14 @@ const DISMISS_DISTANCE = 110;
 const DISMISS_VELOCITY = 850;
 
 /**
- * Solid Opaque Bottom Sheet Scaffold:
- * - Sheet stays 100% opaque (`opacity: 1`) during `translateY` motion (zero text bleed-through).
- * - Scrim animates opacity with critically damped effects spring (`dampingRatio: 1` — zero overshoot).
- * - Footer-aware scroll padding (`footerHeight + safeAreaBottom + 16`) guarantees actions are never obscured.
- * - Velocity drag-dismiss using Gesture Handler 3 + `scheduleOnRN` (never deprecated `runOnJS`).
+ * Native-Backed Opaque Bottom Sheet Scaffold:
+ * - On Android/iOS: backed by `@lodev09/react-native-true-sheet` (native opaque surface,
+ *   built-in keyboard & TalkBack focus handling, zero backdrop flash across step transitions
+ *   when kept mounted for `Finish -> Complete -> Share`, and `onDidDismiss` synced to the
+ *   5-level Android Back Arbiter).
+ * - On Web preview: falls back seamlessly to an opaque Reanimated + Gesture Handler 3 sheet.
+ * - Footer-aware scroll padding (`footerHeight + safeAreaBottom + 16`) guarantees actions are
+ *   never obscured.
  */
 export function SheetScaffold({
   visible,
@@ -48,17 +55,50 @@ export function SheetScaffold({
   onClose,
   footer,
   persistentBackdrop = false,
+  detents = ['auto', 0.92],
   children,
 }: SheetScaffoldProps): React.JSX.Element | null {
   const tokens = useTheme();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
+  const sheetId = useId();
+  const trueSheetRef = useRef<TrueSheet>(null);
+  const wasPresentedRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   const [footerHeight, setFooterHeight] = useState(0);
 
+  // Sync open sheet with Android 5-level Back Arbiter
+  useEffect(() => {
+    if (!visible) {
+      unregisterOpenSheet(sheetId);
+      return undefined;
+    }
+    registerOpenSheet(sheetId, () => {
+      onCloseRef.current();
+    });
+    return () => unregisterOpenSheet(sheetId);
+  }, [visible, sheetId]);
+
+  // Native TrueSheet present/dismiss lifecycle on Android/iOS
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (visible && !wasPresentedRef.current) {
+      wasPresentedRef.current = true;
+      void trueSheetRef.current?.present(0, !reducedMotion).catch(() => undefined);
+    } else if (!visible && wasPresentedRef.current) {
+      wasPresentedRef.current = false;
+      void trueSheetRef.current?.dismiss(!reducedMotion).catch(() => undefined);
+    }
+  }, [visible, reducedMotion]);
+
+  // Web Reanimated fallback shared values
   const translateY = useSharedValue(OFFSCREEN_Y);
   const scrimOpacity = useSharedValue(0);
 
   useEffect(() => {
+    if (Platform.OS !== 'web') return;
     if (visible) {
       if (reducedMotion) {
         translateY.set(0);
@@ -66,15 +106,16 @@ export function SheetScaffold({
       } else {
         translateY.set(
           withSpring(0, {
-            damping: tokens.motion.spring.sheet.damping,
-            stiffness: tokens.motion.spring.sheet.stiffness,
-            mass: tokens.motion.spring.sheet.mass,
+            duration: tokens.motion.spring.sheet.duration,
+            dampingRatio: tokens.motion.spring.sheet.dampingRatio,
+            overshootClamping: tokens.motion.spring.sheet.overshootClamping,
           })
         );
         scrimOpacity.set(
           withSpring(1, {
-            dampingRatio: tokens.motion.spring.effects.dampingRatio,
             duration: tokens.motion.spring.effects.duration,
+            dampingRatio: tokens.motion.spring.effects.dampingRatio,
+            overshootClamping: true,
           })
         );
       }
@@ -99,8 +140,9 @@ export function SheetScaffold({
       } else {
         translateY.set(
           withSpring(0, {
-            damping: tokens.motion.spring.sheet.damping,
-            stiffness: tokens.motion.spring.sheet.stiffness,
+            duration: tokens.motion.spring.sheet.duration,
+            dampingRatio: tokens.motion.spring.sheet.dampingRatio,
+            overshootClamping: true,
           })
         );
       }
@@ -118,9 +160,121 @@ export function SheetScaffold({
     setFooterHeight(Math.ceil(e.nativeEvent.layout.height));
   };
 
-  if (!visible) return null;
-
   const bottomScrollPad = footerHeight + insets.bottom + 16;
+
+  const headerNode = (
+    <View style={styles.headerRow}>
+      <View style={styles.headerText}>
+        <Text
+          accessibilityRole="header"
+          style={[
+            styles.title,
+            {
+              color: tokens.color.text.primary,
+              fontSize: tokens.typography.size.h3,
+              fontFamily: tokens.typography.family.heading,
+            },
+          ]}
+        >
+          {title}
+        </Text>
+        {subtitle && (
+          <Text
+            style={[
+              styles.subtitle,
+              {
+                color: tokens.color.text.secondary,
+                fontSize: tokens.typography.size.caption,
+              },
+            ]}
+          >
+            {subtitle}
+          </Text>
+        )}
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Dismiss"
+        onPress={onClose}
+        hitSlop={10}
+        style={[
+          styles.closeBtn,
+          {
+            backgroundColor: tokens.color.bg.well,
+            borderColor: tokens.color.border.hairline,
+          },
+        ]}
+      >
+        <Text style={{ color: tokens.color.text.secondary, fontSize: 16 }}>✕</Text>
+      </Pressable>
+    </View>
+  );
+
+  // Native Android & iOS path: TrueSheet (kept mounted while visible so multi-step chains never flash)
+  if (Platform.OS !== 'web') {
+    return (
+      <TrueSheet
+        ref={trueSheetRef}
+        detents={detents}
+        cornerRadius={tokens.radius.sheet}
+        backgroundColor={tokens.color.bg.card}
+        dimmed
+        grabber
+        grabberOptions={{
+          color: tokens.color.border.strong,
+          width: 36,
+          height: 4,
+        }}
+        onDidDismiss={() => {
+          wasPresentedRef.current = false;
+          unregisterOpenSheet(sheetId);
+          if (visible) {
+            onCloseRef.current();
+          }
+        }}
+      >
+        {visible ? (
+          <View
+            style={[
+              styles.nativeContainer,
+              { paddingBottom: Math.max(insets.bottom, tokens.spacing.md) },
+            ]}
+          >
+            <View style={styles.nativeHeader}>{headerNode}</View>
+            <ScrollView
+              nestedScrollEnabled
+              style={styles.bodyScroll}
+              contentContainerStyle={[
+                styles.bodyContent,
+                { paddingBottom: bottomScrollPad },
+              ]}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {children}
+            </ScrollView>
+            {footer && (
+              <View
+                onLayout={handleFooterLayout}
+                style={[
+                  styles.footer,
+                  {
+                    borderTopColor: tokens.color.border.hairline,
+                    backgroundColor: tokens.color.bg.card,
+                  },
+                ]}
+              >
+                {footer}
+              </View>
+            )}
+          </View>
+        ) : null}
+      </TrueSheet>
+    );
+  }
+
+  // Web preview fallback path: Opaque Reanimated sheet
+  if (!visible) return null;
 
   return (
     <Modal
@@ -154,6 +308,8 @@ export function SheetScaffold({
               borderColor: tokens.color.border.hairline,
               borderTopLeftRadius: tokens.radius.sheet,
               borderTopRightRadius: tokens.radius.sheet,
+              borderCurve: 'continuous',
+              boxShadow: tokens.shadow.sheet,
               paddingBottom: Math.max(insets.bottom, tokens.spacing.md),
             },
             sheetAnimStyle,
@@ -167,49 +323,7 @@ export function SheetScaffold({
                   { backgroundColor: tokens.color.border.strong },
                 ]}
               />
-              <View style={styles.headerRow}>
-                <View style={styles.headerText}>
-                  <Text
-                    style={[
-                      styles.title,
-                      {
-                        color: tokens.color.text.primary,
-                        fontSize: tokens.typography.size.h3,
-                      },
-                    ]}
-                  >
-                    {title}
-                  </Text>
-                  {subtitle && (
-                    <Text
-                      style={[
-                        styles.subtitle,
-                        {
-                          color: tokens.color.text.secondary,
-                          fontSize: tokens.typography.size.caption,
-                        },
-                      ]}
-                    >
-                      {subtitle}
-                    </Text>
-                  )}
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Dismiss"
-                  onPress={onClose}
-                  hitSlop={10}
-                  style={[
-                    styles.closeBtn,
-                    {
-                      backgroundColor: tokens.color.bg.well,
-                      borderColor: tokens.color.border.hairline,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: tokens.color.text.secondary, fontSize: 16 }}>✕</Text>
-                </Pressable>
-              </View>
+              {headerNode}
             </View>
           </GestureDetector>
 
@@ -246,6 +360,14 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     justifyContent: 'flex-end',
+  },
+  nativeContainer: {
+    maxHeight: '100%',
+  },
+  nativeHeader: {
+    paddingTop: 22,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
   },
   sheet: {
     maxHeight: '88%',

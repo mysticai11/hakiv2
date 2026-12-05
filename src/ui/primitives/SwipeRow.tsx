@@ -12,8 +12,9 @@ import { useTheme } from '../../theme/ThemeProvider';
 
 export interface SwipeRowProps {
   readonly enabled?: boolean;
-  readonly onSwipeRightLog: () => void;
-  readonly onSwipeLeftDelete: () => void;
+  readonly onSwipeRightLog?: () => void;
+  readonly onSwipeLeftDelete?: () => void;
+  readonly onDelete?: () => void;
   readonly children: React.ReactNode;
 }
 
@@ -23,36 +24,44 @@ const MAX_TRANSLATE = 104;
 
 /**
  * Opaque Rigid SwipeRow (Gesture Handler 3 + Reanimated 4):
- * - Swipe right to log set (triggers by distance OR velocity, zero text clipping).
- * - Swipe left to delete set (paired with undo banner in logger).
+ * - Swipe right to log set (when `onSwipeRightLog` is supplied).
+ * - Swipe left to delete (paired with undo banner in logger & body logs).
  * - Uses `scheduleOnRN` strictly on `onEnd` (never per-frame `onUpdate`).
  */
 export function SwipeRow({
   enabled = true,
   onSwipeRightLog,
   onSwipeLeftDelete,
+  onDelete,
   children,
 }: SwipeRowProps): React.JSX.Element {
   const tokens = useTheme();
   const reducedMotion = useReducedMotion();
   const translateX = useSharedValue(0);
+  const deleteHandler = onSwipeLeftDelete ?? onDelete;
+  const allowRight = Boolean(onSwipeRightLog);
 
   const pan = Gesture.Pan()
     .enabled(enabled)
     .activeOffsetX([-16, 16])
     .failOffsetY([-14, 14])
     .onUpdate((e) => {
-      const clamped = Math.max(-MAX_TRANSLATE, Math.min(MAX_TRANSLATE, e.translationX));
+      const minX = deleteHandler ? -MAX_TRANSLATE : 0;
+      const maxX = allowRight ? MAX_TRANSLATE : 0;
+      const clamped = Math.max(minX, Math.min(maxX, e.translationX));
       translateX.set(clamped);
     })
     .onEnd((e) => {
       const tx = e.translationX;
       const vx = e.velocityX;
 
-      if (tx >= DISTANCE_THRESHOLD || (tx > 24 && vx >= VELOCITY_THRESHOLD)) {
+      if (onSwipeRightLog && (tx >= DISTANCE_THRESHOLD || (tx > 24 && vx >= VELOCITY_THRESHOLD))) {
         scheduleOnRN(onSwipeRightLog);
-      } else if (tx <= -DISTANCE_THRESHOLD || (tx < -24 && vx <= -VELOCITY_THRESHOLD)) {
-        scheduleOnRN(onSwipeLeftDelete);
+      } else if (
+        deleteHandler &&
+        (tx <= -DISTANCE_THRESHOLD || (tx < -24 && vx <= -VELOCITY_THRESHOLD))
+      ) {
+        scheduleOnRN(deleteHandler);
       }
 
       if (reducedMotion) {
@@ -60,9 +69,9 @@ export function SwipeRow({
       } else {
         translateX.set(
           withSpring(0, {
-            damping: tokens.motion.spring.spatial.damping,
-            stiffness: tokens.motion.spring.spatial.stiffness,
-            mass: tokens.motion.spring.spatial.mass,
+            duration: tokens.motion.spring.spatial.duration,
+            dampingRatio: tokens.motion.spring.spatial.dampingRatio,
+            overshootClamping: tokens.motion.spring.spatial.overshootClamping,
           })
         );
       }

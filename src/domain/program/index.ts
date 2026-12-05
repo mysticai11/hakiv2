@@ -239,3 +239,25 @@ export function programToSplitShape(
     days,
   };
 }
+
+export function getLocalDateKey(nowMs: number = Date.now()): string {
+  const d = new Date(nowMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function getScheduledProgramDay(
+  program: TrainingProgram | null | undefined,
+  dateKey: string
+): ProgramDay | null {
+  if (!program || !program.weekSchedule || !Array.isArray(program.days)) return null;
+  const parts = parseDateKeyParts(dateKey);
+  if (!parts) return null;
+  const dow = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0)).getUTCDay();
+  const slot = program.weekSchedule[String(dow)];
+  if (!slot || slot.rest || !slot.dayId) return null;
+  return program.days.find((d) => d.id === slot.dayId) ?? null;
+}
+

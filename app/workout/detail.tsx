@@ -1,0 +1,943 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { KeyboardStickyView } from 'react-native-keyboard-controller';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  computeWorkoutVolumeKg,
+  getTopMuscles,
+  getWorkingSetsCount,
+  isWorkingSet,
+} from '../../src/domain/analytics';
+import {
+  EMPTY_METRIC,
+  formatDateShort,
+  formatDuration,
+  formatLoadNumber,
+  formatMuscleLabel,
+  formatSetCount,
+  formatTonnage,
+} from '../../src/domain/formatters';
+import { getLocalDateKey } from '../../src/domain/program';
+import type { WorkoutRecord } from '../../src/domain/types';
+import { haptics } from '../../src/native/haptics';
+import type { RootStackParamList } from '../../src/navigation/types';
+import { useActiveSessionStore } from '../../src/state/activeSessionStore';
+import { useKeypadStore } from '../../src/state/keypadStore';
+import { usePreferencesStore } from '../../src/state/preferencesStore';
+import { useTheme } from '../../src/theme/ThemeProvider';
+import { CustomKeypad } from '../../src/ui/keypad/CustomKeypad';
+import { SharePosterSheet } from '../../src/ui/posters/SharePosterSheet';
+import { Button } from '../../src/ui/primitives/Button';
+import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
+
+/**
+ * Workout Detail Screen (Stage 5 M5.1):
+ * - Read-only by default (date/time editing tucked behind `Edit` mode).
+ * - Unified sentence-case tokens (`Working sets`, `Duration`, `Tonnage`).
+ * - Hides empty `INFO` column whenever no set has RIR or notes.
+ * - Isolates `Delete` behind explicit destructive confirmation away from `Repeat`.
+ * - Shares `CustomKeypad` for exact load/rep edits and `KeyboardStickyView` for session notes.
+ */
+export function WorkoutDetailScreen(): React.JSX.Element {
+  const tokens = useTheme();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const route = useRoute<RouteProp<RootStackParamList, 'WorkoutDetail'>>();
+
+  const profile = useActiveSessionStore((s) => s.profile);
+  const updateWorkoutRecord = useActiveSessionStore((s) => s.updateWorkoutRecord);
+  const deleteWorkoutRecord = useActiveSessionStore((s) => s.deleteWorkoutRecord);
+  const repeatWorkoutSession = useActiveSessionStore((s) => s.repeatWorkoutSession);
+  const unit = usePreferencesStore((s) => s.unit);
+  const weightStep = usePreferencesStore((s) =>
+    s.unit === 'lb' ? s.weightIncrementLb : s.weightIncrementKg
+  );
+  const keypadDraft = useKeypadStore((s) => s.draft);
+  const openKeypad = useKeypadStore((s) => s.open);
+  const closeKeypad = useKeypadStore((s) => s.close);
+  const pressDigit = useKeypadStore((s) => s.pressDigit);
+  const keypadBackspace = useKeypadStore((s) => s.backspace);
+  const keypadStep = useKeypadStore((s) => s.step);
+  const switchKeypadField = useKeypadStore((s) => s.switchField);
+  const setKeypadRir = useKeypadStore((s) => s.setRir);
+  const validateAndPrepareLog = useKeypadStore((s) => s.validateAndPrepareLog);
+
+  const workout = useMemo(
+    () => profile?.workouts.find((w) => w.id === route.params.workoutId) ?? null,
+    [profile?.workouts, route.params.workoutId]
+  );
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState<WorkoutRecord | null>(null);
+  const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
+  const [shareVisible, setShareVisible] = useState(false);
+
+  useEffect(() => {
+    if (!isEditing) {
+      setDraft(workout);
+    }
+  }, [workout, isEditing]);
+
+  useEffect(() => {
+    return () => closeKeypad();
+  }, [closeKeypad]);
+
+  const current = isEditing ? draft : workout;
+
+  if (!current) {
+    return (
+      <SafeAreaView style={[styles.safe, { backgroundColor: tokens.color.bg.canvas }]}>
+        <View style={styles.emptyBox}>
+          <Text style={[styles.title, { color: tokens.color.text.primary }]}>
+            Workout not found
+          </Text>
+          <Button label="Back to History" tier="secondary" onPress={() => navigation.goBack()} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const workingSets = getWorkingSetsCount(current);
+  const tonnage = formatTonnage(computeWorkoutVolumeKg(current), unit).compact;
+  const topMuscles = getTopMuscles(current, 3, profile?.customExercises ?? []);
+
+  const hasAnyInfo = current.exercises.some(
+    (ex) =>
+      Boolean(ex.notes?.trim()) ||
+      ex.sets.some((s) => s.rir !== null && s.rir !== undefined)
+  );
+
+  const handleEnterEdit = (): void => {
+    haptics.lightTick();
+    setDraft(current);
+    setIsEditing(true);
+  };
+
+  const handleSaveEdit = async (): Promise<void> => {
+    if (!draft) return;
+    haptics.workoutSaved();
+    closeKeypad();
+    await updateWorkoutRecord(draft);
+    setIsEditing(false);
+  };
+
+  const handleCancelEdit = (): void => {
+    haptics.lightTick();
+    closeKeypad();
+    setDraft(workout);
+    setIsEditing(false);
+  };
+
+  const handleRepeat = async (): Promise<void> => {
+    haptics.logSet();
+    const session = await repeatWorkoutSession(current, getLocalDateKey());
+    navigation.navigate('WorkoutLogger', { id: session.id });
+  };
+
+  const handleConfirmDelete = async (): Promise<void> => {
+    haptics.destructiveConfirm();
+    setDeleteConfirmVisible(false);
+    await deleteWorkoutRecord(current.id);
+    navigation.goBack();
+  };
+
+  const handleOpenCellKeypad = (
+    exIdx: number,
+    setIdx: number,
+    field: 'weight' | 'reps'
+  ): void => {
+    if (!isEditing || !draft) return;
+    const ex = draft.exercises[exIdx];
+    const row = ex?.sets[setIdx];
+    if (!ex || !row) return;
+
+    openKeypad({
+      exerciseIndex: exIdx,
+      setIndex: setIdx,
+      field,
+      weightKg: row.weightKg,
+      reps: row.reps,
+      isBodyweight: Boolean(ex.bodyweight),
+      unit,
+      rir: row.rir ?? null,
+    });
+  };
+
+  const handleKeypadSaveSet = (): void => {
+    const res = validateAndPrepareLog(unit);
+    if (!res || !res.ok || !keypadDraft) return;
+    const { exerciseIndex, setIndex, rir } = keypadDraft;
+    haptics.logSet();
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        exercises: prev.exercises.map((ex, eIdx) => {
+          if (eIdx !== exerciseIndex) return ex;
+          return {
+            ...ex,
+            sets: ex.sets.map((s, sIdx) => {
+              if (sIdx !== setIndex) return s;
+              return {
+                ...s,
+                weightKg: res.weightKg,
+                reps: res.reps,
+                rir,
+              };
+            }),
+          };
+        }),
+      };
+    });
+    closeKeypad();
+  };
+
+  return (
+    <SafeAreaView
+      style={[styles.safe, { backgroundColor: tokens.color.bg.canvas }]}
+      edges={['top', 'bottom']}
+    >
+      {/* Top Bar */}
+      <View style={[styles.topBar, { borderBottomColor: tokens.color.border.hairline }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          hitSlop={10}
+          onPress={() => {
+            if (isEditing) {
+              handleCancelEdit();
+            } else {
+              navigation.goBack();
+            }
+          }}
+          style={styles.backBtn}
+        >
+          <Text style={[styles.backText, { color: tokens.color.text.primary }]}>
+            {isEditing ? 'Cancel' : '‹ Back'}
+          </Text>
+        </Pressable>
+
+        <View style={styles.topActions}>
+          {isEditing ? (
+            <Button label="Save" tier="primary" compact onPress={() => void handleSaveEdit()} />
+          ) : (
+            <>
+              <Button
+                label="Share"
+                tier="secondary"
+                compact
+                onPress={() => {
+                  haptics.lightTick();
+                  setShareVisible(true);
+                }}
+              />
+              <Button label="Edit" tier="secondary" compact onPress={handleEnterEdit} />
+            </>
+          )}
+        </View>
+      </View>
+
+      <ScrollView
+        style={styles.flexOne}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Title & Date (Date/Duration editable only behind Edit) */}
+        <View style={styles.heroBlock}>
+          {isEditing ? (
+            <TextInput
+              accessibilityLabel="Workout title"
+              value={current.name}
+              onChangeText={(txt) =>
+                setDraft((prev) => (prev ? { ...prev, name: txt } : prev))
+              }
+              style={[
+                styles.titleInput,
+                {
+                  color: tokens.color.text.primary,
+                  backgroundColor: tokens.color.bg.well,
+                  borderColor: tokens.color.border.strong,
+                  borderRadius: tokens.radius.sm,
+                  fontFamily: tokens.typography.family.heading,
+                },
+              ]}
+            />
+          ) : (
+            <Text
+              accessibilityRole="header"
+              style={[
+                styles.title,
+                {
+                  color: tokens.color.text.primary,
+                  fontSize: tokens.typography.size.h1,
+                  fontFamily: tokens.typography.family.heading,
+                },
+              ]}
+            >
+              {current.name}
+            </Text>
+          )}
+
+          {isEditing ? (
+            <View style={styles.editMetaRow}>
+              <View style={styles.editMetaField}>
+                <Text style={[styles.fieldLabel, { color: tokens.color.text.muted }]}>
+                  Date (YYYY-MM-DD)
+                </Text>
+                <TextInput
+                  accessibilityLabel="Workout date"
+                  value={current.dateKey}
+                  onChangeText={(txt) =>
+                    setDraft((prev) => (prev ? { ...prev, dateKey: txt } : prev))
+                  }
+                  style={[
+                    styles.metaInput,
+                    {
+                      color: tokens.color.text.primary,
+                      backgroundColor: tokens.color.bg.well,
+                      borderColor: tokens.color.border.hairline,
+                      borderRadius: tokens.radius.sm,
+                      fontFamily: tokens.typography.family.mono,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={styles.editMetaField}>
+                <Text style={[styles.fieldLabel, { color: tokens.color.text.muted }]}>
+                  Duration (min)
+                </Text>
+                <TextInput
+                  accessibilityLabel="Duration minutes"
+                  keyboardType="number-pad"
+                  value={String(current.durationMinutes)}
+                  onChangeText={(txt) => {
+                    const num = Number(txt.replace(/[^0-9]/g, ''));
+                    setDraft((prev) =>
+                      prev
+                        ? { ...prev, durationMinutes: Number.isFinite(num) ? Math.min(480, num) : 0 }
+                        : prev
+                    );
+                  }}
+                  style={[
+                    styles.metaInput,
+                    {
+                      color: tokens.color.text.primary,
+                      backgroundColor: tokens.color.bg.well,
+                      borderColor: tokens.color.border.hairline,
+                      borderRadius: tokens.radius.sm,
+                      fontFamily: tokens.typography.family.mono,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          ) : (
+            <Text
+              style={[
+                styles.dateLine,
+                {
+                  color: tokens.color.text.secondary,
+                  fontFamily: tokens.typography.family.mono,
+                },
+              ]}
+            >
+              {formatDateShort(current.dateKey)}
+            </Text>
+          )}
+        </View>
+
+        {/* Summary Strip */}
+        <View
+          style={[
+            styles.summaryStrip,
+            {
+              backgroundColor: tokens.color.bg.card,
+              borderColor: tokens.color.border.hairline,
+              borderRadius: tokens.radius.card,
+              borderCurve: 'continuous',
+            },
+          ]}
+        >
+          <View style={styles.summaryCell}>
+            <Text style={[styles.summaryLabel, { color: tokens.color.text.muted }]}>
+              Working sets
+            </Text>
+            <Text
+              style={[
+                styles.summaryValue,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.monoBold,
+                },
+              ]}
+            >
+              {formatSetCount(workingSets)}
+            </Text>
+          </View>
+          <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
+          <View style={styles.summaryCell}>
+            <Text style={[styles.summaryLabel, { color: tokens.color.text.muted }]}>Duration</Text>
+            <Text
+              style={[
+                styles.summaryValue,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.monoBold,
+                },
+              ]}
+            >
+              {formatDuration(current.durationMinutes)}
+            </Text>
+          </View>
+          <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
+          <View style={styles.summaryCell}>
+            <Text style={[styles.summaryLabel, { color: tokens.color.text.muted }]}>Tonnage</Text>
+            <Text
+              style={[
+                styles.summaryValue,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.monoBold,
+                },
+              ]}
+            >
+              {tonnage}
+            </Text>
+          </View>
+        </View>
+
+        {/* Top Muscles */}
+        {topMuscles.length > 0 && (
+          <View style={styles.muscleRow}>
+            {topMuscles.map((m) => (
+              <View
+                key={m}
+                style={[
+                  styles.muscleChip,
+                  {
+                    backgroundColor: tokens.color.bg.card,
+                    borderColor: tokens.color.border.hairline,
+                    borderRadius: tokens.radius.sm,
+                  },
+                ]}
+              >
+                <Text style={[styles.muscleText, { color: tokens.color.text.secondary }]}>
+                  {formatMuscleLabel(m)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* Session Notes (read-only if present, editable in Edit mode) */}
+        {(isEditing || Boolean(current.notes?.trim())) && (
+          <View
+            style={[
+              styles.cardBox,
+              {
+                backgroundColor: tokens.color.bg.card,
+                borderColor: tokens.color.border.hairline,
+                borderRadius: tokens.radius.card,
+              },
+            ]}
+          >
+            <Text style={[styles.fieldLabel, { color: tokens.color.text.muted }]}>
+              Session notes
+            </Text>
+            {isEditing ? (
+              <KeyboardStickyView offset={{ closed: 0, opened: 12 }}>
+                <TextInput
+                  accessibilityLabel="Session notes"
+                  multiline
+                  numberOfLines={3}
+                  placeholder="Add notes…"
+                  placeholderTextColor={tokens.color.text.muted}
+                  value={current.notes ?? ''}
+                  onChangeText={(txt) =>
+                    setDraft((prev) => (prev ? { ...prev, notes: txt } : prev))
+                  }
+                  style={[
+                    styles.notesInput,
+                    {
+                      color: tokens.color.text.primary,
+                      backgroundColor: tokens.color.bg.well,
+                      borderColor: tokens.color.border.hairline,
+                      borderRadius: tokens.radius.sm,
+                    },
+                  ]}
+                />
+              </KeyboardStickyView>
+            ) : (
+              <Text style={[styles.notesRead, { color: tokens.color.text.primary }]}>
+                {current.notes}
+              </Text>
+            )}
+          </View>
+        )}
+
+        {/* Exercise Breakdown */}
+        {current.exercises.map((ex, exIdx) => (
+          <View
+            key={ex.id}
+            style={[
+              styles.cardBox,
+              {
+                backgroundColor: tokens.color.bg.card,
+                borderColor: tokens.color.border.hairline,
+                borderRadius: tokens.radius.card,
+                borderCurve: 'continuous',
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={2}
+              style={[
+                styles.exTitle,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.heading,
+                },
+              ]}
+            >
+              {ex.name}
+            </Text>
+
+            {/* Table Header — hide INFO column when no set has RIR/notes */}
+            <View style={[styles.tableRow, { borderBottomColor: tokens.color.border.hairline }]}>
+              <Text style={[styles.colSet, styles.colHead, { color: tokens.color.text.muted }]}>
+                Set
+              </Text>
+              <Text style={[styles.colLoad, styles.colHead, { color: tokens.color.text.muted }]}>
+                Load ({unit})
+              </Text>
+              <Text style={[styles.colReps, styles.colHead, { color: tokens.color.text.muted }]}>
+                Reps
+              </Text>
+              {hasAnyInfo && (
+                <Text style={[styles.colInfo, styles.colHead, { color: tokens.color.text.muted }]}>
+                  Info
+                </Text>
+              )}
+            </View>
+
+            {ex.sets.map((s, setIdx) => {
+              const working = isWorkingSet(s);
+              const setLabel =
+                s.setType === 'warmup'
+                  ? 'W'
+                  : s.setType === 'drop'
+                    ? 'D'
+                    : s.setType === 'failure'
+                      ? 'F'
+                      : String(s.setNumber);
+              const loadText = ex.bodyweight
+                ? s.weightKg && s.weightKg > 0
+                  ? `+${formatLoadNumber(s.weightKg, unit)}`
+                  : 'BW'
+                : formatLoadNumber(s.weightKg, unit);
+              const infoParts: string[] = [];
+              if (s.rir !== null && s.rir !== undefined) infoParts.push(`RIR ${s.rir}`);
+              if (s.isPR && working) infoParts.push('PR');
+
+              return (
+                <View
+                  key={s.id}
+                  style={[
+                    styles.tableRow,
+                    setIdx > 0 && {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: tokens.color.border.hairline,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.colSet,
+                      styles.monoVal,
+                      {
+                        color:
+                          s.setType === 'warmup'
+                            ? tokens.color.text.muted
+                            : tokens.color.text.secondary,
+                        fontFamily: tokens.typography.family.mono,
+                      },
+                    ]}
+                  >
+                    {setLabel}
+                  </Text>
+
+                  {isEditing ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit load for set ${s.setNumber}`}
+                      onPress={() => handleOpenCellKeypad(exIdx, setIdx, 'weight')}
+                      style={[
+                        styles.colLoad,
+                        styles.editCell,
+                        {
+                          backgroundColor: tokens.color.bg.well,
+                          borderColor: tokens.color.border.strong,
+                          borderRadius: tokens.radius.xs,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.monoVal,
+                          {
+                            color: tokens.color.text.primary,
+                            fontFamily: tokens.typography.family.mono,
+                          },
+                        ]}
+                      >
+                        {loadText}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Text
+                      style={[
+                        styles.colLoad,
+                        styles.monoVal,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.mono,
+                        },
+                      ]}
+                    >
+                      {loadText}
+                    </Text>
+                  )}
+
+                  {isEditing ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Edit reps for set ${s.setNumber}`}
+                      onPress={() => handleOpenCellKeypad(exIdx, setIdx, 'reps')}
+                      style={[
+                        styles.colReps,
+                        styles.editCell,
+                        {
+                          backgroundColor: tokens.color.bg.well,
+                          borderColor: tokens.color.border.strong,
+                          borderRadius: tokens.radius.xs,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.monoVal,
+                          {
+                            color: tokens.color.text.primary,
+                            fontFamily: tokens.typography.family.mono,
+                          },
+                        ]}
+                      >
+                        {String(s.reps)}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Text
+                      style={[
+                        styles.colReps,
+                        styles.monoVal,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.mono,
+                        },
+                      ]}
+                    >
+                      {s.reps > 0 ? String(s.reps) : EMPTY_METRIC}
+                    </Text>
+                  )}
+
+                  {hasAnyInfo && (
+                    <Text
+                      style={[
+                        styles.colInfo,
+                        styles.monoVal,
+                        {
+                          color: s.isPR
+                            ? tokens.color.accent.ember
+                            : tokens.color.text.secondary,
+                          fontFamily: tokens.typography.family.mono,
+                        },
+                      ]}
+                    >
+                      {infoParts.length > 0 ? infoParts.join(' · ') : EMPTY_METRIC}
+                    </Text>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        ))}
+
+        {/* Primary Repeat Action (isolated from Destructive Delete below) */}
+        {!isEditing && (
+          <View style={styles.actionsSection}>
+            <Button
+              label="Repeat workout"
+              tier="primary"
+              fullWidth
+              onPress={() => void handleRepeat()}
+            />
+
+            <View style={[styles.dangerZone, { borderTopColor: tokens.color.border.hairline }]}>
+              <Button
+                label="Delete workout"
+                tier="destructive"
+                fullWidth
+                onPress={() => setDeleteConfirmVisible(true)}
+              />
+            </View>
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Shared CustomKeypad when editing sets */}
+      <CustomKeypad
+        draft={keypadDraft}
+        unit={unit}
+        stepValue={weightStep}
+        isSetAlreadyLogged
+        onDigit={pressDigit}
+        onBackspace={keypadBackspace}
+        onStep={(dir) => keypadStep(dir, weightStep)}
+        onSwitchField={switchKeypadField}
+        onSelectRir={setKeypadRir}
+        onLogSet={handleKeypadSaveSet}
+        onDismiss={closeKeypad}
+      />
+
+      {/* Explicit Destructive Confirmation Sheet */}
+      <SheetScaffold
+        visible={deleteConfirmVisible}
+        title="Delete workout?"
+        subtitle={`${current.name} · ${formatDateShort(current.dateKey)}`}
+        onClose={() => setDeleteConfirmVisible(false)}
+        footer={
+          <View style={styles.sheetFooter}>
+            <Button
+              label="Delete permanently"
+              tier="destructive"
+              fullWidth
+              onPress={() => void handleConfirmDelete()}
+            />
+            <Button
+              label="Keep workout"
+              tier="secondary"
+              fullWidth
+              onPress={() => setDeleteConfirmVisible(false)}
+            />
+          </View>
+        }
+      >
+        <Text style={[styles.notesRead, { color: tokens.color.text.secondary }]}>
+          Removing this session updates your monthly totals, weekly muscle counts, and exercise history permanently.
+        </Text>
+      </SheetScaffold>
+
+      {/* Offscreen Skia Share Poster Sheet */}
+      <SharePosterSheet
+        visible={shareVisible}
+        workout={current}
+        onClose={() => setShareVisible(false)}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  backBtn: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingEnd: 12,
+  },
+  backText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  scrollContent: {
+    padding: 16,
+    paddingBottom: 48,
+    gap: 14,
+  },
+  heroBlock: {
+    gap: 6,
+  },
+  title: {
+    fontWeight: '700',
+  },
+  titleInput: {
+    fontSize: 20,
+    fontWeight: '700',
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  dateLine: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
+  editMetaRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  editMetaField: {
+    flex: 1,
+    gap: 4,
+  },
+  fieldLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  metaInput: {
+    minHeight: 44,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+  },
+  summaryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+  },
+  summaryCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 4,
+  },
+  divider: {
+    width: 1,
+    height: 28,
+  },
+  summaryLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  summaryValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  muscleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  muscleChip: {
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  muscleText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  cardBox: {
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+  },
+  notesInput: {
+    minHeight: 72,
+    borderWidth: 1,
+    padding: 10,
+    fontSize: 14,
+    textAlignVertical: 'top',
+  },
+  notesRead: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  exTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    lineHeight: 22,
+  },
+  tableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    gap: 8,
+  },
+  colHead: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  colSet: {
+    width: 34,
+  },
+  colLoad: {
+    flex: 1,
+  },
+  colReps: {
+    width: 64,
+    textAlign: 'center',
+  },
+  colInfo: {
+    width: 78,
+    textAlign: 'right',
+  },
+  editCell: {
+    borderWidth: 1,
+    minHeight: 38,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+  },
+  monoVal: {
+    fontSize: 14,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  actionsSection: {
+    gap: 18,
+    paddingTop: 4,
+  },
+  dangerZone: {
+    borderTopWidth: 1,
+    paddingTop: 18,
+  },
+  sheetFooter: {
+    gap: 8,
+  },
+  emptyBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 14,
+  },
+});

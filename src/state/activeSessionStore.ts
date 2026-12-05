@@ -22,10 +22,15 @@ import {
 } from '../domain/timers';
 import type {
   ActiveSession,
+  ExerciseDefinition,
+  MeasurementEntry,
   ProgramDay,
   RestTimerState,
   SetType,
+  ThemeMode,
+  TrainingProgram,
   UserProfile,
+  WeightEntry,
   WorkoutExercise,
   WorkoutRecord,
   WorkoutSet,
@@ -38,6 +43,7 @@ import {
   renumberSets,
 } from '../domain/workout';
 import { restTimerService } from '../native/restTimerService';
+import { vaultBackupService } from '../native/vaultBackupService';
 import { usePreferencesStore } from './preferencesStore';
 
 export interface DeletedSetUndoSnapshot {
@@ -59,13 +65,17 @@ export interface ActiveSessionStoreState {
   readonly activeSession: ActiveSession | null;
   readonly restTimer: RestTimerState;
   readonly lastDeletedSet: DeletedSetUndoSnapshot | null;
+  readonly lastDeletedWeight: WeightEntry | null;
+  readonly lastDeletedMeasurement: MeasurementEntry | null;
   readonly lastCompletedSummary: CompletedWorkoutSummary | null;
 
   bindRepository: (repo: VaultRepository) => void;
+  getRepository: () => VaultRepository | null;
   hydrate: () => Promise<void>;
 
   startProgramDaySession: (day: ProgramDay, dateKey: string, nowMs?: number, isExtra?: boolean) => Promise<ActiveSession>;
   startEmptySession: (name: string, dateKey: string, nowMs?: number) => Promise<ActiveSession>;
+  repeatWorkoutSession: (source: WorkoutRecord, dateKey: string, nowMs?: number) => Promise<ActiveSession>;
 
   logSet: (params: {
     readonly exerciseIndex: number;
@@ -105,6 +115,20 @@ export interface ActiveSessionStoreState {
   }) => Promise<CompletedWorkoutSummary | null>;
   discardWorkout: () => Promise<void>;
   clearCompletedSummary: () => void;
+
+  // Stage 5 & Stage 6 Vault Mutations
+  updateWorkoutRecord: (workout: WorkoutRecord) => Promise<void>;
+  deleteWorkoutRecord: (workoutId: string) => Promise<void>;
+  logWeightEntry: (params: { readonly weightKg: number; readonly dateKey: string; readonly note?: string }) => Promise<WeightEntry | null>;
+  deleteWeightEntry: (entryId: string) => Promise<void>;
+  undoDeleteWeight: () => Promise<void>;
+  logMeasurementEntry: (entry: Omit<MeasurementEntry, 'id' | 'createdAt'>) => Promise<MeasurementEntry | null>;
+  deleteMeasurementEntry: (entryId: string) => Promise<void>;
+  undoDeleteMeasurement: () => Promise<void>;
+  updateProfile: (patch: Partial<Pick<UserProfile, 'name' | 'tagline' | 'unit' | 'defaultRestSeconds' | 'autoStartRest' | 'hapticsEnabled' | 'soundEnabled' | 'weightIncrementKg' | 'weightIncrementLb' | 'hasCompletedSetup' | 'lastBackupAt' | 'weightGoal'>>) => Promise<void>;
+  setThemeMode: (mode: ThemeMode) => Promise<void>;
+  updateProgram: (program: TrainingProgram) => Promise<void>;
+  addCustomExercise: (def: ExerciseDefinition) => Promise<void>;
 }
 
 let boundRepo: VaultRepository | null = null;
@@ -130,11 +154,15 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
   activeSession: null,
   restTimer: createIdleRestTimerState(),
   lastDeletedSet: null,
+  lastDeletedWeight: null,
+  lastDeletedMeasurement: null,
   lastCompletedSummary: null,
 
   bindRepository: (repo) => {
     boundRepo = repo;
   },
+
+  getRepository: () => boundRepo,
 
   hydrate: async () => {
     if (!boundRepo) {
@@ -203,6 +231,42 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       nowMs,
       name,
     });
+    set({ activeSession: session, lastDeletedSet: null, lastCompletedSummary: null });
+    await persistSessionWriteThrough(session, nowMs);
+    return session;
+  },
+
+  repeatWorkoutSession: async (source, dateKey, nowMs = Date.now()) => {
+    const profile = get().profile;
+    const sessionId = makeUid('wk', nowMs);
+    const exercises: WorkoutExercise[] = source.exercises.map((ex, eIdx) => ({
+      ...ex,
+      id: `${sessionId}_e${eIdx}`,
+      sets: ex.sets.map((s, sIdx) => ({
+        ...s,
+        id: `${sessionId}_e${eIdx}_s${sIdx + 1}`,
+        setNumber: sIdx + 1,
+        plannedWeightKg: s.weightKg,
+        plannedReps: s.reps,
+        isCompleted: false,
+        isPR: false,
+        completedAtMs: null,
+      })),
+    }));
+    const session: ActiveSession = {
+      id: sessionId,
+      profileId: profile?.id ?? 'default',
+      name: source.name,
+      dateKey,
+      programId: source.programId ?? null,
+      programDayId: source.programDayId ?? null,
+      isExtra: false,
+      startedAtMs: nowMs,
+      isPaused: false,
+      pausedAtMs: null,
+      accumulatedPausedMs: 0,
+      exercises,
+    };
     set({ activeSession: session, lastDeletedSet: null, lastCompletedSummary: null });
     await persistSessionWriteThrough(session, nowMs);
     return session;
@@ -620,6 +684,25 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       lastCompletedSummary: summary,
     });
 
+    // Fire-and-forget encrypted SAF auto-backup if user configured BOTH folder + Keystore passphrase
+    if (boundRepo) {
+      const repoRef = boundRepo;
+      void (async () => {
+        try {
+          const bundle = await repoRef.exportVaultBundle(new Date(nowMs).toISOString());
+          const writeRes = await vaultBackupService.runAutoBackupIfConfigured(
+            JSON.stringify(bundle),
+            nowMs
+          );
+          if (writeRes) {
+            await get().updateProfile({ lastBackupAt: new Date(nowMs).toISOString() });
+          }
+        } catch {
+          // Never interrupt session completion if SAF backup fails
+        }
+      })();
+    }
+
     return summary;
   },
 
@@ -638,4 +721,192 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
   },
 
   clearCompletedSummary: () => set({ lastCompletedSummary: null }),
+
+  updateWorkoutRecord: async (workout) => {
+    const profile = get().profile;
+    if (!profile) return;
+    if (boundRepo) {
+      await boundRepo.saveWorkout(profile.id, workout);
+    }
+    const nextWorkouts = profile.workouts
+      .map((w) => (w.id === workout.id ? workout : w))
+      .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+    set({ profile: { ...profile, workouts: nextWorkouts } });
+  },
+
+  deleteWorkoutRecord: async (workoutId) => {
+    const profile = get().profile;
+    if (!profile) return;
+    if (boundRepo) {
+      await boundRepo.deleteWorkout(workoutId);
+    }
+    set({
+      profile: {
+        ...profile,
+        workouts: profile.workouts.filter((w) => w.id !== workoutId),
+      },
+    });
+  },
+
+  logWeightEntry: async ({ weightKg, dateKey, note }) => {
+    const profile = get().profile;
+    if (!profile || !Number.isFinite(weightKg) || weightKg <= 0) return null;
+    const nowMs = Date.now();
+    const entry: WeightEntry = {
+      id: makeUid('wt', nowMs),
+      dateKey,
+      weightKg: Math.round(weightKg * 100) / 100,
+      note: note?.trim() || undefined,
+      createdAt: new Date(nowMs).toISOString(),
+    };
+    if (boundRepo) {
+      await boundRepo.saveWeightEntry(profile.id, entry);
+    }
+    const nextWeights = [entry, ...profile.weights].sort((a, b) =>
+      b.dateKey.localeCompare(a.dateKey) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+    );
+    set({ profile: { ...profile, weights: nextWeights }, lastDeletedWeight: null });
+    return entry;
+  },
+
+  deleteWeightEntry: async (entryId) => {
+    const profile = get().profile;
+    if (!profile) return;
+    const target = profile.weights.find((w) => w.id === entryId) ?? null;
+    if (!target) return;
+    if (boundRepo) {
+      await boundRepo.deleteWeightEntry(entryId);
+    }
+    set({
+      profile: {
+        ...profile,
+        weights: profile.weights.filter((w) => w.id !== entryId),
+      },
+      lastDeletedWeight: target,
+    });
+  },
+
+  undoDeleteWeight: async () => {
+    const profile = get().profile;
+    const target = get().lastDeletedWeight;
+    if (!profile || !target) return;
+    if (boundRepo) {
+      await boundRepo.saveWeightEntry(profile.id, target);
+    }
+    const nextWeights = [target, ...profile.weights].sort((a, b) =>
+      b.dateKey.localeCompare(a.dateKey) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+    );
+    set({ profile: { ...profile, weights: nextWeights }, lastDeletedWeight: null });
+  },
+
+  logMeasurementEntry: async (entryInput) => {
+    const profile = get().profile;
+    if (!profile) return null;
+    const nowMs = Date.now();
+    const entry: MeasurementEntry = {
+      ...entryInput,
+      id: makeUid('ms', nowMs),
+      createdAt: new Date(nowMs).toISOString(),
+    };
+    if (boundRepo) {
+      await boundRepo.saveMeasurementEntry(profile.id, entry);
+    }
+    const nextMeasurements = [entry, ...profile.measurements].sort((a, b) =>
+      b.dateKey.localeCompare(a.dateKey) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+    );
+    set({
+      profile: { ...profile, measurements: nextMeasurements },
+      lastDeletedMeasurement: null,
+    });
+    return entry;
+  },
+
+  deleteMeasurementEntry: async (entryId) => {
+    const profile = get().profile;
+    if (!profile) return;
+    const target = profile.measurements.find((m) => m.id === entryId) ?? null;
+    if (!target) return;
+    if (boundRepo) {
+      await boundRepo.deleteMeasurementEntry(entryId);
+    }
+    set({
+      profile: {
+        ...profile,
+        measurements: profile.measurements.filter((m) => m.id !== entryId),
+      },
+      lastDeletedMeasurement: target,
+    });
+  },
+
+  undoDeleteMeasurement: async () => {
+    const profile = get().profile;
+    const target = get().lastDeletedMeasurement;
+    if (!profile || !target) return;
+    if (boundRepo) {
+      await boundRepo.saveMeasurementEntry(profile.id, target);
+    }
+    const nextMeasurements = [target, ...profile.measurements].sort((a, b) =>
+      b.dateKey.localeCompare(a.dateKey) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+    );
+    set({
+      profile: { ...profile, measurements: nextMeasurements },
+      lastDeletedMeasurement: null,
+    });
+  },
+
+  updateProfile: async (patch) => {
+    const profile = get().profile;
+    if (!profile) return;
+    const updated: UserProfile = { ...profile, ...patch };
+    if (boundRepo) {
+      await boundRepo.saveProfile(updated);
+    }
+    usePreferencesStore.getState().hydrateFromProfile({
+      theme: usePreferencesStore.getState().theme,
+      unit: updated.unit,
+      weightIncrementKg: updated.weightIncrementKg,
+      weightIncrementLb: updated.weightIncrementLb,
+      defaultRestSeconds: updated.defaultRestSeconds,
+      autoStartRest: updated.autoStartRest,
+      hapticsEnabled: updated.hapticsEnabled,
+      soundEnabled: updated.soundEnabled,
+    });
+    set({ profile: updated });
+  },
+
+  setThemeMode: async (mode) => {
+    usePreferencesStore.getState().setTheme(mode);
+    if (boundRepo) {
+      await boundRepo.setSetting<ThemeMode>('theme', mode);
+    }
+  },
+
+  updateProgram: async (program) => {
+    const profile = get().profile;
+    if (!profile) return;
+    const updated: UserProfile = {
+      ...profile,
+      activeProgramId: program.id,
+      program,
+      muscleTargets: program.targets,
+    };
+    if (boundRepo) {
+      await boundRepo.saveProfile(updated);
+    }
+    set({ profile: updated });
+  },
+
+  addCustomExercise: async (def) => {
+    const profile = get().profile;
+    if (!profile) return;
+    if (boundRepo) {
+      await boundRepo.saveCustomExercise(profile.id, def);
+    }
+    set({
+      profile: {
+        ...profile,
+        customExercises: [...profile.customExercises.filter((e) => e.id !== def.id), def],
+      },
+    });
+  },
 }));

@@ -5,14 +5,14 @@ import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getExerciseById } from '../../src/domain/exercises/catalog';
-import { formatSetCount } from '../../domain/formatters';
-import type { ProgramDay } from '../../domain/types';
-import type { MainTabParamList, RootStackParamList } from '../../navigation/types';
-import { useActiveSessionStore } from '../../state/activeSessionStore';
-import { useTheme } from '../../theme/ThemeProvider';
-import { LiveSessionClock } from '../../ui/clocks/LiveSessionClock';
-import { Button } from '../../ui/primitives/Button';
-import { ScreenStateFrame } from '../../ui/primitives/ChartLowData';
+import { formatSetCount } from '../../src/domain/formatters';
+import type { ProgramDay } from '../../src/domain/types';
+import type { MainTabParamList, RootStackParamList } from '../../src/navigation/types';
+import { useActiveSessionStore } from '../../src/state/activeSessionStore';
+import { useTheme } from '../../src/theme/ThemeProvider';
+import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
+import { Button } from '../../src/ui/primitives/Button';
+import { ScreenStateFrame } from '../../src/ui/primitives/ChartLowData';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Train'>,
@@ -228,6 +228,36 @@ export function TrainScreen({ navigation }: Props): React.JSX.Element {
               onPress={() => void handleStartEmpty()}
             />
 
+            <View style={styles.quickLinksRow}>
+              <View style={styles.quickLinkSlot}>
+                <Button
+                  label="Weekly split"
+                  tier="secondary"
+                  compact
+                  fullWidth
+                  onPress={() => navigation.navigate('SplitManager')}
+                />
+              </View>
+              <View style={styles.quickLinkSlot}>
+                <Button
+                  label="Exercises"
+                  tier="secondary"
+                  compact
+                  fullWidth
+                  onPress={() => navigation.navigate('ExerciseLibrary')}
+                />
+              </View>
+              <View style={styles.quickLinkSlot}>
+                <Button
+                  label="PRs"
+                  tier="secondary"
+                  compact
+                  fullWidth
+                  onPress={() => navigation.navigate('PRsList')}
+                />
+              </View>
+            </View>
+
             {__DEV__ && (
               <Button
                 label="Open dev component gallery"
@@ -308,5 +338,12 @@ const styles = StyleSheet.create({
   extraActions: {
     gap: 8,
     paddingTop: 4,
+  },
+  quickLinksRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  quickLinkSlot: {
+    flex: 1,
   },
 });

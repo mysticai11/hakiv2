@@ -48,44 +48,44 @@ Last Updated: 2026-12-04
 
 | Milestone | Description | Status | Verification Evidence |
 |---|---|---|---|
-| **M3.1** | Theme, Motion & Haptics | **PENDING** | — |
-| **M3.2** | Core UI Primitives (`SheetScaffold`, `SegmentedControl`, etc.) | **PENDING** | — |
-| **M3.3** | Custom Lifting Keypad | **PENDING** | — |
-| **M3.4** | Back Arbiter & Component Gallery | **PENDING** | — |
+| **M3.1** | Theme, Motion & Haptics | **DONE** | Built OKLCH-verified Dark & Light tokens (`src/theme/tokens.ts`), locked Reanimated 4 springs (`SPRING_SNAP`, `SPRING_SETTLE`, `SPRING_SHEET`, `SPRING_EFFECTS`) & cubic curves (`src/theme/motion.ts`), bundled `HakiSans` & `JetBrainsMono` `.ttf` fonts (`assets/fonts/`), `ThemeProvider`, and tactile `expo-haptics` + `expo-audio` feedback (`src/native/haptics.ts`). |
+| **M3.2** | Core UI Primitives (`SheetScaffold`, `SegmentedControl`, etc.) | **DONE** | Built 5-Tier `Button`, `SegmentedControl`, `HardwareToggle`, `SwipeRow`, `StatStrip`, `ChartLowData`, and native `@lodev09/react-native-true-sheet` `SheetScaffold` synced with the Back Arbiter via `src/navigation/sheetRegistry.ts`. |
+| **M3.3** | Custom Lifting Keypad | **DONE** | Built pure `keypadLogic.ts` + Reanimated `CustomKeypad.tsx` enforcing blank weighted focus (`—`), overwrite-on-first-key, exact 2dp `±step`, `0 kg` save guard, RIR 0–4 selector, and zero native keyboard flash. |
+| **M3.4** | Back Arbiter & Component Gallery | **DONE** | Built 5-level `backArbiter.ts` synced with `sheetRegistry` and Android `OnBackInvokedCallback`, plus `__DEV__`-guarded `app/dev/gallery.tsx` and Vitest suite `tests/ui/keypadAndBackArbiter.test.ts` (6/6 passing). |
 
 ### Stage 4 — Vertical Slice #1: Core Gym Loop
 
 | Milestone | Description | Status | Verification Evidence |
 |---|---|---|---|
-| **M4.1** | Native Tabs & Isolated Clock | **PENDING** | — |
-| **M4.2** | `Today` & `Train` Screens | **PENDING** | — |
-| **M4.3** | `Active Workout Logger` | **PENDING** | — |
-| **M4.4** | `Finish Workout` -> `Session Complete` Chain | **PENDING** | — |
-| **M4.5** | Kotlin Expo Module #1 (`modules/haki-rest-timer`) | **PENDING** | — |
+| **M4.1** | Native Tabs & Isolated Clock | **DONE** | Built 3-tab shell (`Today`, `Train`, `History`), isolated 1 Hz `LiveSessionClock` & `LiveRestTimerPill`, and immediate SQLite WAL write-through `activeSessionStore.ts`. |
+| **M4.2** | `Today` & `Train` Screens | **DONE** | Built `app/(tabs)/today.tsx` (weekly split-target streak `DEC-1`, resume banner, next scheduled workout, 7d volume/sets, weekly muscle targets, bodyweight summary, Profile trigger) and `app/(tabs)/train.tsx` (scheduled split days, custom quick-start, Manage Split & Library shortcuts). |
+| **M4.3** | `Active Workout Logger` | **DONE** | Built `app/workout/[id].tsx` (`FlashList v2`, never-truncated exercise headers, `PREV` column, warm-up/working/drop/failure set types, `CustomKeypad` + `SwipeRow` delete with Undo banner, live rest timer pill, and inline exercise add/replace). |
+| **M4.4** | `Finish Workout` -> `Session Complete` Chain | **DONE** | Built `FinishWorkoutChainSheet.tsx` keeping `Finish -> Session Complete -> Share` inside a single mounted `TrueSheet` instance (0 frames of `Today` flash between steps) with 5-minute duration snap, short-session warning, PR count, and automatic SAF encrypted auto-backup trigger. |
+| **M4.5** | Kotlin Expo Module #1 (`modules/haki-rest-timer`) | **DONE** | Implemented `HakiRestTimerModule.kt`, `RestTimerForegroundService.kt` (`specialUse` FGS), and `RestTimerActionReceiver.kt` (+15s / -15s / Skip actions); verified autolinking in `npx expo prebuild --platform android --no-install --clean`. |
 
 ### Stage 5 — Vertical Slice #2: History, Body, Skia Analytics & Native Auto-Backup
 
 | Milestone | Description | Status | Verification Evidence |
 |---|---|---|---|
-| **M5.1** | `History -> Workouts` & `Calendar` | **PENDING** | — |
-| **M5.2** | `History -> Stats` & `Exercise Analytics` (Skia) | **PENDING** | — |
-| **M5.3** | `Workout Detail` & `Body (Weight & Measure)` | **PENDING** | — |
-| **M5.4** | Kotlin Expo Module #2 (`modules/haki-vault-backup`) | **PENDING** | — |
+| **M5.1** | `History -> Workouts` & `Calendar` | **DONE** | Built `app/(tabs)/history.tsx` with `FlashList v2` Workouts feed + canonical `getMonthlyTotals()` (always including featured Latest), search filter, Calendar markers (session/PR/weigh-in) with `+ Log session` backfill, and Recap header trigger. |
+| **M5.2** | `History -> Stats` & `Exercise Analytics` (Skia) | **DONE** | Built `WeeklyVolumeChart.tsx`, `MuscleHeatmap.tsx` (interactive anterior/posterior Skia anatomy + low-data/web fallback via `skiaGuard.ts`), `RecentPRsCard.tsx`, and `ExerciseAnalyticsSheet.tsx` (E1RM <= 10r trend, top weight, and per-lift history). |
+| **M5.3** | `Workout Detail` & `Body (Weight & Measure)` | **DONE** | Built `app/workout/detail.tsx` (read-only default, Edit mode with `CustomKeypad`, hide empty `INFO` column, isolated Delete vs Repeat, Share poster) and `app/body/index.tsx` (pure Weight & Measure tabs + `Muscles ›` link, `scrollTop = 0` on tab switch, fixed validation slot, `Today | Yesterday | Pick`, single site selector, nested per-site `SwipeRow` + Undo). |
+| **M5.4** | Kotlin Expo Module #2 (`modules/haki-vault-backup`) | **DONE** | Implemented `HakiVaultBackupModule.kt` & `HakiVaultCrypto.kt` (byte-compatible v1 `.haki` PBKDF2 100k + AES-256-GCM + GZIP + SAF write on `Dispatchers.IO`, pruning ONLY `^haki-auto-.+\.haki$` beyond 7 newest), `vaultBackupService.ts` (Keystore-only passphrase via `expo-secure-store`), and `RestoreConfirmSheet.tsx` (merge-default dry-run preview + replace confirmation). Autolinking verified via `expo prebuild`. |
 
 ### Stage 6 — Vertical Slice #3: Offscreen Skia Posters, Management & Light Theme
 
 | Milestone | Description | Status | Verification Evidence |
 |---|---|---|---|
-| **M6.1** | Offscreen Skia Share Engine (`4:5` & `9:16`) | **PENDING** | — |
-| **M6.2** | Adaptive `Weekly Recap` & Aggregate `Monthly Recap` | **PENDING** | — |
-| **M6.3** | Secondary Surfaces & Onboarding | **PENDING** | — |
-| **M6.4** | Light Theme Full Parity Pass | **PENDING** | — |
+| **M6.1** | Offscreen Skia Share Engine (`4:5` & `9:16`) | **DONE** | Built pure `src/domain/posters/index.ts` and offscreen Skia `skiaPosterRenderer.ts` (`1080×1350` & `1080×1920`, bundled `.ttf` typefaces, optional selfie + scrim, explicit `.dispose()` in `finally`) + `SharePosterSheet.tsx` (`expo-media-library` & `expo-sharing`). |
+| **M6.2** | Adaptive `Weekly Recap` & Aggregate `Monthly Recap` | **DONE** | Built `RecapSheet.tsx` covering adaptive 7-day Weekly Recap and strict calendar-month Monthly Recap (`DEC-2`) with offscreen PNG export; verified layout math in `tests/domain/postersAndRecap.test.ts` (4/4 passing). |
+| **M6.3** | Secondary Surfaces & Onboarding | **DONE** | Built `ProfileSheet.tsx`, `app/settings/index.tsx` (Keystore passphrase + SAF auto-backup setup, manual `.haki` export/restore, theme/units/rest/haptics), `app/program/split.tsx`, `app/library/index.tsx`, `ExercisePickerSheet.tsx`, `app/prs/index.tsx`, and `OnboardingFlow.tsx`. |
+| **M6.4** | Light Theme Full Parity Pass | **DONE** | Verified Dark (`Obsidian & Bone`) and Light (`Editorial Stone`) token parity across all Stage 3–6 screens, Skia charts/posters, and primitives with 0 ESLint raw-color violations. `npm run verify`: `tsc` 0 errors, `eslint` 0 errors/warnings, `vitest` 8/8 suites (41/41 tests passing). |
 
 ### Stage 7 — Hardware Profiling, E2E & Release QA Gate
 
 | Milestone | Description | Status | Verification Evidence |
 |---|---|---|---|
-| **M7.1** | Release APK Hardware Benchmarks, Maestro E2E & Accessibility Gate | **PENDING** | — |
+| **M7.1** | Release APK Hardware Benchmarks, Maestro E2E & Accessibility Gate | **IN PROGRESS (Cloud CI & E2E Ready)** | Completed pre-compile Kotlin/Gradle/Manifest/R8 audit: migrated both `haki-rest-timer` & `haki-vault-backup` to Expo SDK 58 `expo-module-gradle-plugin` + `consumer-rules.pro`, verified Android 14+ `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`, hardened Android 12–16 FGS & SAF `.haki` MIME handling, added CNG plugin `plugins/withHakiAndroidReleaseHardening.js` (R8 rules, `pickFirsts`/`excludes` deduplication, CI release keystore wiring). Created `eas.json`, `.github/workflows/android-apk.yml`, `tests/maestro/01–03*.yaml`, and `docs/STAGE7_PHONE_TEST_CHECKLIST.md`. `npm run verify` (41/41 tests) and `npx expo prebuild --platform android --no-install --clean` passed. Awaiting physical phone Release APK run. |
 
 ### Stage 8 — Post-Gate Daily-Use Enhancements
 

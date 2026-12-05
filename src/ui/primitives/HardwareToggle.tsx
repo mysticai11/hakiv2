@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -42,9 +42,9 @@ export function HardwareToggle({
     } else {
       progress.set(
         withSpring(value ? 1 : 0, {
-          damping: tokens.motion.spring.spatial.damping,
-          stiffness: tokens.motion.spring.spatial.stiffness,
-          mass: tokens.motion.spring.spatial.mass,
+          duration: tokens.motion.spring.spatial.duration,
+          dampingRatio: tokens.motion.spring.spatial.dampingRatio,
+          overshootClamping: tokens.motion.spring.spatial.overshootClamping,
         })
       );
     }

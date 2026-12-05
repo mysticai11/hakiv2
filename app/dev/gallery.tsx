@@ -79,7 +79,6 @@ export function ComponentGalleryScreen({
           </Text>
           <Button label="Tier 1 — Primary CTA" tier="primary" fullWidth onPress={() => {}} />
           <Button label="Tier 1b — Log set (Ember Exclusive)" tier="logSet" fullWidth onPress={() => {}} />
-          <Button label="Tier 2 — Selected Charcoal" tier="selected" fullWidth onPress={() => {}} />
           <Button label="Tier 3 — Secondary Action" tier="secondary" fullWidth onPress={() => {}} />
           <Button label="Tier 4 — Tertiary Text Action" tier="tertiary" onPress={() => {}} />
           <Button label="Tier 5 — Destructive Action" tier="destructive" fullWidth onPress={() => {}} />

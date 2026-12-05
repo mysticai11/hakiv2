@@ -222,6 +222,19 @@ export class VaultRepository {
     return defaultProfile;
   }
 
+  async saveProfile(profile: UserProfile): Promise<void> {
+    await this.upsertProfileRow(profile);
+  }
+
+  async saveCustomExercise(profileId: string, exercise: ExerciseDefinition): Promise<void> {
+    await this.db.run(
+      `INSERT INTO custom_exercises (id, profile_id, definition_json)
+       VALUES (?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET definition_json = excluded.definition_json`,
+      [exercise.id, profileId, JSON.stringify(exercise)]
+    );
+  }
+
   private async upsertProfileRow(profile: UserProfile): Promise<void> {
     await this.db.run(
       `INSERT INTO profiles (
@@ -589,6 +602,14 @@ export class VaultRepository {
         entry.createdAt ?? null,
       ]
     );
+  }
+
+  async deleteWeightEntry(entryId: string): Promise<void> {
+    await this.db.run('DELETE FROM weight_entries WHERE id = ?', [entryId]);
+  }
+
+  async deleteMeasurementEntry(entryId: string): Promise<void> {
+    await this.db.run('DELETE FROM measurement_entries WHERE id = ?', [entryId]);
   }
 
   async exportVaultBundle(exportedAt = new Date().toISOString()): Promise<VaultBundle> {

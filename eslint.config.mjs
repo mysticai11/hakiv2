@@ -1,4 +1,6 @@
 import js from '@eslint/js';
+import reactHooks from 'eslint-plugin-react-hooks';
+import reactNativeA11y from 'eslint-plugin-react-native-a11y';
 import tseslint from 'typescript-eslint';
 
 const RAW_COLOR_REGEX = '(#[0-9a-fA-F]{3,8}\\b|rgba?\\s*\\()';
@@ -20,9 +22,18 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   {
     files: ['src/**/*.ts', 'src/**/*.tsx', 'app/**/*.ts', 'app/**/*.tsx'],
+    plugins: {
+      'react-hooks': reactHooks,
+      'react-native-a11y': reactNativeA11y,
+    },
     rules: {
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'error',
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'error',
+      'react-native-a11y/has-valid-accessibility-role': 'error',
+      'react-native-a11y/has-valid-accessibility-state': 'error',
+      'react-native-a11y/has-valid-accessibility-descriptors': 'warn',
       'no-restricted-imports': [
         'error',
         {
@@ -52,7 +63,17 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ['react', 'react-*', 'expo', 'expo-*', '@react-navigation/*', '@shopify/*', 'zustand', '*legacy-reference*'],
+              group: [
+                'react',
+                'react-*',
+                'expo',
+                'expo-*',
+                '@react-navigation/*',
+                '@shopify/*',
+                '@lodev09/*',
+                'zustand',
+                '*legacy-reference*',
+              ],
               message: 'src/domain/ must remain 100% pure TypeScript with zero React, RN, Expo, or legacy imports.',
             },
           ],
@@ -67,7 +88,7 @@ export default tseslint.config(
       ],
     },
   },
-  // Guardrail 2: Zero raw hex/rgb colors & zero raw ms animation durations outside src/theme/
+  // Guardrail 2: Zero raw hex/rgb colors, zero raw ms animation durations, and logical spacing outside src/theme/
   {
     files: ['src/**/*.ts', 'src/**/*.tsx', 'app/**/*.ts', 'app/**/*.tsx'],
     ignores: ['src/theme/**'],
@@ -85,6 +106,12 @@ export default tseslint.config(
         {
           selector: 'Property[key.name="duration"] > Literal[value=/^[0-9]+$/]',
           message: 'Raw ms animation durations are forbidden outside src/theme/. Use tokens.motion.durationMs.',
+        },
+        {
+          selector:
+            'Property[key.name=/^(marginLeft|marginRight|paddingLeft|paddingRight)$/]',
+          message:
+            'Use logical spacing properties (marginStart, marginEnd, paddingStart, paddingEnd) instead of physical left/right.',
         },
       ],
     },
@@ -111,6 +138,12 @@ export default tseslint.config(
         {
           selector: 'Property[key.name="duration"] > Literal[value=/^[0-9]+$/]',
           message: 'Raw ms animation durations are forbidden outside src/theme/.',
+        },
+        {
+          selector:
+            'Property[key.name=/^(marginLeft|marginRight|paddingLeft|paddingRight)$/]',
+          message:
+            'Use logical spacing properties (marginStart, marginEnd, paddingStart, paddingEnd) instead of physical left/right.',
         },
         {
           selector: 'CallExpression[callee.property.name="toFixed"]',

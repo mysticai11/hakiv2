@@ -63,9 +63,9 @@ export function CustomKeypad({
       } else {
         translateY.set(
           withSpring(0, {
-            damping: tokens.motion.spring.sheet.damping,
-            stiffness: tokens.motion.spring.sheet.stiffness,
-            mass: tokens.motion.spring.sheet.mass,
+            duration: tokens.motion.spring.sheet.duration,
+            dampingRatio: tokens.motion.spring.sheet.dampingRatio,
+            overshootClamping: tokens.motion.spring.sheet.overshootClamping,
           })
         );
       }

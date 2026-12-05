@@ -10,7 +10,7 @@
       android:foregroundServiceType="specialUse">
       <property
         android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-        android:value="Active workout rest timer countdown notification with quick adjust and skip controls" />
+        android:value="Active gym workout rest timer countdown with quick controls" />
     </service>
   </application>
 </manifest>

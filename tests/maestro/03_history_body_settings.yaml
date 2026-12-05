@@ -1,0 +1,74 @@
+appId: app.haki.strength
+name: 03 — History Rollup, Workout Detail Edit Keypad, Body Tabs & Settings Light Theme
+tags:
+  - stage7
+  - secondary-surfaces
+---
+- launchApp
+
+- runFlow:
+    when:
+      visible: "Skip setup"
+    commands:
+      - tapOn: "Skip setup"
+
+# 1. Navigate to History tab and verify Workouts monthly rollup includes Latest session
+- tapOn: "History"
+- assertVisible: "Workouts"
+- assertVisible: "Calendar"
+- assertVisible: "Stats"
+
+# Open featured Latest workout detail if present
+- runFlow:
+    when:
+      visible: "LATEST"
+    commands:
+      - tapOn: "LATEST"
+      # Read-only by default (Edit button visible, Save hidden)
+      - assertVisible: "Edit"
+      - assertNotVisible: "Save"
+      # Enter Edit mode and open CustomKeypad (verifies CustomKeypad opens without Gboard cover)
+      - tapOn: "Edit"
+      - assertVisible: "Save"
+      - runFlow:
+          when:
+            visible: "Edit load for set 1"
+          commands:
+            - tapOn: "Edit load for set 1"
+            - assertVisible: "✓ Save set 1|✓ Log set 1"
+            - tapOn: "Dismiss keypad"
+      - tapOn: "Save"
+      - tapOn: "Back"
+
+# 2. Check Body (Weight & Measure) via Today -> Body card (zero scroll bounce, clean site selector dots)
+- tapOn: "Today"
+- runFlow:
+    when:
+      visible: "Bodyweight"
+    commands:
+      - tapOn: "Bodyweight"
+      - assertVisible: "Weight"
+      - assertVisible: "Measure"
+      - tapOn: "Measure"
+      - assertVisible: "Select Waist measurements"
+      - tapOn: "Select Arms measurements"
+      - assertVisible: "Log arms"
+      - tapOn: "Weight"
+      - assertVisible: "Log weigh-in"
+      - tapOn: "Back"
+
+# 3. Open Settings -> Verify Backup & Auto-Backup status -> Toggle Light & Dark Theme
+- tapOn: "Open settings"
+- assertVisible: "Backup & Vault"
+- assertVisible: "Auto-backup"
+- assertVisible: "Restore from backup (Merge default)"
+
+# Toggle Light theme and confirm full UI remains readable & interactive, then restore Dark
+- scrollUntilVisible:
+    element: "Light"
+    direction: DOWN
+- tapOn: "Light"
+- assertVisible: "Settings"
+- tapOn: "Dark"
+- tapOn: "Back"
+- assertVisible: "Today"

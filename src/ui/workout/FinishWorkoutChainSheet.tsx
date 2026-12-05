@@ -25,6 +25,7 @@ import {
 } from '../../state/activeSessionStore';
 import { usePreferencesStore } from '../../state/preferencesStore';
 import { useTheme } from '../../theme/ThemeProvider';
+import { SharePosterContent } from '../posters/SharePosterSheet';
 import { Button } from '../primitives/Button';
 import { SheetScaffold } from '../primitives/SheetScaffold';
 
@@ -35,12 +36,12 @@ export interface FinishWorkoutChainSheetProps {
   readonly onDiscardComplete: () => void;
 }
 
-type SheetPhase = 'review' | 'confirm_discard' | 'complete';
+type SheetPhase = 'review' | 'confirm_discard' | 'complete' | 'share';
 
 /**
- * Persistent Modal Transition Chain (`Finish Workout -> Session Complete`):
- * - Uses `persistentBackdrop` on `SheetScaffold` so the backdrop & sheet stay mounted
- *   continuously between Finish Review and Session Complete — ZERO flash of `Today`.
+ * Persistent Modal Transition Chain (`Finish Workout -> Session Complete -> Share`):
+ * - Keeps all 3 steps inside a SINGLE mounted `SheetScaffold`/`TrueSheet` instance
+ *   so 0 frames of `Today` ever flash between Finish, Session Complete, and Share!
  * - Implements `+5` snapping (`1 -> 5 -> 10 -> 15`), clamped `-5` floor at `1`, direct
  *   numeric duration entry, actionable `Short session` copy (`< 10 min`), and explicit
  *   crimson `Discard workout` confirmation.
@@ -65,7 +66,6 @@ export function FinishWorkoutChainSheet({
   const [notes, setNotes] = useState<string>('');
   const [saving, setSaving] = useState<boolean>(false);
   const [completedSummary, setCompletedSummary] = useState<CompletedWorkoutSummary | null>(null);
-  const [shareHint, setShareHint] = useState<string | null>(null);
 
   useEffect(() => {
     if (visible && activeSession) {
@@ -75,7 +75,6 @@ export function FinishWorkoutChainSheet({
       setDurationInputText(String(computed));
       setNotes(activeSession.notes ?? '');
       setCompletedSummary(null);
-      setShareHint(null);
       setSaving(false);
     }
   }, [visible, activeSession]);
@@ -128,6 +127,10 @@ export function FinishWorkoutChainSheet({
   };
 
   const handleRequestClose = (): void => {
+    if (phase === 'share') {
+      setPhase('complete');
+      return;
+    }
     if (phase === 'complete') {
       handleDone();
       return;
@@ -154,20 +157,32 @@ export function FinishWorkoutChainSheet({
   const shortSession = isShortSessionDuration(durationMinutes);
 
   const title =
-    phase === 'complete'
-      ? 'Session complete'
-      : phase === 'confirm_discard'
-        ? 'Discard workout?'
-        : 'Finish workout';
+    phase === 'share'
+      ? 'Share workout poster'
+      : phase === 'complete'
+        ? 'Session complete'
+        : phase === 'confirm_discard'
+          ? 'Discard workout?'
+          : 'Finish workout';
 
   const subtitle =
-    phase === 'complete' && completedSummary
-      ? `${completedSummary.workout.name} · ${formatDateShort(completedSummary.workout.dateKey)}`
-      : activeSession
-        ? `${activeSession.name} · ${formatDateShort(activeSession.dateKey)}`
-        : undefined;
+    phase === 'share'
+      ? '1080px Skia PNG export'
+      : phase === 'complete' && completedSummary
+        ? `${completedSummary.workout.name} · ${formatDateShort(completedSummary.workout.dateKey)}`
+        : activeSession
+          ? `${activeSession.name} · ${formatDateShort(activeSession.dateKey)}`
+          : undefined;
 
   const renderFooter = (): React.ReactNode => {
+    if (phase === 'share') {
+      return (
+        <View style={styles.footerStack}>
+          <Button label="Done" tier="secondary" fullWidth onPress={handleDone} />
+        </View>
+      );
+    }
+
     if (phase === 'complete') {
       return (
         <View style={styles.footerStack}>
@@ -178,7 +193,7 @@ export function FinishWorkoutChainSheet({
             fullWidth
             onPress={() => {
               haptics.lightTick();
-              setShareHint('Poster export unlocks in Stage 6.');
+              setPhase('share');
             }}
           />
         </View>
@@ -501,13 +516,11 @@ export function FinishWorkoutChainSheet({
               </View>
             </View>
           )}
-
-          {shareHint && (
-            <Text style={[styles.calloutCopy, { color: tokens.color.text.secondary }]}>
-              {shareHint}
-            </Text>
-          )}
         </View>
+      )}
+
+      {phase === 'share' && completedSummary && (
+        <SharePosterContent workout={completedSummary.workout} onDone={handleDone} />
       )}
     </SheetScaffold>
   );

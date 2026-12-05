@@ -80,7 +80,7 @@ function createWebMemoryDatabase(): DatabasePort {
         muscle_targets_json: params[19],
       };
       store.profiles.set(String(params[0]), row);
-      return;
+      return ok;
     }
 
     if (q === 'DELETE FROM profiles') {
@@ -91,7 +91,7 @@ function createWebMemoryDatabase(): DatabasePort {
       store.weight_entries.clear();
       store.measurement_entries.clear();
       store.custom_exercises.clear();
-      return;
+      return ok;
     }
 
     if (q.startsWith('DELETE FROM workouts WHERE id = ?')) {
@@ -105,7 +105,7 @@ function createWebMemoryDatabase(): DatabasePort {
           }
         }
       }
-      return;
+      return ok;
     }
 
     if (q.startsWith('INSERT INTO workouts')) {
@@ -121,7 +121,7 @@ function createWebMemoryDatabase(): DatabasePort {
         duration_minutes: params[8],
         notes: params[9],
       });
-      return;
+      return ok;
     }
 
     if (q.startsWith('INSERT INTO workout_exercises')) {
@@ -142,7 +142,7 @@ function createWebMemoryDatabase(): DatabasePort {
         cue: params[13],
         notes: params[14],
       });
-      return;
+      return ok;
     }
 
     if (q.startsWith('INSERT INTO workout_sets')) {
@@ -159,7 +159,7 @@ function createWebMemoryDatabase(): DatabasePort {
         is_pr: params[9],
         completed_at_ms: params[10],
       });
-      return;
+      return ok;
     }
 
     if (q.startsWith('INSERT INTO active_session')) {
@@ -180,12 +180,12 @@ function createWebMemoryDatabase(): DatabasePort {
         exercises_json: params[12],
         updated_at_ms: params[13],
       };
-      return;
+      return ok;
     }
 
     if (q.startsWith('DELETE FROM active_session')) {
       store.active_session = null;
-      return;
+      return ok;
     }
 
     if (q.startsWith('INSERT INTO rest_timer_state')) {
@@ -198,7 +198,7 @@ function createWebMemoryDatabase(): DatabasePort {
         acknowledged: params[4],
         updated_at_ms: params[5],
       };
-      return;
+      return ok;
     }
 
     if (q.startsWith('INSERT INTO weight_entries')) {
@@ -210,7 +210,7 @@ function createWebMemoryDatabase(): DatabasePort {
         note: params[4],
         created_at: params[5],
       });
-      return;
+      return ok;
     }
 
     if (q.startsWith('INSERT INTO measurement_entries')) {
@@ -228,7 +228,7 @@ function createWebMemoryDatabase(): DatabasePort {
         note: params[10],
         created_at: params[11],
       });
-      return;
+      return ok;
     }
 
     if (q.startsWith('DELETE FROM custom_exercises WHERE profile_id = ?')) {
@@ -236,7 +236,17 @@ function createWebMemoryDatabase(): DatabasePort {
       for (const [id, row] of store.custom_exercises.entries()) {
         if (row.profile_id === profileId) store.custom_exercises.delete(id);
       }
-      return;
+      return ok;
+    }
+
+    if (q.startsWith('DELETE FROM weight_entries WHERE id = ?')) {
+      store.weight_entries.delete(String(params[0]));
+      return ok;
+    }
+
+    if (q.startsWith('DELETE FROM measurement_entries WHERE id = ?')) {
+      store.measurement_entries.delete(String(params[0]));
+      return ok;
     }
 
     if (q.startsWith('INSERT INTO custom_exercises')) {

@@ -1,0 +1,81 @@
+appId: app.haki.strength
+name: 01 — Cold Start, Precision Keypad (1.25 kg), 0 kg Guard & Finish Chain
+tags:
+  - stage7
+  - core-gym-loop
+---
+# Fresh cold launch
+- launchApp:
+    clearState: true
+
+# Dismiss first-run onboarding if shown on fresh install
+- runFlow:
+    when:
+      visible: "Skip setup"
+    commands:
+      - tapOn: "Skip setup"
+
+- runFlow:
+    when:
+      visible: "Start training"
+    commands:
+      - tapOn: "Start training"
+
+# 1. Verify Today screen renders cleanly
+- assertVisible: "Today"
+
+# 2. Start or resume a workout session
+- runFlow:
+    when:
+      visible: "Continue.*"
+    commands:
+      - tapOn: "Continue.*"
+
+- runFlow:
+    when:
+      visible: "Start.*"
+    commands:
+      - tapOn: "Start.*"
+
+# Verify active logger is visible
+- assertVisible: "Finish"
+
+# 3. Open CustomKeypad on Set 1 weight well and trigger 0 kg save guard
+- tapOn: "Edit weight for set 1"
+- assertVisible: "✓ Log set 1"
+- tapOn: "✓ Log set 1"
+
+# Validation toast must appear WITHOUT blocking numeric keys or clearing keypad
+- assertVisible: ".*load above 0.*"
+
+# 4. Enter exact 1.25 kg load and 8 reps via CustomKeypad (no native Gboard flash)
+- tapOn: "1"
+- tapOn: "."
+- tapOn: "2"
+- tapOn: "5"
+- assertVisible: "1.25"
+
+- tapOn: "Edit reps"
+- tapOn: "8"
+- tapOn: "✓ Log set 1"
+
+# Confirm exact two-decimal display "1.25" is rendered in the logged set row (never "1.3")
+- assertVisible: "1.25"
+
+# 5. Finish Workout -> +5 duration snap -> Save -> Session Complete -> Share summary (single TrueSheet, zero Today flash)
+- tapOn: "Finish"
+- assertVisible: "Save workout"
+- tapOn: "+5"
+- tapOn: "Save workout"
+
+# Session Complete step inside the same TrueSheet
+- assertVisible: "Share summary poster"
+- tapOn: "Share summary poster"
+
+# Share Poster preview step (4:5 / 9:16 toggle visible without flashing Today underneath)
+- assertVisible: "4:5"
+- assertVisible: "9:16"
+- tapOn: "Done"
+
+# Return cleanly to Today tab
+- assertVisible: "Today"

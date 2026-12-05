@@ -52,8 +52,19 @@ const config: ExpoConfig = {
       },
     ],
     'expo-notifications',
-    'expo-font',
+    [
+      'expo-font',
+      {
+        fonts: [
+          './assets/fonts/HakiSans-Regular.ttf',
+          './assets/fonts/HakiSans-Bold.ttf',
+          './assets/fonts/JetBrainsMono-Regular.ttf',
+          './assets/fonts/JetBrainsMono-Bold.ttf',
+        ],
+      },
+    ],
     'expo-secure-store',
+    './plugins/withHakiAndroidReleaseHardening',
   ],
   extra: {
     localFirst: true,

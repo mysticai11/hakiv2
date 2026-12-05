@@ -6,10 +6,10 @@ import {
 } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { haptics } from '../../src/native/haptics';
-import type { MainTabParamList } from '../../navigation/types';
-import { useActiveSessionStore } from '../../state/activeSessionStore';
-import { useTheme } from '../../theme/ThemeProvider';
-import { LiveSessionClock } from '../../ui/clocks/LiveSessionClock';
+import type { MainTabParamList } from '../../src/navigation/types';
+import { useActiveSessionStore } from '../../src/state/activeSessionStore';
+import { useTheme } from '../../src/theme/ThemeProvider';
+import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
 import { HistoryScreen } from './history';
 import { TodayScreen } from './today';
 import { TrainScreen } from './train';

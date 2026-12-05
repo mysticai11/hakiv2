@@ -5,16 +5,27 @@ import {
   useNavigationContainerRef,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { MainTabsLayout } from '../app/(tabs)/_layout';
+import { BodyScreen } from '../app/body';
 import { ComponentGalleryScreen } from '../app/dev/gallery';
+import { ExerciseLibraryScreen } from '../app/library';
+import { SplitManagerScreen } from '../app/program/split';
+import { PRsListScreen } from '../app/prs';
+import { SettingsScreen } from '../app/settings';
 import { WorkoutLoggerScreen } from '../app/workout/[id]';
+import { WorkoutDetailScreen } from '../app/workout/detail';
 import { getPlatformVaultRepository } from './data/platformDatabase';
 import { restTimerService } from './native/restTimerService';
 import { resolveAndroidBackPress } from './navigation/backArbiter';
+import {
+  closeTopmostOpenSheet,
+  hasAnyOpenSheet,
+} from './navigation/sheetRegistry';
 import type { RootStackParamList } from './navigation/types';
 import { useActiveSessionStore } from './state/activeSessionStore';
 import { useKeypadStore } from './state/keypadStore';
@@ -64,7 +75,7 @@ function HakiAppShell(): React.JSX.Element {
     });
   }, []);
 
-  // Wire Android 5-level Back Arbiter (keypad -> sheet -> stack -> tab -> exit)
+  // Wire Android 5-level Back Arbiter (keypad -> TrueSheet/sheet -> stack -> tab -> exit)
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
 
@@ -72,8 +83,10 @@ function HakiAppShell(): React.JSX.Element {
       const result = resolveAndroidBackPress({
         isKeypadOpen: () => useKeypadStore.getState().draft !== null,
         closeKeypad: () => useKeypadStore.getState().close(),
-        isSheetOpen: () => false, // RN Modal onRequestClose handles topmost active sheet first
-        closeTopSheet: () => undefined,
+        isSheetOpen: () => hasAnyOpenSheet(),
+        closeTopSheet: () => {
+          closeTopmostOpenSheet();
+        },
         canPopStack: () => navigationRef.isReady() && navigationRef.canGoBack(),
         popStack: () => {
           if (navigationRef.isReady()) navigationRef.goBack();
@@ -107,6 +120,12 @@ function HakiAppShell(): React.JSX.Element {
       >
         <RootStack.Screen name="MainTabs" component={MainTabsLayout} />
         <RootStack.Screen name="WorkoutLogger" component={WorkoutLoggerScreen} />
+        <RootStack.Screen name="WorkoutDetail" component={WorkoutDetailScreen} />
+        <RootStack.Screen name="Body" component={BodyScreen} />
+        <RootStack.Screen name="Settings" component={SettingsScreen} />
+        <RootStack.Screen name="SplitManager" component={SplitManagerScreen} />
+        <RootStack.Screen name="ExerciseLibrary" component={ExerciseLibraryScreen} />
+        <RootStack.Screen name="PRsList" component={PRsListScreen} />
         {__DEV__ && (
           <RootStack.Screen name="ComponentGallery" component={ComponentGalleryScreen} />
         )}
@@ -117,6 +136,15 @@ function HakiAppShell(): React.JSX.Element {
 
 export default function App(): React.JSX.Element {
   const theme = usePreferencesStore((s) => s.theme);
+
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  useFonts({
+    'HakiSans-Regular': require('../assets/fonts/HakiSans-Regular.ttf') as number,
+    'HakiSans-Bold': require('../assets/fonts/HakiSans-Bold.ttf') as number,
+    'JetBrainsMono-Regular': require('../assets/fonts/JetBrainsMono-Regular.ttf') as number,
+    'JetBrainsMono-Bold': require('../assets/fonts/JetBrainsMono-Bold.ttf') as number,
+  });
+  /* eslint-enable @typescript-eslint/no-require-imports */
 
   return (
     <GestureHandlerRootView style={styles.root}>

@@ -37,7 +37,7 @@ class HakiRestTimerModule : Module() {
     }
 
     AsyncFunction("startRestTimer") { endsAtMs: Double, totalSeconds: Int, exerciseName: String ->
-      val context = appContext.reactContext ?: return@AsyncFunction
+      val context = appContext.reactContext ?: return@AsyncFunction Unit
       val intent = Intent(context, RestTimerForegroundService::class.java).apply {
         action = RestTimerForegroundService.ACTION_START
         putExtra(RestTimerForegroundService.EXTRA_ENDS_AT_MS, endsAtMs.toLong())
@@ -45,24 +45,41 @@ class HakiRestTimerModule : Module() {
         putExtra(RestTimerForegroundService.EXTRA_EXERCISE_NAME, exerciseName)
       }
       ContextCompat.startForegroundService(context, intent)
+      Unit
     }
 
     AsyncFunction("updateRestTimer") { endsAtMs: Double, totalSeconds: Int ->
-      val context = appContext.reactContext ?: return@AsyncFunction
+      val context = appContext.reactContext ?: return@AsyncFunction Unit
       val intent = Intent(context, RestTimerForegroundService::class.java).apply {
         action = RestTimerForegroundService.ACTION_UPDATE
         putExtra(RestTimerForegroundService.EXTRA_ENDS_AT_MS, endsAtMs.toLong())
         putExtra(RestTimerForegroundService.EXTRA_TOTAL_SECONDS, totalSeconds)
       }
-      context.startService(intent)
+      try {
+        context.startService(intent)
+      } catch (_: IllegalStateException) {
+        // Android 12+ background start restriction: fall back to foreground promotion
+        ContextCompat.startForegroundService(context, intent)
+      }
+      Unit
     }
 
     AsyncFunction("stopRestTimer") {
-      val context = appContext.reactContext ?: return@AsyncFunction
+      val context = appContext.reactContext ?: return@AsyncFunction Unit
       val intent = Intent(context, RestTimerForegroundService::class.java).apply {
         action = RestTimerForegroundService.ACTION_STOP
       }
-      context.startService(intent)
+      try {
+        context.startService(intent)
+      } catch (_: IllegalStateException) {
+        // Safe cleanup when app is backgrounded on Android 12+
+        context.stopService(Intent(context, RestTimerForegroundService::class.java))
+        context.getSharedPreferences(RestTimerForegroundService.PREFS_NAME, Context.MODE_PRIVATE)
+          .edit()
+          .putLong(RestTimerForegroundService.KEY_ENDS_AT_MS, 0L)
+          .apply()
+      }
+      Unit
     }
 
     AsyncFunction("getPersistedEndsAtMs") {
