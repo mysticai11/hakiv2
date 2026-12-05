@@ -18,8 +18,11 @@ export interface SegmentedControlProps<T extends string> {
 }
 
 /**
- * 5-Tier Compliant SegmentedControl (Zero White-Pill Collision).
- * Selected segment uses elevated charcoal (`#27272A`) + `1px` `#52525B` border + `#FAFAFA` text.
+ * HAKI 2026 Borderless Recessed SegmentedControl:
+ * - Outer recessed trough (`bg.well` + `SHADOW_WELL`, zero perimeter border).
+ * - Selected segment sits on elevated `bg.surface2` + `SHADOW_SURFACE` (zero white pill collision).
+ * - Guarantees `>= 48 dp` vertical touch target via `hitSlop` on compact variants.
+ * - Android-safe custom font family + weight pairing.
  */
 export function SegmentedControl<T extends string>({
   options,
@@ -29,10 +32,10 @@ export function SegmentedControl<T extends string>({
   accessibilityLabel,
 }: SegmentedControlProps<T>): React.JSX.Element {
   const tokens = useTheme();
-  const outerRadius = tokens.radius.md;
+  const outerRadius = tokens.radius.lg;
   const pad = 3;
   const innerRadius = concentricRadius(outerRadius, pad);
-  const height = compact ? tokens.spacing.touchCompact : 44;
+  const height = compact ? 42 : 48;
   const verticalSlop = Math.max(0, Math.ceil((tokens.spacing.touchMin - height) / 2));
 
   return (
@@ -45,7 +48,7 @@ export function SegmentedControl<T extends string>({
           padding: pad,
           borderRadius: outerRadius,
           backgroundColor: tokens.color.bg.well,
-          borderColor: tokens.color.border.hairline,
+          boxShadow: tokens.shadow.well,
         },
       ]}
     >
@@ -68,21 +71,27 @@ export function SegmentedControl<T extends string>({
               {
                 height: height - pad * 2,
                 borderRadius: innerRadius,
-                backgroundColor: isSelected ? tokens.color.control.selectedBg : 'transparent',
-                borderColor: isSelected ? tokens.color.control.selectedBorder : 'transparent',
+                backgroundColor: isSelected ? tokens.color.bg.surface2 : 'transparent',
+                boxShadow: isSelected ? tokens.shadow.surface : undefined,
               },
             ]}
           >
             <Text
               numberOfLines={1}
+              maxFontSizeMultiplier={1.25}
               style={[
                 styles.label,
                 {
-                  fontSize: compact ? tokens.typography.size.caption : tokens.typography.size.meta,
+                  fontSize: compact ? tokens.typography.size.caption : tokens.typography.size.label,
                   color: isSelected
-                    ? tokens.color.control.selectedInk
-                    : tokens.color.text.secondary,
-                  fontWeight: isSelected ? '600' : '500',
+                    ? tokens.color.text.primary
+                    : tokens.color.text.muted,
+                  fontFamily: isSelected
+                    ? tokens.typography.family.heading
+                    : tokens.typography.family.body,
+                  fontWeight: isSelected
+                    ? tokens.typography.weight.semibold
+                    : tokens.typography.weight.medium,
                 },
               ]}
             >
@@ -98,17 +107,16 @@ export function SegmentedControl<T extends string>({
 const styles = StyleSheet.create({
   track: {
     flexDirection: 'row',
-    borderWidth: 1,
-    gap: 2,
+    gap: 3,
   },
   segment: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
     paddingHorizontal: 8,
   },
   label: {
     letterSpacing: 0.1,
+    includeFontPadding: false,
   },
 });

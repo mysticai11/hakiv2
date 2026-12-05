@@ -8,7 +8,6 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { MainTabsLayout } from '../app/(tabs)/_layout';
 import { BodyScreen } from '../app/body';
@@ -31,6 +30,7 @@ import { useActiveSessionStore } from './state/activeSessionStore';
 import { useKeypadStore } from './state/keypadStore';
 import { usePreferencesStore } from './state/preferencesStore';
 import { ThemeProvider, useTheme } from './theme/ThemeProvider';
+import { PlatformKeyboardProvider } from './ui/primitives/KeyboardShell';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 
@@ -146,14 +146,16 @@ export default function App(): React.JSX.Element {
   });
   /* eslint-enable @typescript-eslint/no-require-imports */
 
+  const content = (
+    <ThemeProvider mode={theme}>
+      <HakiAppShell />
+    </ThemeProvider>
+  );
+
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
-        <KeyboardProvider>
-          <ThemeProvider mode={theme}>
-            <HakiAppShell />
-          </ThemeProvider>
-        </KeyboardProvider>
+        <PlatformKeyboardProvider>{content}</PlatformKeyboardProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

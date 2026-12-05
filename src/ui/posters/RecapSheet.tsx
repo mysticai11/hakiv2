@@ -1,16 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   buildMonthlyRecapModel,
   buildWeeklyRecapModel,
 } from '../../domain/posters';
 import { getLocalDateKey } from '../../domain/program';
+import type { ThemeMode } from '../../domain/types';
 import { renderAndExportRecapPoster } from '../../graphics/posters/skiaPosterRenderer';
 import { haptics } from '../../native/haptics';
 import { useActiveSessionStore } from '../../state/activeSessionStore';
 import { usePreferencesStore } from '../../state/preferencesStore';
 import { useTheme } from '../../theme/ThemeProvider';
-import { Button } from '../primitives/Button';
+import { getThemeTokens } from '../../theme/tokens';
+import { ShareIcon } from '../icons/HakiIcons';
 import { SegmentedControl } from '../primitives/SegmentedControl';
 import { SheetScaffold } from '../primitives/SheetScaffold';
 
@@ -21,9 +23,8 @@ export interface RecapSheetProps {
 }
 
 /**
- * Weekly & Monthly Recap Poster Sheet (Stage 6 M6.2):
- * - Weekly Recap adapts cleanly for 1–3 session weeks with a 7-day Mon–Sun bar chart.
- * - Monthly Recap uses strict calendar month (`DEC-2`) with fixed 2×2 aggregate grid.
+ * Borderless 2026 Weekly & Monthly Recap Poster Sheet:
+ * - Supports Dark Obsidian / Light Ceramic Stone poster export toggle.
  * - Exports 1080×1350 Skia PNG with bundled `.ttf` fonts.
  */
 export function RecapSheet({
@@ -34,11 +35,14 @@ export function RecapSheet({
   const tokens = useTheme();
   const profile = useActiveSessionStore((s) => s.profile);
   const unit = usePreferencesStore((s) => s.unit);
-  const themeMode = usePreferencesStore((s) => s.theme);
+  const appTheme = usePreferencesStore((s) => s.theme);
 
   const [kind, setKind] = useState<'weekly' | 'monthly'>(initialKind);
+  const [posterTheme, setPosterTheme] = useState<ThemeMode>(appTheme);
   const [exporting, setExporting] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const previewTokens = useMemo(() => getThemeTokens(posterTheme), [posterTheme]);
 
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const workouts = useMemo(() => profile?.workouts ?? [], [profile?.workouts]);
@@ -75,7 +79,7 @@ export function RecapSheet({
         kind,
         weekly: weeklyModel,
         monthly: monthlyModel,
-        themeMode,
+        themeMode: posterTheme,
         action,
       });
       haptics.workoutSaved();
@@ -94,74 +98,144 @@ export function RecapSheet({
   return (
     <SheetScaffold
       visible={visible}
-      title="Training recap"
+      title="Training Recap"
       subtitle={kind === 'weekly' ? weeklyModel.rangeLabel : monthlyModel.monthLabel}
       onClose={onClose}
       footer={
         <View style={styles.exportRow}>
-          <View style={styles.flexOne}>
-            <Button
-              label={exporting ? 'Rendering…' : 'Save PNG'}
-              tier="primary"
-              fullWidth
-              disabled={exporting}
-              onPress={() => void handleExport('save')}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Share training recap poster"
+            disabled={exporting}
+            onPress={() => void handleExport('share')}
+            style={({ pressed }) => [
+              styles.sharePrimaryBtn,
+              {
+                backgroundColor: exporting
+                  ? tokens.color.bg.surface2
+                  : pressed
+                    ? tokens.color.accent.ember
+                    : tokens.color.accent.emberFill,
+                borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.surface,
+              },
+            ]}
+          >
+            <ShareIcon
+              size={16}
+              color={exporting ? tokens.color.text.muted : tokens.color.accent.onEmber}
             />
-          </View>
-          <View style={styles.flexOne}>
-            <Button
-              label="Share"
-              tier="secondary"
-              fullWidth
-              disabled={exporting}
-              onPress={() => void handleExport('share')}
-            />
-          </View>
+            <Text
+              style={[
+                styles.sharePrimaryText,
+                {
+                  color: exporting ? tokens.color.text.muted : tokens.color.accent.onEmber,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.bold,
+                },
+              ]}
+            >
+              {exporting ? 'Rendering…' : 'Share'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Save recap PNG"
+            disabled={exporting}
+            onPress={() => void handleExport('save')}
+            style={({ pressed }) => [
+              styles.saveSecondaryBtn,
+              {
+                backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
+                borderRadius: tokens.radius.md,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.saveSecondaryText,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
+              Save
+            </Text>
+          </Pressable>
         </View>
       }
     >
       <View style={styles.stack}>
-        <SegmentedControl<'weekly' | 'monthly'>
-          value={kind}
-          onChange={(v) => {
-            setKind(v);
-            setToastMsg(null);
-          }}
-          options={[
-            { value: 'weekly', label: 'This week' },
-            { value: 'monthly', label: 'This month' },
-          ]}
-        />
+        <View style={styles.switchersRow}>
+          <View style={styles.flexTwo}>
+            <SegmentedControl<'weekly' | 'monthly'>
+              compact
+              value={kind}
+              onChange={(v) => {
+                setKind(v);
+                setToastMsg(null);
+              }}
+              options={[
+                { value: 'weekly', label: 'This week' },
+                { value: 'monthly', label: 'This month' },
+              ]}
+            />
+          </View>
+          <View style={styles.flexOne}>
+            <SegmentedControl<ThemeMode>
+              compact
+              value={posterTheme}
+              onChange={setPosterTheme}
+              options={[
+                { value: 'dark', label: 'Dark' },
+                { value: 'light', label: 'Stone' },
+              ]}
+            />
+          </View>
+        </View>
 
-        {/* Preview Card */}
+        {/* Borderless Swiss Preview Sheet */}
         <View
           style={[
             styles.card,
             {
-              backgroundColor: tokens.color.bg.well,
-              borderColor: tokens.color.border.hairline,
+              backgroundColor: previewTokens.color.bg.canvas,
               borderRadius: tokens.radius.card,
+              boxShadow: tokens.shadow.surface,
             },
           ]}
         >
           <View style={styles.cardHeader}>
-            <Text
-              style={[
-                styles.brandMono,
-                {
-                  color: tokens.color.accent.ember,
-                  fontFamily: tokens.typography.family.monoBold,
-                },
-              ]}
-            >
-              | HAKI
-            </Text>
+            <View style={styles.brandRow}>
+              <View
+                style={[
+                  styles.brandBar,
+                  { backgroundColor: previewTokens.color.accent.ember },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.brandMono,
+                  {
+                    color: previewTokens.color.text.primary,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                HAKI
+              </Text>
+            </View>
             <Text
               style={[
                 styles.metaMono,
                 {
-                  color: tokens.color.text.muted,
+                  color: previewTokens.color.text.muted,
                   fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             >
@@ -175,21 +249,20 @@ export function RecapSheet({
                 style={[
                   styles.recapTitle,
                   {
-                    color: tokens.color.text.primary,
+                    color: previewTokens.color.text.primary,
                     fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
                 {weeklyModel.rangeLabel}
               </Text>
 
-              {/* 7-Day Activity Bar Chart */}
               <View
                 style={[
                   styles.barChart,
                   {
-                    backgroundColor: tokens.color.bg.card,
-                    borderColor: tokens.color.border.hairline,
+                    backgroundColor: previewTokens.color.bg.well,
                     borderRadius: tokens.radius.md,
                   },
                 ]}
@@ -203,8 +276,8 @@ export function RecapSheet({
                           {
                             height: d.isActive ? `${Math.round(d.barRatio * 100)}%` : 4,
                             backgroundColor: d.isActive
-                              ? tokens.color.accent.ember
-                              : tokens.color.border.subtle,
+                              ? previewTokens.color.accent.ember
+                              : previewTokens.color.bg.surface2,
                             borderRadius: tokens.radius.xs,
                           },
                         ]}
@@ -215,9 +288,10 @@ export function RecapSheet({
                         styles.dayLabel,
                         {
                           color: d.isActive
-                            ? tokens.color.text.primary
-                            : tokens.color.text.muted,
+                            ? previewTokens.color.text.primary
+                            : previewTokens.color.text.muted,
                           fontFamily: tokens.typography.family.mono,
+                          fontWeight: tokens.typography.weight.regular,
                         },
                       ]}
                     >
@@ -228,109 +302,50 @@ export function RecapSheet({
               </View>
 
               <View style={styles.grid}>
-                <View
-                  style={[
-                    styles.tile,
-                    {
-                      backgroundColor: tokens.color.bg.card,
-                      borderColor: tokens.color.border.hairline,
-                      borderRadius: tokens.radius.sm,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.tileLabel, { color: tokens.color.text.muted }]}>
-                    Sessions
-                  </Text>
-                  <Text
+                {[
+                  { label: 'SESSIONS', value: String(weeklyModel.sessionCount), accent: false },
+                  { label: 'WORKING SETS', value: String(weeklyModel.totalWorkingSets), accent: false },
+                  { label: 'TONNAGE', value: weeklyModel.totalVolumeLabel, accent: false },
+                  { label: 'NEW PRS', value: String(weeklyModel.totalPRs), accent: true },
+                ].map((tile) => (
+                  <View
+                    key={tile.label}
                     style={[
-                      styles.tileValue,
+                      styles.tile,
                       {
-                        color: tokens.color.text.primary,
-                        fontFamily: tokens.typography.family.monoBold,
+                        backgroundColor: previewTokens.color.bg.surface1,
+                        borderRadius: tokens.radius.sm,
                       },
                     ]}
                   >
-                    {weeklyModel.sessionCount}
-                  </Text>
-                </View>
-
-                <View
-                  style={[
-                    styles.tile,
-                    {
-                      backgroundColor: tokens.color.bg.card,
-                      borderColor: tokens.color.border.hairline,
-                      borderRadius: tokens.radius.sm,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.tileLabel, { color: tokens.color.text.muted }]}>
-                    Working sets
-                  </Text>
-                  <Text
-                    style={[
-                      styles.tileValue,
-                      {
-                        color: tokens.color.text.primary,
-                        fontFamily: tokens.typography.family.monoBold,
-                      },
-                    ]}
-                  >
-                    {weeklyModel.totalWorkingSets}
-                  </Text>
-                </View>
-
-                <View
-                  style={[
-                    styles.tile,
-                    {
-                      backgroundColor: tokens.color.bg.card,
-                      borderColor: tokens.color.border.hairline,
-                      borderRadius: tokens.radius.sm,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.tileLabel, { color: tokens.color.text.muted }]}>
-                    Tonnage
-                  </Text>
-                  <Text
-                    style={[
-                      styles.tileValue,
-                      {
-                        color: tokens.color.text.primary,
-                        fontFamily: tokens.typography.family.monoBold,
-                      },
-                    ]}
-                  >
-                    {weeklyModel.totalVolumeLabel}
-                  </Text>
-                </View>
-
-                <View
-                  style={[
-                    styles.tile,
-                    {
-                      backgroundColor: tokens.color.bg.card,
-                      borderColor: tokens.color.border.hairline,
-                      borderRadius: tokens.radius.sm,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.tileLabel, { color: tokens.color.text.muted }]}>
-                    New PRs
-                  </Text>
-                  <Text
-                    style={[
-                      styles.tileValue,
-                      {
-                        color: tokens.color.accent.ember,
-                        fontFamily: tokens.typography.family.monoBold,
-                      },
-                    ]}
-                  >
-                    {weeklyModel.totalPRs}
-                  </Text>
-                </View>
+                    <Text
+                      style={[
+                        styles.tileLabel,
+                        {
+                          color: previewTokens.color.text.muted,
+                          fontFamily: tokens.typography.family.mono,
+                          fontWeight: tokens.typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {tile.label}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.tileValue,
+                        {
+                          color: tile.accent
+                            ? previewTokens.color.accent.ember
+                            : previewTokens.color.text.primary,
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
+                        },
+                      ]}
+                    >
+                      {tile.value}
+                    </Text>
+                  </View>
+                ))}
               </View>
 
               {weeklyModel.topMuscles.length > 0 && (
@@ -338,12 +353,13 @@ export function RecapSheet({
                   style={[
                     styles.topMuscles,
                     {
-                      color: tokens.color.accent.ember,
+                      color: previewTokens.color.accent.ember,
                       fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
                     },
                   ]}
                 >
-                  {`Top muscles · ${weeklyModel.topMuscles.join(' · ')}`}
+                  {weeklyModel.topMuscles.join(' · ').toUpperCase()}
                 </Text>
               )}
             </>
@@ -353,8 +369,9 @@ export function RecapSheet({
                 style={[
                   styles.recapTitle,
                   {
-                    color: tokens.color.text.primary,
+                    color: previewTokens.color.text.primary,
                     fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
@@ -368,21 +385,30 @@ export function RecapSheet({
                     style={[
                       styles.tile,
                       {
-                        backgroundColor: tokens.color.bg.card,
-                        borderColor: tokens.color.border.hairline,
+                        backgroundColor: previewTokens.color.bg.surface1,
                         borderRadius: tokens.radius.sm,
                       },
                     ]}
                   >
-                    <Text style={[styles.tileLabel, { color: tokens.color.text.muted }]}>
-                      {cell.label}
+                    <Text
+                      style={[
+                        styles.tileLabel,
+                        {
+                          color: previewTokens.color.text.muted,
+                          fontFamily: tokens.typography.family.mono,
+                          fontWeight: tokens.typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {cell.label.toUpperCase()}
                     </Text>
                     <Text
                       style={[
                         styles.tileValue,
                         {
-                          color: tokens.color.text.primary,
+                          color: previewTokens.color.text.primary,
                           fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
                         },
                       ]}
                     >
@@ -397,12 +423,13 @@ export function RecapSheet({
                   style={[
                     styles.topMuscles,
                     {
-                      color: tokens.color.accent.ember,
+                      color: previewTokens.color.accent.ember,
                       fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
                     },
                   ]}
                 >
-                  {`Top muscles · ${monthlyModel.topMuscles.join(' · ')}`}
+                  {monthlyModel.topMuscles.join(' · ').toUpperCase()}
                 </Text>
               )}
             </>
@@ -414,18 +441,24 @@ export function RecapSheet({
             style={[
               styles.toastBanner,
               {
-                backgroundColor: tokens.color.accent.emberSoft,
-                borderColor: tokens.color.border.accent,
+                backgroundColor: tokens.color.accent.emberTint,
                 borderRadius: tokens.radius.sm,
               },
             ]}
           >
+            <View
+              style={[
+                styles.toastBar,
+                { backgroundColor: tokens.color.accent.ember },
+              ]}
+            />
             <Text
               style={[
                 styles.toastText,
                 {
                   color: tokens.color.text.primary,
                   fontFamily: tokens.typography.family.monoBold,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -440,7 +473,14 @@ export function RecapSheet({
 
 const styles = StyleSheet.create({
   stack: {
-    gap: 14,
+    gap: 12,
+  },
+  switchersRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  flexTwo: {
+    flex: 2,
   },
   flexOne: {
     flex: 1,
@@ -449,8 +489,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
+  sharePrimaryBtn: {
+    flex: 6,
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  sharePrimaryText: {
+    fontSize: 15,
+  },
+  saveSecondaryBtn: {
+    flex: 4,
+    minHeight: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveSecondaryText: {
+    fontSize: 14,
+  },
   card: {
-    borderWidth: 1,
     padding: 16,
     gap: 12,
   },
@@ -459,28 +518,33 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  brandBar: {
+    width: 2.5,
+    height: 12,
+  },
   brandMono: {
     fontSize: 12,
-    fontWeight: '700',
     letterSpacing: 1,
   },
   metaMono: {
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 0.8,
+    fontSize: 10,
+    letterSpacing: 0.9,
   },
   recapTitle: {
-    fontSize: 20,
-    fontWeight: '700',
+    fontSize: 19,
   },
   barChart: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
-    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 14,
-    height: 112,
+    height: 104,
   },
   barCol: {
     flex: 1,
@@ -490,7 +554,7 @@ const styles = StyleSheet.create({
   },
   barTrack: {
     flex: 1,
-    width: 14,
+    width: 12,
     justifyContent: 'flex-end',
   },
   barFill: {
@@ -498,7 +562,6 @@ const styles = StyleSheet.create({
   },
   dayLabel: {
     fontSize: 11,
-    fontWeight: '600',
   },
   grid: {
     flexDirection: 'row',
@@ -508,31 +571,33 @@ const styles = StyleSheet.create({
   },
   tile: {
     width: '48.5%',
-    borderWidth: 1,
     padding: 12,
     gap: 4,
   },
   tileLabel: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 10,
+    letterSpacing: 0.8,
   },
   tileValue: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 17,
     fontVariant: ['tabular-nums'],
   },
   topMuscles: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 11,
+    letterSpacing: 0.6,
   },
   toastBanner: {
-    borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    alignItems: 'center',
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    overflow: 'hidden',
+  },
+  toastBar: {
+    width: 2.5,
   },
   toastText: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
     fontSize: 12,
-    fontWeight: '700',
   },
 });

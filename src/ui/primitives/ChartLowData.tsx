@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import Svg, { Line } from 'react-native-svg';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Button } from './Button';
 
@@ -7,93 +8,163 @@ export interface ChartLowDataProps {
   readonly title: string;
   readonly currentCount: number;
   readonly minRequired: number;
+  /** Left date/label for the permanent 48 dp top readout strip. */
+  readonly readoutDate?: string | null;
+  /** Primary value (`28 sp` monoBold) for the permanent top readout strip. */
+  readonly readoutValue?: string | null;
+  /** Optional secondary right-aligned accent metric (e.g., `16 sets`). */
+  readonly readoutBadge?: string | null;
+  /** Legacy single-string readout fallback. */
   readonly scrubReadout?: string | null;
+  readonly isScrubbing?: boolean;
   readonly unitHint?: string;
   readonly children: React.ReactNode;
 }
 
 /**
- * Chart frame with per-chart low-data threshold and permanently reserved scrub readout slot
- * (prevents vertical layout jitter when scrubbing charts in Stage 5).
+ * HAKI 2026 Borderless Precision Chart Frame (`DESIGN_SYSTEM_2026.md` §7.2):
+ * - Zero perimeter card border; plots live directly on `bg.canvas` / recessed `bg.well`.
+ * - Permanent `48 dp` top readout strip (Date left + `24 sp` mono value right; `0 px` layout shift).
+ * - Compact dashed-axis `<ChartLowData />` frame inside the plot bed (replaces giant bordered boxes).
  */
 export function ChartLowData({
   title,
   currentCount,
   minRequired,
+  readoutDate,
+  readoutValue,
+  readoutBadge,
   scrubReadout,
+  isScrubbing = false,
   unitHint,
   children,
 }: ChartLowDataProps): React.JSX.Element {
   const tokens = useTheme();
   const isLowData = currentCount < minRequired;
+  const remaining = Math.max(0, minRequired - currentCount);
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: tokens.color.bg.card,
-          borderColor: tokens.color.border.hairline,
-          borderRadius: tokens.radius.card,
-        },
-      ]}
-    >
-      <View style={styles.headerRow}>
+    <View style={styles.root}>
+      {/* Micro-caps title + active date row */}
+      <View style={styles.titleRow}>
         <Text
+          numberOfLines={1}
           style={[
-            styles.title,
-            { color: tokens.color.text.primary, fontSize: tokens.typography.size.meta },
+            styles.microCaps,
+            {
+              color: isScrubbing ? tokens.color.accent.ember : tokens.color.text.muted,
+              fontFamily: tokens.typography.family.monoBold,
+              fontWeight: tokens.typography.weight.bold,
+            },
           ]}
         >
-          {title}
+          {readoutDate
+            ? `${title.toUpperCase()} · ${readoutDate}`
+            : `${title.toUpperCase()}${isLowData ? ` · ${currentCount}/${minRequired}` : ''}`}
         </Text>
-        <View style={styles.readoutSlot}>
+        {unitHint ? (
           <Text
-            numberOfLines={1}
             style={[
-              styles.readout,
+              styles.unitHint,
               {
-                color: scrubReadout ? tokens.color.accent.ember : tokens.color.text.muted,
-                fontSize: tokens.typography.size.caption,
+                color: tokens.color.text.muted,
                 fontFamily: tokens.typography.family.mono,
+                fontWeight: tokens.typography.weight.regular,
               },
             ]}
           >
-            {scrubReadout ?? unitHint ?? ' '}
+            {unitHint}
           </Text>
-        </View>
+        ) : null}
+      </View>
+
+      {/* Permanent 40 dp top readout strip (0 px vertical shift on scrub) */}
+      <View style={styles.readoutStrip}>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.readoutValue,
+            {
+              color: isScrubbing ? tokens.color.accent.ember : tokens.color.text.primary,
+              fontFamily: tokens.typography.family.monoBold,
+              fontWeight: tokens.typography.weight.bold,
+              fontSize: tokens.typography.size.telemetry,
+              lineHeight: tokens.typography.lineHeight.telemetry,
+            },
+          ]}
+        >
+          {readoutValue ?? scrubReadout ?? '—'}
+        </Text>
+        {readoutBadge ? (
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.readoutBadge,
+              {
+                color: tokens.color.accent.ember,
+                fontFamily: tokens.typography.family.monoBold,
+                fontWeight: tokens.typography.weight.bold,
+              },
+            ]}
+          >
+            {readoutBadge}
+          </Text>
+        ) : null}
       </View>
 
       {isLowData ? (
         <View
           style={[
-            styles.lowDataBox,
+            styles.lowDataBed,
             {
               backgroundColor: tokens.color.bg.well,
-              borderRadius: tokens.radius.md,
-              borderColor: tokens.color.border.hairline,
+              borderRadius: tokens.radius.card,
+              boxShadow: tokens.shadow.well,
             },
           ]}
         >
+          {/* Compact dashed axis hint lines */}
+          <View style={[StyleSheet.absoluteFill, styles.pointerNone]}>
+            <Svg width="100%" height="100%" viewBox="0 0 300 96" preserveAspectRatio="none">
+              <Line
+                x1="12"
+                y1="24"
+                x2="288"
+                y2="24"
+                stroke={tokens.color.chart.gridLine}
+                strokeWidth={0.75}
+                strokeDasharray="4 4"
+              />
+              <Line
+                x1="12"
+                y1="48"
+                x2="288"
+                y2="48"
+                stroke={tokens.color.chart.gridLine}
+                strokeWidth={0.75}
+                strokeDasharray="4 4"
+              />
+              <Line
+                x1="12"
+                y1="72"
+                x2="288"
+                y2="72"
+                stroke={tokens.color.chart.gridLine}
+                strokeWidth={0.75}
+                strokeDasharray="4 4"
+              />
+            </Svg>
+          </View>
           <Text
             style={[
               styles.lowDataTitle,
-              { color: tokens.color.text.primary, fontSize: tokens.typography.size.meta },
-            ]}
-          >
-            Log {minRequired - currentCount} more {minRequired - currentCount === 1 ? 'entry' : 'entries'} to unlock trend
-          </Text>
-          <Text
-            style={[
-              styles.lowDataSub,
               {
-                color: tokens.color.text.muted,
-                fontSize: tokens.typography.size.caption,
-                fontFamily: tokens.typography.family.mono,
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.body,
               },
             ]}
           >
-            {currentCount}/{minRequired} recorded
+            Log {remaining} more {remaining === 1 ? 'entry' : 'entries'} to plot trend
           </Text>
         </View>
       ) : (
@@ -105,6 +176,7 @@ export function ChartLowData({
 
 /**
  * 4-State Screen Contract Frame (`Loading -> Error -> Empty -> Content`).
+ * Borderless Tier 2 surface styling matching HAKI 2026.
  */
 export function ScreenStateFrame({
   status,
@@ -133,13 +205,13 @@ export function ScreenStateFrame({
         <View
           style={[
             styles.skeletonBar,
-            { backgroundColor: tokens.color.bg.card, borderRadius: tokens.radius.card },
+            { backgroundColor: tokens.color.bg.surface1, borderRadius: tokens.radius.card },
           ]}
         />
         <View
           style={[
             styles.skeletonBarShort,
-            { backgroundColor: tokens.color.bg.card, borderRadius: tokens.radius.md },
+            { backgroundColor: tokens.color.bg.surface1, borderRadius: tokens.radius.md },
           ]}
         />
       </View>
@@ -152,16 +224,33 @@ export function ScreenStateFrame({
         style={[
           styles.stateCard,
           {
-            backgroundColor: tokens.color.bg.card,
-            borderColor: tokens.color.control.destructiveBorder,
+            backgroundColor: tokens.color.bg.surface1,
             borderRadius: tokens.radius.card,
+            boxShadow: tokens.shadow.surface,
           },
         ]}
       >
-        <Text style={[styles.stateTitle, { color: tokens.color.text.primary }]}>
+        <Text
+          style={[
+            styles.stateTitle,
+            {
+              color: tokens.color.semantic.danger,
+              fontFamily: tokens.typography.family.heading,
+              fontWeight: tokens.typography.weight.semibold,
+            },
+          ]}
+        >
           Unable to load vault data
         </Text>
-        <Text style={[styles.stateSub, { color: tokens.color.text.secondary }]}>
+        <Text
+          style={[
+            styles.stateSub,
+            {
+              color: tokens.color.text.secondary,
+              fontFamily: tokens.typography.family.body,
+            },
+          ]}
+        >
           {errorMessage ?? 'Something went wrong while reading local storage.'}
         </Text>
         {onRetry && <Button label="Retry" tier="secondary" onPress={onRetry} />}
@@ -175,17 +264,34 @@ export function ScreenStateFrame({
         style={[
           styles.stateCard,
           {
-            backgroundColor: tokens.color.bg.card,
-            borderColor: tokens.color.border.hairline,
+            backgroundColor: tokens.color.bg.surface1,
             borderRadius: tokens.radius.card,
+            boxShadow: tokens.shadow.surface,
           },
         ]}
       >
-        <Text style={[styles.stateTitle, { color: tokens.color.text.primary }]}>
+        <Text
+          style={[
+            styles.stateTitle,
+            {
+              color: tokens.color.text.primary,
+              fontFamily: tokens.typography.family.heading,
+              fontWeight: tokens.typography.weight.semibold,
+            },
+          ]}
+        >
           {emptyTitle ?? 'Nothing logged yet'}
         </Text>
         {emptySubtitle && (
-          <Text style={[styles.stateSub, { color: tokens.color.text.secondary }]}>
+          <Text
+            style={[
+              styles.stateSub,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.body,
+              },
+            ]}
+          >
             {emptySubtitle}
           </Text>
         )}
@@ -200,48 +306,61 @@ export function ScreenStateFrame({
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderWidth: 1,
-    padding: 16,
-    gap: 12,
+  root: {
+    gap: 6,
   },
-  headerRow: {
+  titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  microCaps: {
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.9,
+    includeFontPadding: false,
+  },
+  unitHint: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  readoutStrip: {
+    height: 40,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
     gap: 12,
   },
-  title: {
-    fontWeight: '600',
-    flexShrink: 1,
-  },
-  readoutSlot: {
-    minHeight: 18,
-    minWidth: 64,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  readout: {
+  readoutValue: {
+    letterSpacing: -0.5,
     fontVariant: ['tabular-nums'],
-    fontWeight: '600',
+    includeFontPadding: false,
   },
-  lowDataBox: {
-    borderWidth: 1,
-    paddingVertical: 20,
-    paddingHorizontal: 14,
+  readoutBadge: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  pointerNone: {
+    pointerEvents: 'none',
+  },
+  lowDataBed: {
+    height: 96,
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    overflow: 'hidden',
   },
   lowDataTitle: {
-    fontWeight: '500',
+    fontSize: 13,
     textAlign: 'center',
-  },
-  lowDataSub: {
-    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   stateBox: {
     gap: 12,
-    padding: 16,
+    padding: 20,
   },
   skeletonBar: {
     height: 120,
@@ -250,17 +369,17 @@ const styles = StyleSheet.create({
     height: 64,
   },
   stateCard: {
-    borderWidth: 1,
     padding: 20,
-    margin: 16,
+    margin: 20,
     gap: 10,
     alignItems: 'flex-start',
   },
   stateTitle: {
     fontSize: 16,
-    fontWeight: '600',
+    includeFontPadding: false,
   },
   stateSub: {
     fontSize: 14,
+    lineHeight: 20,
   },
 });

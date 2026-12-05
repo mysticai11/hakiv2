@@ -24,6 +24,10 @@ import {
   type MonthlyRollup,
 } from '../../src/domain/analytics';
 import {
+  computeAnatomy14Recovery,
+  computeSystemicFatigueReport,
+} from '../../src/domain/fatigue';
+import {
   formatDateShort,
   formatDuration,
   formatMonthYear,
@@ -33,8 +37,8 @@ import {
   formatTonnage,
 } from '../../src/domain/formatters';
 import { getLocalDateKey, getScheduledProgramDay } from '../../src/domain/program';
-import type { WorkoutRecord } from '../../src/domain/types';
-import { MuscleHeatmap } from '../../src/graphics/anatomy/MuscleHeatmap';
+import type { CanonicalMuscleId, WorkoutRecord } from '../../src/domain/types';
+import { MuscleHeatmap, type AnatomyAtlasMode } from '../../src/graphics/anatomy/MuscleHeatmap';
 import { WeeklyVolumeChart, type ChartDataPoint } from '../../src/graphics/charts/WeeklyVolumeChart';
 import { haptics } from '../../src/native/haptics';
 import type {
@@ -47,13 +51,30 @@ import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { ExerciseAnalyticsSheet } from '../../src/ui/analytics/ExerciseAnalyticsSheet';
 import { RecentPRsCard, type RecentPRItem } from '../../src/ui/history/RecentPRsCard';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ShareIcon,
+  XIcon,
+} from '../../src/ui/icons/HakiIcons';
 import { RecapSheet } from '../../src/ui/posters/RecapSheet';
 import { Button } from '../../src/ui/primitives/Button';
 import { SegmentedControl } from '../../src/ui/primitives/SegmentedControl';
 
 type HistoryListItem =
-  | { readonly kind: 'month_header'; readonly id: string; readonly rollup: MonthlyRollup }
-  | { readonly kind: 'workout_card'; readonly id: string; readonly workout: WorkoutRecord; readonly isLatest: boolean };
+  | {
+      readonly kind: 'month_header';
+      readonly id: string;
+      readonly rollup: MonthlyRollup;
+      readonly isFirstMonth: boolean;
+    }
+  | {
+      readonly kind: 'workout_row';
+      readonly id: string;
+      readonly workout: WorkoutRecord;
+      readonly isLatest: boolean;
+      readonly isFirstInMonth: boolean;
+    };
 
 const WEEKDAY_HEADERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'] as const;
 
@@ -61,7 +82,7 @@ function buildMonthGrid(monthPrefix: string): Array<string | null> {
   const [yStr, mStr] = monthPrefix.split('-');
   const year = Number(yStr) || 2026;
   const month = Number(mStr) || 1;
-  const firstDow = new Date(Date.UTC(year, month - 1, 1, 12, 0, 0)).getUTCDay(); // 0=Sun..6=Sat
+  const firstDow = new Date(Date.UTC(year, month - 1, 1, 12, 0, 0)).getUTCDay();
   const leadingBlanks = firstDow === 0 ? 6 : firstDow - 1;
   const totalDays = getDaysInCalendarMonth(monthPrefix);
   const cells: Array<string | null> = [];
@@ -75,7 +96,9 @@ function buildMonthGrid(monthPrefix: string): Array<string | null> {
 
 function shiftMonthPrefix(monthPrefix: string, deltaMonths: number): string {
   const [yStr, mStr] = monthPrefix.split('-');
-  const dt = new Date(Date.UTC(Number(yStr) || 2026, (Number(mStr) || 1) - 1 + deltaMonths, 1, 12, 0, 0));
+  const dt = new Date(
+    Date.UTC(Number(yStr) || 2026, (Number(mStr) || 1) - 1 + deltaMonths, 1, 12, 0, 0)
+  );
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
@@ -88,6 +111,8 @@ export function HistoryScreen(): React.JSX.Element {
   const startEmptySession = useActiveSessionStore((s) => s.startEmptySession);
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
   const unit = usePreferencesStore((s) => s.unit);
+  const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
+  const volumeLandmarkPreset = usePreferencesStore((s) => s.volumeLandmarkPreset);
 
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const [subTab, setSubTab] = useState<HistorySubTab>(route.params?.initialTab ?? 'workouts');
@@ -96,6 +121,12 @@ export function HistoryScreen(): React.JSX.Element {
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
   const [statsWindowDays, setStatsWindowDays] = useState<7 | 30 | 90>(30);
   const [recapVisible, setRecapVisible] = useState(false);
+  const [focusedMuscle, setFocusedMuscle] = useState<CanonicalMuscleId | null>(
+    route.params?.focusMuscle ?? null
+  );
+  const [atlasMode, setAtlasMode] = useState<AnatomyAtlasMode>(
+    route.params?.initialAtlasMode ?? 'volume'
+  );
   const [analyticsTarget, setAnalyticsTarget] = useState<{
     readonly id: string;
     readonly name: string;
@@ -107,13 +138,27 @@ export function HistoryScreen(): React.JSX.Element {
     if (route.params?.initialTab) {
       setSubTab(route.params.initialTab);
     }
-    if (route.params?.focusMuscles) {
+    if (route.params?.initialAtlasMode) {
+      setAtlasMode(route.params.initialAtlasMode);
+    }
+    if (route.params?.focusMuscle) {
+      setFocusedMuscle(route.params.focusMuscle);
+      setSubTab('stats');
+      setTimeout(() => {
+        statsScrollRef.current?.scrollTo({ y: 240, animated: true });
+      }, 140);
+    } else if (route.params?.focusMuscles) {
       setSubTab('stats');
       setTimeout(() => {
         statsScrollRef.current?.scrollTo({ y: 240, animated: true });
       }, 140);
     }
-  }, [route.params?.initialTab, route.params?.focusMuscles]);
+  }, [
+    route.params?.initialTab,
+    route.params?.focusMuscles,
+    route.params?.focusMuscle,
+    route.params?.initialAtlasMode,
+  ]);
 
   const workouts = useMemo(
     () => (profile?.workouts ?? []).filter(hasCompletedWorkingSets),
@@ -122,7 +167,6 @@ export function HistoryScreen(): React.JSX.Element {
   const weights = useMemo(() => profile?.weights ?? [], [profile?.weights]);
   const customExercises = useMemo(() => profile?.customExercises ?? [], [profile?.customExercises]);
 
-  // Filtered workouts for the Workouts list
   const filteredWorkouts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return workouts;
@@ -133,24 +177,33 @@ export function HistoryScreen(): React.JSX.Element {
     });
   }, [workouts, searchQuery]);
 
-  // Canonical monthly rollups — ALWAYS includes the featured Latest session inside its month header
   const monthlyRollups = useMemo(() => getMonthlyTotals(filteredWorkouts), [filteredWorkouts]);
 
   const flatHistoryItems = useMemo<HistoryListItem[]>(() => {
     const out: HistoryListItem[] = [];
     let latestAssigned = false;
-    for (const rollup of monthlyRollups) {
-      out.push({ kind: 'month_header', id: `m_${rollup.monthKey}`, rollup });
-      for (const w of rollup.workouts) {
+    monthlyRollups.forEach((rollup, monthIdx) => {
+      out.push({
+        kind: 'month_header',
+        id: `m_${rollup.monthKey}`,
+        rollup,
+        isFirstMonth: monthIdx === 0,
+      });
+      rollup.workouts.forEach((w, wIdx) => {
         const isLatest = !latestAssigned && searchQuery.trim().length === 0;
         if (isLatest) latestAssigned = true;
-        out.push({ kind: 'workout_card', id: `w_${w.id}`, workout: w, isLatest });
-      }
-    }
+        out.push({
+          kind: 'workout_row',
+          id: `w_${w.id}`,
+          workout: w,
+          isLatest,
+          isFirstInMonth: wIdx === 0,
+        });
+      });
+    });
     return out;
   }, [monthlyRollups, searchQuery]);
 
-  // Calendar maps
   const workoutsByDate = useMemo(() => {
     const map = new Map<string, WorkoutRecord[]>();
     for (const w of workouts) {
@@ -185,10 +238,33 @@ export function HistoryScreen(): React.JSX.Element {
     [profile?.program, selectedDateKey]
   );
 
-  // Stats data
   const periodStats = useMemo(
     () => computePeriodAnalytics(workouts, statsWindowDays, todayKey, customExercises),
     [workouts, statsWindowDays, todayKey, customExercises]
+  );
+
+  const recoveryMap = useMemo(
+    () =>
+      computeAnatomy14Recovery({
+        workouts,
+        nowMs: Date.now(),
+        customExercises,
+      }),
+    [workouts, customExercises]
+  );
+
+  const fatigueReport = useMemo(
+    () =>
+      computeSystemicFatigueReport({
+        workouts,
+        anchorDateKey: todayKey,
+        nowMs: Date.now(),
+        preset: volumeLandmarkPreset,
+        customExercises,
+        availablePlatesKg,
+        unit,
+      }),
+    [workouts, todayKey, volumeLandmarkPreset, customExercises, availablePlatesKg, unit]
   );
 
   const volumeChartPoints = useMemo<ChartDataPoint[]>(() => {
@@ -200,6 +276,7 @@ export function HistoryScreen(): React.JSX.Element {
         id: w.id,
         dateKey: w.dateKey,
         value: computeWorkoutVolumeKg(w),
+        label: formatSetCount(getWorkingSetsCount(w)),
       }));
   }, [workouts]);
 
@@ -225,7 +302,6 @@ export function HistoryScreen(): React.JSX.Element {
     return items.slice(0, 6);
   }, [workouts]);
 
-  // Dynamic tab-aware header subtitle
   const headerSubtitle = useMemo(() => {
     if (subTab === 'calendar') {
       const monthCount = workouts.filter((w) => w.dateKey.startsWith(calendarMonth)).length;
@@ -233,7 +309,7 @@ export function HistoryScreen(): React.JSX.Element {
     }
     if (subTab === 'stats') {
       const vol = formatTonnage(periodStats.volumeKg, unit, { compactTonnes: true }).compact;
-      return `Last ${statsWindowDays} days · ${formatSessionCount(periodStats.sessions)} · ${vol}`;
+      return `Last ${statsWindowDays}d · ${formatSessionCount(periodStats.sessions)} · ${vol}`;
     }
     return `${formatSessionCount(workouts.length)} logged`;
   }, [subTab, workouts, calendarMonth, periodStats, statsWindowDays, unit]);
@@ -260,8 +336,10 @@ export function HistoryScreen(): React.JSX.Element {
               styles.title,
               {
                 color: tokens.color.text.primary,
-                fontSize: tokens.typography.size.h1,
+                fontSize: tokens.typography.size.screenTitle,
+                lineHeight: tokens.typography.lineHeight.screenTitle,
                 fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.bold,
               },
             ]}
           >
@@ -273,6 +351,7 @@ export function HistoryScreen(): React.JSX.Element {
               {
                 color: tokens.color.text.secondary,
                 fontFamily: tokens.typography.family.mono,
+                fontWeight: tokens.typography.weight.regular,
               },
             ]}
           >
@@ -282,68 +361,161 @@ export function HistoryScreen(): React.JSX.Element {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Open weekly and monthly recap"
-          hitSlop={8}
+          hitSlop={4}
           onPress={() => {
             haptics.lightTick();
             setRecapVisible(true);
           }}
-          style={[
+          style={({ pressed }) => [
             styles.recapBtn,
             {
-              backgroundColor: tokens.color.control.secondaryBg,
-              borderColor: tokens.color.control.secondaryBorder,
-              borderRadius: tokens.radius.sm,
-              borderCurve: 'continuous',
+              backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
+              borderRadius: tokens.radius.md,
+              boxShadow: tokens.shadow.surface,
             },
           ]}
         >
-          <Text style={[styles.recapBtnText, { color: tokens.color.control.secondaryInk }]}>
+          <ShareIcon size={16} color={tokens.color.text.primary} />
+          <Text
+            style={[
+              styles.recapBtnText,
+              {
+                color: tokens.color.text.primary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.bold,
+              },
+            ]}
+          >
             Recap
           </Text>
         </Pressable>
       </View>
 
-      {/* 3-Tab Segmented Switch */}
-      <View style={styles.segmentWrap}>
-        <SegmentedControl<HistorySubTab>
-          value={subTab}
-          onChange={setSubTab}
-          options={[
+      {/* Clean Underlined Text Tabs (Workouts | Calendar | Stats) */}
+      <View
+        style={[
+          styles.underlineTabRow,
+          { borderBottomColor: tokens.color.border.hairline },
+        ]}
+      >
+        {(
+          [
             { value: 'workouts', label: 'Workouts' },
             { value: 'calendar', label: 'Calendar' },
             { value: 'stats', label: 'Stats' },
-          ]}
-        />
+          ] as const
+        ).map((tab) => {
+          const isActive = subTab === tab.value;
+          return (
+            <Pressable
+              key={tab.value}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: isActive }}
+              onPress={() => {
+                haptics.lightTick();
+                setSubTab(tab.value);
+              }}
+              style={styles.underlineTabItem}
+            >
+              <Text
+                style={[
+                  styles.underlineTabText,
+                  {
+                    color: isActive ? tokens.color.text.primary : tokens.color.text.muted,
+                    fontFamily: isActive
+                      ? tokens.typography.family.heading
+                      : tokens.typography.family.body,
+                    fontWeight: isActive
+                      ? tokens.typography.weight.bold
+                      : tokens.typography.weight.medium,
+                  },
+                ]}
+              >
+                {tab.label}
+              </Text>
+              {isActive && (
+                <View
+                  style={[
+                    styles.underlineTabRule,
+                    { backgroundColor: tokens.color.accent.ember },
+                  ]}
+                />
+              )}
+            </Pressable>
+          );
+        })}
       </View>
 
       {/* TAB 1: WORKOUTS */}
       {subTab === 'workouts' && (
         <View style={styles.flexOne}>
           <View style={styles.searchWrap}>
-            <TextInput
-              accessibilityLabel="Search workouts or exercises"
-              placeholder="Search workouts or lifts…"
-              placeholderTextColor={tokens.color.text.muted}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
+            <View
               style={[
-                styles.searchInput,
+                styles.searchWell,
                 {
                   backgroundColor: tokens.color.bg.well,
-                  borderColor: tokens.color.border.hairline,
-                  color: tokens.color.text.primary,
                   borderRadius: tokens.radius.sm,
+                  boxShadow: tokens.shadow.well,
                 },
               ]}
-            />
+            >
+              <TextInput
+                accessibilityLabel="Search workouts or exercises"
+                placeholder="Search workouts or lifts…"
+                placeholderTextColor={tokens.color.text.muted}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                style={[
+                  styles.searchInput,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              />
+              {searchQuery.length > 0 && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  hitSlop={6}
+                  onPress={() => {
+                    haptics.lightTick();
+                    setSearchQuery('');
+                  }}
+                  style={styles.searchClearBtn}
+                >
+                  <XIcon size={16} color={tokens.color.text.muted} />
+                </Pressable>
+              )}
+            </View>
           </View>
 
           {flatHistoryItems.length === 0 ? (
             <View style={styles.emptyWrap}>
-              <Text style={[styles.emptyTitle, { color: tokens.color.text.primary }]}>
+              <Text
+                style={[
+                  styles.emptyTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
                 {searchQuery.trim() ? 'No matching sessions' : 'No completed sessions yet'}
               </Text>
-              <Text style={[styles.emptyCopy, { color: tokens.color.text.secondary }]}>
+              <Text
+                style={[
+                  styles.emptyCopy,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
                 {searchQuery.trim()
                   ? 'Try another lift name or clear the search filter.'
                   : 'Complete your first workout to populate monthly volume rollups and session history.'}
@@ -360,13 +532,24 @@ export function HistoryScreen(): React.JSX.Element {
                   const r = item.rollup;
                   const vol = formatTonnage(r.totalVolumeKg, unit, { compactTonnes: true }).compact;
                   return (
-                    <View style={styles.monthHeader}>
+                    <View
+                      style={[
+                        styles.monthHeader,
+                        !item.isFirstMonth && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: tokens.color.border.hairline,
+                          marginTop: 12,
+                          paddingTop: 16,
+                        },
+                      ]}
+                    >
                       <Text
                         style={[
                           styles.monthTitle,
                           {
                             color: tokens.color.text.primary,
                             fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.bold,
                           },
                         ]}
                       >
@@ -378,6 +561,7 @@ export function HistoryScreen(): React.JSX.Element {
                           {
                             color: tokens.color.text.secondary,
                             fontFamily: tokens.typography.family.mono,
+                            fontWeight: tokens.typography.weight.regular,
                           },
                         ]}
                       >
@@ -391,7 +575,11 @@ export function HistoryScreen(): React.JSX.Element {
                 const workingSets = getWorkingSetsCount(w);
                 const tonnage = formatTonnage(computeWorkoutVolumeKg(w), unit).compact;
                 const topMuscles = getTopMuscles(w, 3, customExercises);
-                const metaParts = [formatSetCount(workingSets)];
+                const hasPR = w.exercises.some((ex) =>
+                  ex.sets.some((s) => isWorkingSet(s) && s.isPR)
+                );
+
+                const metaParts: string[] = [formatSetCount(workingSets)];
                 if (w.durationMinutes > 0) {
                   metaParts.push(formatDuration(w.durationMinutes));
                 }
@@ -405,21 +593,39 @@ export function HistoryScreen(): React.JSX.Element {
                       haptics.lightTick();
                       navigation.navigate('WorkoutDetail', { workoutId: w.id });
                     }}
-                    style={[
-                      styles.workoutCard,
+                    style={({ pressed }) => [
+                      styles.workoutRow,
                       {
-                        backgroundColor: tokens.color.bg.card,
-                        borderColor: item.isLatest
-                          ? tokens.color.border.selected
-                          : tokens.color.border.hairline,
-                        borderRadius: tokens.radius.card,
-                        borderCurve: 'continuous',
-                        boxShadow: tokens.shadow.card,
+                        backgroundColor: pressed
+                          ? tokens.color.bg.surface2
+                          : item.isLatest
+                            ? tokens.color.bg.surface1
+                            : 'transparent',
+                        borderRadius: item.isLatest ? tokens.radius.card : 0,
+                        boxShadow: item.isLatest ? tokens.shadow.surface : undefined,
                       },
+                      !item.isLatest &&
+                        !item.isFirstInMonth && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: tokens.color.border.hairline,
+                        },
                     ]}
                   >
-                    <View style={styles.cardTopRow}>
-                      <View style={styles.cardTitleWrap}>
+                    {item.isLatest && (
+                      <View
+                        style={[
+                          styles.latestDatumRail,
+                          styles.pointerNone,
+                          {
+                            width: tokens.touch.datumRailWidth,
+                            backgroundColor: tokens.color.accent.ember,
+                          },
+                        ]}
+                      />
+                    )}
+
+                    <View style={styles.rowTop}>
+                      <View style={styles.rowTitleWrap}>
                         {item.isLatest && (
                           <Text
                             style={[
@@ -427,31 +633,45 @@ export function HistoryScreen(): React.JSX.Element {
                               {
                                 color: tokens.color.accent.ember,
                                 fontFamily: tokens.typography.family.monoBold,
+                                fontWeight: tokens.typography.weight.bold,
                               },
                             ]}
                           >
-                            LATEST SESSION
+                            LATEST
                           </Text>
                         )}
-                        <Text
-                          numberOfLines={2}
-                          style={[
-                            styles.cardTitle,
-                            {
-                              color: tokens.color.text.primary,
-                              fontFamily: tokens.typography.family.heading,
-                            },
-                          ]}
-                        >
-                          {w.name}
-                        </Text>
+                        <View style={styles.titleWithPrRow}>
+                          <Text
+                            numberOfLines={2}
+                            style={[
+                              styles.rowTitle,
+                              {
+                                color: tokens.color.text.primary,
+                                fontFamily: tokens.typography.family.heading,
+                                fontWeight: tokens.typography.weight.semibold,
+                              },
+                            ]}
+                          >
+                            {w.name}
+                          </Text>
+                          {hasPR && (
+                            <View
+                              accessibilityLabel="Contains personal record"
+                              style={[
+                                styles.inlinePrDot,
+                                { backgroundColor: tokens.color.accent.ember },
+                              ]}
+                            />
+                          )}
+                        </View>
                       </View>
                       <Text
                         style={[
-                          styles.cardDate,
+                          styles.rowDate,
                           {
                             color: tokens.color.text.secondary,
                             fontFamily: tokens.typography.family.mono,
+                            fontWeight: tokens.typography.weight.regular,
                           },
                         ]}
                       >
@@ -461,10 +681,11 @@ export function HistoryScreen(): React.JSX.Element {
 
                     <Text
                       style={[
-                        styles.cardStats,
+                        styles.rowStats,
                         {
                           color: tokens.color.text.secondary,
                           fontFamily: tokens.typography.family.mono,
+                          fontWeight: tokens.typography.weight.regular,
                         },
                       ]}
                     >
@@ -472,25 +693,19 @@ export function HistoryScreen(): React.JSX.Element {
                     </Text>
 
                     {topMuscles.length > 0 && (
-                      <View style={styles.muscleRow}>
-                        {topMuscles.map((m) => (
-                          <View
-                            key={m}
-                            style={[
-                              styles.muscleChip,
-                              {
-                                backgroundColor: tokens.color.bg.well,
-                                borderColor: tokens.color.border.hairline,
-                                borderRadius: tokens.radius.xs,
-                              },
-                            ]}
-                          >
-                            <Text style={[styles.muscleText, { color: tokens.color.text.secondary }]}>
-                              {formatMuscleLabel(m)}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.muscleInlineText,
+                          {
+                            color: tokens.color.text.muted,
+                            fontFamily: tokens.typography.family.body,
+                            fontWeight: tokens.typography.weight.regular,
+                          },
+                        ]}
+                      >
+                        {topMuscles.map((m) => formatMuscleLabel(m)).join(' · ')}
+                      </Text>
                     )}
                   </Pressable>
                 );
@@ -509,13 +724,11 @@ export function HistoryScreen(): React.JSX.Element {
         >
           <View
             style={[
-              styles.cardBox,
+              styles.surfacePanel,
               {
-                backgroundColor: tokens.color.bg.card,
-                borderColor: tokens.color.border.hairline,
+                backgroundColor: tokens.color.bg.surface1,
                 borderRadius: tokens.radius.card,
-                borderCurve: 'continuous',
-                boxShadow: tokens.shadow.card,
+                boxShadow: tokens.shadow.surface,
               },
             ]}
           >
@@ -528,16 +741,15 @@ export function HistoryScreen(): React.JSX.Element {
                   haptics.lightTick();
                   setCalendarMonth((m) => shiftMonthPrefix(m, -1));
                 }}
-                style={[
+                style={({ pressed }) => [
                   styles.calNavBtn,
                   {
-                    backgroundColor: tokens.color.control.secondaryBg,
-                    borderColor: tokens.color.control.secondaryBorder,
+                    backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
                     borderRadius: tokens.radius.sm,
                   },
                 ]}
               >
-                <Text style={{ color: tokens.color.text.primary, fontSize: 16 }}>‹</Text>
+                <ChevronLeftIcon size={18} color={tokens.color.text.primary} />
               </Pressable>
               <Text
                 style={[
@@ -545,6 +757,7 @@ export function HistoryScreen(): React.JSX.Element {
                   {
                     color: tokens.color.text.primary,
                     fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
@@ -557,16 +770,15 @@ export function HistoryScreen(): React.JSX.Element {
                   haptics.lightTick();
                   setCalendarMonth((m) => shiftMonthPrefix(m, 1));
                 }}
-                style={[
+                style={({ pressed }) => [
                   styles.calNavBtn,
                   {
-                    backgroundColor: tokens.color.control.secondaryBg,
-                    borderColor: tokens.color.control.secondaryBorder,
+                    backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
                     borderRadius: tokens.radius.sm,
                   },
                 ]}
               >
-                <Text style={{ color: tokens.color.text.primary, fontSize: 16 }}>›</Text>
+                <ChevronRightIcon size={18} color={tokens.color.text.primary} />
               </Pressable>
             </View>
 
@@ -580,6 +792,7 @@ export function HistoryScreen(): React.JSX.Element {
                     {
                       color: tokens.color.text.muted,
                       fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
                     },
                   ]}
                 >
@@ -588,7 +801,7 @@ export function HistoryScreen(): React.JSX.Element {
               ))}
             </View>
 
-            {/* Day Grid */}
+            {/* Borderless 7-Column Day Grid */}
             <View style={styles.calGrid}>
               {monthCells.map((dateKey, idx) => {
                 if (!dateKey) {
@@ -600,7 +813,6 @@ export function HistoryScreen(): React.JSX.Element {
                 const hasWorkout = workoutsByDate.has(dateKey);
                 const hasPR = prDateSet.has(dateKey);
                 const hasWeighIn = weighInDateSet.has(dateKey);
-                const isPlanned = Boolean(getScheduledProgramDay(profile?.program ?? null, dateKey));
 
                 return (
                   <Pressable
@@ -612,73 +824,78 @@ export function HistoryScreen(): React.JSX.Element {
                       haptics.lightTick();
                       setSelectedDateKey(dateKey);
                     }}
-                    style={[
-                      styles.calCell,
-                      {
-                        backgroundColor: isSelected
-                          ? tokens.color.control.selectedBg
-                          : 'transparent',
-                        borderColor: isSelected
-                          ? tokens.color.control.selectedBorder
-                          : isToday
-                            ? tokens.color.border.accent
-                            : 'transparent',
-                        borderWidth: 1,
-                        borderRadius: tokens.radius.sm,
-                      },
-                    ]}
+                    style={styles.calCell}
                   >
-                    <Text
+                    <View
                       style={[
-                        styles.calDayNum,
-                        {
-                          color: isSelected
-                            ? tokens.color.control.selectedInk
-                            : tokens.color.text.primary,
-                          fontFamily: tokens.typography.family.mono,
+                        styles.calTile,
+                        isSelected && {
+                          backgroundColor: tokens.color.bg.surface2,
+                          borderColor: tokens.color.accent.ember,
+                          borderWidth: 1.5,
+                          borderRadius: tokens.radius.sm,
                         },
                       ]}
                     >
-                      {dayNum}
-                    </Text>
-
-                    {/* Distinct Marker Dots: Workout (solid ink), PR (ember), Weigh-in (hollow ring) */}
-                    <View style={styles.markerRow}>
-                      {hasWorkout && (
-                        <View
-                          style={[
-                            styles.markerDot,
-                            { backgroundColor: tokens.color.text.primary },
-                          ]}
-                        />
-                      )}
-                      {hasPR && (
-                        <View
-                          style={[
-                            styles.markerDot,
-                            { backgroundColor: tokens.color.accent.ember },
-                          ]}
-                        />
-                      )}
-                      {hasWeighIn && (
-                        <View
-                          style={[
-                            styles.markerRing,
-                            { borderColor: tokens.color.text.secondary },
-                          ]}
-                        />
-                      )}
-                    </View>
-
-                    {/* Planned split day subtle underline */}
-                    {isPlanned && !hasWorkout && (
-                      <View
+                      <Text
                         style={[
-                          styles.plannedLine,
-                          { backgroundColor: tokens.color.border.strong },
+                          styles.calDayNum,
+                          {
+                            color: isSelected
+                              ? tokens.color.text.primary
+                              : tokens.color.text.primary,
+                            fontFamily: isSelected
+                              ? tokens.typography.family.monoBold
+                              : tokens.typography.family.mono,
+                            fontWeight: isSelected
+                              ? tokens.typography.weight.bold
+                              : tokens.typography.weight.regular,
+                          },
                         ]}
-                      />
-                    )}
+                      >
+                        {dayNum}
+                      </Text>
+
+                      {/* Today 14 dp hairline underline */}
+                      {isToday && !isSelected ? (
+                        <View
+                          style={[
+                            styles.todayUnderline,
+                            { backgroundColor: tokens.color.border.control },
+                          ]}
+                        />
+                      ) : (
+                        <View style={styles.todayUnderlineSpacer} />
+                      )}
+
+                      {/* Fixed 8 dp Marker Row: Workout = 4.5 dp Ember dot, PR = 5.5 dp diamond, Weigh-in = 7x1.5 dp bar */}
+                      <View style={styles.markerRow}>
+                        {hasWorkout && (
+                          <View
+                            style={[
+                              styles.markerCircle,
+                              { backgroundColor: tokens.color.accent.ember },
+                            ]}
+                          />
+                        )}
+                        {hasPR && (
+                          <View
+                            style={[
+                              styles.markerDiamond,
+                              { backgroundColor: tokens.color.accent.ember },
+                            ]}
+                          />
+                        )}
+                        {hasWeighIn && (
+                          <View
+                            style={[
+                              styles.markerBar,
+                              { backgroundColor: tokens.color.text.secondary },
+                            ]}
+                          />
+                        )}
+                      </View>
+                    </View>
                   </Pressable>
                 );
               })}
@@ -687,18 +904,53 @@ export function HistoryScreen(): React.JSX.Element {
             {/* Legend */}
             <View style={[styles.legendRow, { borderTopColor: tokens.color.border.hairline }]}>
               <View style={styles.legendItem}>
-                <View style={[styles.markerDot, { backgroundColor: tokens.color.text.primary }]} />
-                <Text style={[styles.legendText, { color: tokens.color.text.secondary }]}>
+                <View
+                  style={[styles.markerCircle, { backgroundColor: tokens.color.accent.ember }]}
+                />
+                <Text
+                  style={[
+                    styles.legendText,
+                    {
+                      color: tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.body,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
                   Workout
                 </Text>
               </View>
               <View style={styles.legendItem}>
-                <View style={[styles.markerDot, { backgroundColor: tokens.color.accent.ember }]} />
-                <Text style={[styles.legendText, { color: tokens.color.text.secondary }]}>PR</Text>
+                <View
+                  style={[styles.markerDiamond, { backgroundColor: tokens.color.accent.ember }]}
+                />
+                <Text
+                  style={[
+                    styles.legendText,
+                    {
+                      color: tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.body,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
+                  PR
+                </Text>
               </View>
               <View style={styles.legendItem}>
-                <View style={[styles.markerRing, { borderColor: tokens.color.text.secondary }]} />
-                <Text style={[styles.legendText, { color: tokens.color.text.secondary }]}>
+                <View
+                  style={[styles.markerBar, { backgroundColor: tokens.color.text.secondary }]}
+                />
+                <Text
+                  style={[
+                    styles.legendText,
+                    {
+                      color: tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.body,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
                   Weigh-in
                 </Text>
               </View>
@@ -708,12 +960,11 @@ export function HistoryScreen(): React.JSX.Element {
           {/* Selected Day Drilldown */}
           <View
             style={[
-              styles.cardBox,
+              styles.surfacePanel,
               {
-                backgroundColor: tokens.color.bg.card,
-                borderColor: tokens.color.border.hairline,
+                backgroundColor: tokens.color.bg.surface1,
                 borderRadius: tokens.radius.card,
-                borderCurve: 'continuous',
+                boxShadow: tokens.shadow.surface,
               },
             ]}
           >
@@ -721,16 +972,26 @@ export function HistoryScreen(): React.JSX.Element {
               <View style={styles.flexOne}>
                 <Text
                   style={[
-                    styles.cardTitle,
+                    styles.rowTitle,
                     {
                       color: tokens.color.text.primary,
                       fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.bold,
                     },
                   ]}
                 >
                   {formatDateShort(selectedDateKey)}
                 </Text>
-                <Text style={[styles.cardStats, { color: tokens.color.text.secondary }]}>
+                <Text
+                  style={[
+                    styles.rowStats,
+                    {
+                      color: tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.body,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
                   {selectedDayWorkouts.length > 0
                     ? `${formatSessionCount(selectedDayWorkouts.length)} recorded`
                     : selectedDayPlan
@@ -746,37 +1007,58 @@ export function HistoryScreen(): React.JSX.Element {
               />
             </View>
 
-            {selectedDayWorkouts.map((w) => (
-              <Pressable
-                key={w.id}
-                accessibilityRole="button"
-                accessibilityLabel={`Inspect ${w.name}`}
-                onPress={() => navigation.navigate('WorkoutDetail', { workoutId: w.id })}
-                style={[
-                  styles.drillRow,
-                  {
-                    backgroundColor: tokens.color.bg.well,
-                    borderColor: tokens.color.border.hairline,
-                    borderRadius: tokens.radius.sm,
-                  },
-                ]}
-              >
-                <Text style={[styles.drillName, { color: tokens.color.text.primary }]}>
-                  {w.name}
-                </Text>
-                <Text
-                  style={[
-                    styles.cardStats,
+            {selectedDayWorkouts.map((w, idx) => {
+              const parts = [formatSetCount(getWorkingSetsCount(w))];
+              if (w.durationMinutes > 0) parts.push(formatDuration(w.durationMinutes));
+              return (
+                <Pressable
+                  key={w.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Inspect ${w.name}`}
+                  onPress={() => {
+                    haptics.lightTick();
+                    navigation.navigate('WorkoutDetail', { workoutId: w.id });
+                  }}
+                  style={({ pressed }) => [
+                    styles.drillRow,
                     {
-                      color: tokens.color.text.secondary,
-                      fontFamily: tokens.typography.family.mono,
+                      backgroundColor: pressed ? tokens.color.bg.surface2 : 'transparent',
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: tokens.color.border.hairline,
                     },
+                    idx === 0 && styles.drillRowFirst,
                   ]}
                 >
-                  {`${formatSetCount(getWorkingSetsCount(w))} · ${formatDuration(w.durationMinutes)}`}
-                </Text>
-              </Pressable>
-            ))}
+                  <View style={styles.flexOne}>
+                    <Text
+                      style={[
+                        styles.drillName,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.heading,
+                          fontWeight: tokens.typography.weight.semibold,
+                        },
+                      ]}
+                    >
+                      {w.name}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.rowStats,
+                        {
+                          color: tokens.color.text.secondary,
+                          fontFamily: tokens.typography.family.mono,
+                          fontWeight: tokens.typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {parts.join(' · ')}
+                    </Text>
+                  </View>
+                  <ChevronRightIcon size={16} color={tokens.color.text.muted} />
+                </Pressable>
+              );
+            })}
           </View>
         </ScrollView>
       )}
@@ -807,11 +1089,133 @@ export function HistoryScreen(): React.JSX.Element {
             minRequired={3}
           />
 
+          {/* Strength & Fatigue Insights (borderless hairline section) */}
+          <View
+            style={[
+              styles.insightsSection,
+              {
+                borderTopColor: tokens.color.border.hairline,
+                borderBottomColor: tokens.color.border.hairline,
+              },
+            ]}
+          >
+            <View style={styles.insightsTopRow}>
+              <Text
+                style={[
+                  styles.insightsKicker,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                SYSTEMIC READINESS
+              </Text>
+              <Text
+                style={[
+                  styles.insightsReadinessPct,
+                  {
+                    color: fatigueReport.deloadRecommended
+                      ? tokens.color.accent.ember
+                      : tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {`${fatigueReport.overallReadinessPct}%`}
+              </Text>
+            </View>
+
+            {fatigueReport.deloadRecommended && fatigueReport.reason ? (
+              <Text
+                style={[
+                  styles.insightsBody,
+                  {
+                    color: tokens.color.accent.ember,
+                    fontFamily: tokens.typography.family.body,
+                  },
+                ]}
+              >
+                {fatigueReport.reason}
+              </Text>
+            ) : (
+              <Text
+                style={[
+                  styles.insightsBody,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                  },
+                ]}
+              >
+                {fatigueReport.plateauedExercises.length > 0
+                  ? `${fatigueReport.plateauedExercises.length} lift holding steady across 3 sessions.`
+                  : 'Progression and weekly volume landmarks are on track.'}
+              </Text>
+            )}
+
+            {fatigueReport.plateauedExercises.map((pl) => (
+              <Pressable
+                key={pl.exerciseId}
+                accessibilityRole="button"
+                accessibilityLabel={`Inspect plateaued lift ${pl.name}`}
+                onPress={() => {
+                  haptics.lightTick();
+                  setAnalyticsTarget({ id: pl.exerciseId, name: pl.name });
+                }}
+                style={({ pressed }) => [
+                  styles.plateauRow,
+                  {
+                    borderTopColor: tokens.color.border.hairline,
+                    backgroundColor: pressed ? tokens.color.bg.surface1 : 'transparent',
+                  },
+                ]}
+              >
+                <View style={styles.flexOne}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.plateauName,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.semibold,
+                      },
+                    ]}
+                  >
+                    {pl.name}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.plateauTag,
+                      {
+                        color: tokens.color.accent.ember,
+                        fontFamily: tokens.typography.family.mono,
+                      },
+                    ]}
+                  >
+                    3-session plateau · Tap for trend
+                  </Text>
+                </View>
+                <ChevronRightIcon size={16} color={tokens.color.text.muted} />
+              </Pressable>
+            ))}
+          </View>
+
           <MuscleHeatmap
             muscleSets={periodStats.muscleSets}
             targets={statsWindowDays === 7 ? profile?.program?.targets ?? null : null}
+            workouts={workouts}
+            customExercises={customExercises}
+            anchorDateKey={todayKey}
+            windowLabel={`${statsWindowDays}D`}
             title="Muscle distribution"
-            subtitle={`Last ${statsWindowDays} days · completed working sets`}
+            subtitle={`Last ${statsWindowDays} days · working sets`}
+            focusedMuscle={focusedMuscle}
+            initialMode={atlasMode}
+            recoveryMap={recoveryMap}
           />
 
           <RecentPRsCard
@@ -859,36 +1263,74 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   title: {
-    fontWeight: '700',
+    letterSpacing: -0.4,
   },
   subtitle: {
     fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
   recapBtn: {
-    minHeight: 40,
+    height: 44,
+    minWidth: 48,
     paddingHorizontal: 14,
-    borderWidth: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
   },
   recapBtnText: {
     fontSize: 13,
-    fontWeight: '600',
+    includeFontPadding: false,
   },
-  segmentWrap: {
+  underlineTabRow: {
+    flexDirection: 'row',
     paddingHorizontal: 16,
-    paddingBottom: 10,
+    marginBottom: 12,
+    borderBottomWidth: 0.75,
+    gap: 24,
+  },
+  underlineTabItem: {
+    position: 'relative',
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingBottom: 8,
+  },
+  underlineTabText: {
+    fontSize: 14,
+    includeFontPadding: false,
+  },
+  underlineTabRule: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: -0.75,
+    height: 2.5,
+    borderRadius: 1.5,
+  },
+  pointerNone: {
+    pointerEvents: 'none',
   },
   searchWrap: {
     paddingHorizontal: 16,
     paddingBottom: 10,
   },
+  searchWell: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingStart: 14,
+    paddingEnd: 6,
+  },
   searchInput: {
-    minHeight: 46,
-    borderWidth: 1,
-    paddingHorizontal: 14,
+    flex: 1,
+    minHeight: 48,
     fontSize: 15,
+  },
+  searchClearBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   listContent: {
     paddingHorizontal: 16,
@@ -900,81 +1342,88 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   monthHeader: {
-    paddingTop: 12,
-    paddingBottom: 8,
+    paddingTop: 8,
+    paddingBottom: 10,
     gap: 2,
   },
   monthTitle: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 16,
+    letterSpacing: -0.2,
   },
   monthMeta: {
     fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
-  workoutCard: {
-    borderWidth: 1,
-    padding: 16,
-    marginBottom: 10,
-    gap: 8,
+  workoutRow: {
+    position: 'relative',
+    overflow: 'hidden',
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    marginBottom: 4,
+    gap: 5,
   },
-  cardTopRow: {
+  latestDatumRail: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 2.5,
+  },
+  rowTop: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 10,
   },
-  cardTitleWrap: {
+  rowTitleWrap: {
     flex: 1,
     gap: 3,
   },
+  titleWithPrRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
   latestLabel: {
-    fontSize: 11,
-    letterSpacing: 0.8,
+    fontSize: 10,
+    letterSpacing: 1.0,
   },
-  cardTitle: {
+  rowTitle: {
     fontSize: 16,
-    fontWeight: '600',
     lineHeight: 22,
+    flexShrink: 1,
   },
-  cardDate: {
+  inlinePrDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  rowDate: {
     fontSize: 12,
     fontVariant: ['tabular-nums'],
+    paddingTop: 2,
   },
-  cardStats: {
+  rowStats: {
     fontSize: 13,
     fontVariant: ['tabular-nums'],
   },
-  muscleRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  muscleChip: {
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  muscleText: {
+  muscleInlineText: {
     fontSize: 12,
-    fontWeight: '500',
   },
   emptyWrap: {
-    padding: 28,
+    padding: 32,
     alignItems: 'center',
     gap: 6,
   },
   emptyTitle: {
     fontSize: 16,
-    fontWeight: '600',
   },
   emptyCopy: {
     fontSize: 14,
     textAlign: 'center',
     lineHeight: 20,
   },
-  cardBox: {
-    borderWidth: 1,
+  surfacePanel: {
     padding: 16,
     gap: 12,
   },
@@ -984,15 +1433,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   calNavBtn: {
-    width: 40,
-    height: 40,
-    borderWidth: 1,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
   calMonthLabel: {
     fontSize: 16,
-    fontWeight: '700',
   },
   calRow: {
     flexDirection: 'row',
@@ -1001,7 +1448,7 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'center',
     fontSize: 11,
-    fontWeight: '600',
+    letterSpacing: 0.6,
   },
   calGrid: {
     flexDirection: 'row',
@@ -1009,46 +1456,60 @@ const styles = StyleSheet.create({
   },
   calCell: {
     width: '14.285%',
-    aspectRatio: 1,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
     paddingVertical: 2,
   },
+  calTile: {
+    width: 40,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
   calDayNum: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 14,
     fontVariant: ['tabular-nums'],
+  },
+  todayUnderline: {
+    width: 14,
+    height: 1.5,
+    borderRadius: 1,
+  },
+  todayUnderlineSpacer: {
+    width: 14,
+    height: 1.5,
   },
   markerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    height: 6,
+    justifyContent: 'center',
+    gap: 4,
+    height: 8,
   },
-  markerDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 3,
+  markerCircle: {
+    width: 4.5,
+    height: 4.5,
+    borderRadius: 2.25,
   },
-  markerRing: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    borderWidth: 1.5,
+  markerDiamond: {
+    width: 5.5,
+    height: 5.5,
+    transform: [{ rotate: '45deg' }],
   },
-  plannedLine: {
-    width: 14,
-    height: 2,
+  markerBar: {
+    width: 7,
+    height: 1.5,
     borderRadius: 1,
   },
   legendRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 18,
-    borderTopWidth: 1,
-    paddingTop: 10,
+    gap: 20,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 12,
   },
   legendItem: {
     flexDirection: 'row',
@@ -1065,12 +1526,63 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   drillRow: {
-    borderWidth: 1,
-    padding: 12,
-    gap: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    minHeight: 52,
+    gap: 10,
+  },
+  drillRowFirst: {
+    marginTop: 4,
   },
   drillName: {
     fontSize: 15,
-    fontWeight: '600',
+    marginBottom: 2,
+  },
+  insightsSection: {
+    borderTopWidth: 0.75,
+    borderBottomWidth: 0.75,
+    paddingVertical: 14,
+    gap: 8,
+  },
+  insightsTopRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  insightsKicker: {
+    fontSize: 11,
+    letterSpacing: 0.9,
+    includeFontPadding: false,
+  },
+  insightsReadinessPct: {
+    fontSize: 20,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  insightsBody: {
+    fontSize: 13.5,
+    lineHeight: 19,
+  },
+  plateauRow: {
+    borderTopWidth: 0.75,
+    paddingTop: 10,
+    paddingBottom: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    minHeight: 48,
+  },
+  plateauName: {
+    fontSize: 14.5,
+    includeFontPadding: false,
+  },
+  plateauTag: {
+    fontSize: 12,
+    marginTop: 2,
+    includeFontPadding: false,
   },
 });

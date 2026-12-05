@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import Svg, { Circle, Line, Path as SvgPath } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 import { formatChartDate, formatTonnage } from '../../domain/formatters';
 import type { WeightUnit } from '../../domain/types';
 import { haptics } from '../../native/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
 import { ChartLowData } from '../../ui/primitives/ChartLowData';
+import { isSkiaGpuAvailable } from '../skiaGuard';
 
 export interface ChartDataPoint {
   readonly id: string;
@@ -23,27 +24,50 @@ export interface WeeklyVolumeChartProps {
   readonly minRequired?: number;
   readonly valueFormatter?: (value: number) => string;
   readonly height?: number;
+  readonly accentLine?: boolean;
 }
 
-function computeNiceAxis(maxRaw: number): { readonly max: number; readonly ticks: readonly number[] } {
+function computeNiceAxis(
+  minRaw: number,
+  maxRaw: number,
+  zeroBaseline: boolean
+): { readonly min: number; readonly max: number; readonly ticks: readonly number[] } {
   const safeMax = Math.max(1, maxRaw);
-  const magnitude = Math.pow(10, Math.floor(Math.log10(safeMax)));
-  const normalized = safeMax / magnitude;
-  const niceFactor = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
-  const max = Math.ceil((safeMax / (niceFactor * magnitude / 4))) * (niceFactor * magnitude / 4);
-  const roundedMax = Math.max(4, Math.ceil(max));
+  const safeMin = zeroBaseline ? 0 : Math.min(minRaw, safeMax);
+  const span = Math.max(1, safeMax - safeMin);
+  const magnitude = Math.pow(10, Math.floor(Math.log10(span)));
+  const stepRaw = span / 3;
+  const norm = stepRaw / magnitude;
+  const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  const step = Math.max(0.5, niceNorm * magnitude);
+
+  const min = zeroBaseline ? 0 : Math.floor(safeMin / step) * step;
+  const max = Math.max(min + step * 3, Math.ceil(safeMax / step) * step);
+  const midHigh = Math.round((min + ((max - min) * 2) / 3) * 10) / 10;
+  const midLow = Math.round((min + (max - min) / 3) * 10) / 10;
+
   return {
-    max: roundedMax,
-    ticks: [roundedMax, Math.round(roundedMax / 2), 0],
+    min,
+    max,
+    ticks: [max, midHigh, midLow, min],
   };
 }
 
+function formatAxisTick(n: number): string {
+  if (Math.abs(n) >= 1000) {
+    return `${Math.round(n / 100) / 10}k`;
+  }
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+}
+
 /**
- * Interactive Trend Chart with Horizontal Gesture-Locked Scrubbing:
- * - Enforces `<ChartLowData />` below `minRequired` (default 3 for volume, 2 for body/exercise).
- * - Bright Y-axis ticks (`tokens.color.chart.axisText`, >= #71717A in dark mode) with rounded values.
- * - Permanent reserved scrub readout slot (`0 px` SVG shift when dragging).
- * - Horizontal pan gesture claims X-axis scrub (`activeOffsetX`) while failing cleanly on vertical scroll.
+ * HAKI 2026 Precision Skia Trend Chart (`DESIGN_SYSTEM_2026.md` §7.2):
+ * - Bare recessed `bg.well` plot bed (zero outer card border, zero gradient area fill, zero glow).
+ * - Strictly 4 horizontal `0.75 dp` `border.hairline` gridlines (`60%` opacity), right-aligned `11 sp` mono Y-axis ticks.
+ * - Bare `2 dp` crisp data line (`text.primary` or `accent.ember`) + single `6 dp` Ember LED dot on latest point.
+ * - Permanent `48 dp` top readout strip (Date left + `24 sp` mono value right; `0 px` layout shift).
+ * - Long-press `180 ms` horizontal pan scrub lock (`failOffsetY` preserves parent ScrollView) +
+ *   `1 px` vertical crosshair + `8 dp` knockout ring + `haptics.clockTick()` per data-point snap.
  */
 export function WeeklyVolumeChart({
   title,
@@ -51,38 +75,43 @@ export function WeeklyVolumeChart({
   unit,
   minRequired = 3,
   valueFormatter,
-  height = 172,
+  height = 176,
+  accentLine = false,
 }: WeeklyVolumeChartProps): React.JSX.Element {
   const tokens = useTheme();
   const [chartWidth, setChartWidth] = useState(300);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const useSkia = isSkiaGpuAvailable();
 
   const formatVal = (v: number): string =>
     valueFormatter ? valueFormatter(v) : formatTonnage(v, unit, { compactTonnes: true }).compact;
 
-  const padStart = 46;
-  const padEnd = 12;
+  const padStart = 12;
+  const padEnd = 46; // right-aligned 11 sp mono Y-axis ticks
   const padTop = 14;
   const padBottom = 26;
   const plotW = Math.max(120, chartWidth - padStart - padEnd);
-  const plotH = Math.max(80, height - padTop - padBottom);
+  const plotH = Math.max(84, height - padTop - padBottom);
 
-  const { axis, coords, linePath, areaPath } = useMemo(() => {
+  const { axis, coords, linePath } = useMemo(() => {
     if (points.length === 0) {
       return {
-        axis: { max: 100, ticks: [100, 50, 0] },
+        axis: { min: 0, max: 100, ticks: [100, 66, 33, 0] },
         coords: [] as Array<{ x: number; y: number }>,
         linePath: '',
-        areaPath: '',
       };
     }
-    const maxVal = Math.max(...points.map((p) => p.value), 1);
-    const nice = computeNiceAxis(maxVal);
+    const vals = points.map((p) => p.value);
+    const minVal = Math.min(...vals);
+    const maxVal = Math.max(...vals);
+    const zeroBaseline = minVal === 0 || maxVal - minVal > minVal * 0.45;
+    const nice = computeNiceAxis(minVal, maxVal, zeroBaseline);
+    const span = Math.max(0.001, nice.max - nice.min);
     const stepX = points.length > 1 ? plotW / (points.length - 1) : 0;
 
     const pts = points.map((p, idx) => {
       const x = padStart + (points.length > 1 ? idx * stepX : plotW / 2);
-      const frac = Math.max(0, Math.min(1, p.value / nice.max));
+      const frac = Math.max(0, Math.min(1, (p.value - nice.min) / span));
       const y = padTop + plotH * (1 - frac);
       return { x, y };
     });
@@ -91,23 +120,21 @@ export function WeeklyVolumeChart({
     const line = pts
       .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${r1(pt.x)} ${r1(pt.y)}`)
       .join(' ');
-    const baseY = r1(padTop + plotH);
-    const area =
-      pts.length > 1
-        ? `${line} L ${r1(pts[pts.length - 1]!.x)} ${baseY} L ${r1(pts[0]!.x)} ${baseY} Z`
-        : '';
 
-    return { axis: nice, coords: pts, linePath: line, areaPath: area };
+    return { axis: nice, coords: pts, linePath: line };
   }, [points, plotW, plotH]);
 
   const updateScrubFromX = (rawX: number): void => {
     if (points.length === 0) return;
     const clampedX = Math.max(padStart, Math.min(padStart + plotW, rawX));
     const ratio = (clampedX - padStart) / Math.max(1, plotW);
-    const nextIdx = Math.max(0, Math.min(points.length - 1, Math.round(ratio * (points.length - 1))));
+    const nextIdx = Math.max(
+      0,
+      Math.min(points.length - 1, Math.round(ratio * (points.length - 1)))
+    );
     setActiveIndex((prev) => {
       if (prev !== nextIdx) {
-        haptics.lightTick();
+        haptics.clockTick();
       }
       return nextIdx;
     });
@@ -117,10 +144,11 @@ export function WeeklyVolumeChart({
     setActiveIndex(null);
   };
 
+  // Gesture-locked horizontal scrubbing: 180 ms hold activates scrub while vertical scroll fails cleanly
   const scrubGesture = Gesture.Pan()
-    .activeOffsetX([-8, 8])
-    .failOffsetY([-12, 12])
-    .onBegin((e) => {
+    .activateAfterLongPress(180)
+    .failOffsetY([-14, 14])
+    .onStart((e) => {
       scheduleOnRN(updateScrubFromX, e.x);
     })
     .onUpdate((e) => {
@@ -130,110 +158,207 @@ export function WeeklyVolumeChart({
       scheduleOnRN(clearScrub);
     });
 
+  const latestPoint = points.length > 0 ? points[points.length - 1]! : null;
   const activePoint = activeIndex !== null ? points[activeIndex] ?? null : null;
   const activeCoord = activeIndex !== null ? coords[activeIndex] ?? null : null;
+  const latestCoord = coords.length > 0 ? coords[coords.length - 1]! : null;
 
-  const scrubReadout = activePoint
-    ? `${formatChartDate(activePoint.dateKey)} · ${formatVal(activePoint.value)}`
-    : points.length > 0
-      ? `Latest · ${formatVal(points[points.length - 1]!.value)}`
-      : undefined;
+  const displayPoint = activePoint ?? latestPoint;
+  const readoutDate = displayPoint
+    ? formatChartDate(displayPoint.dateKey).toUpperCase()
+    : null;
+  const readoutValue = displayPoint ? formatVal(displayPoint.value) : null;
+  const readoutBadge = displayPoint?.label ?? null;
+
+  const strokeColor = accentLine
+    ? tokens.color.accent.ember
+    : tokens.color.chart.linePrimary;
 
   const handleLayout = (e: LayoutChangeEvent): void => {
     const w = Math.floor(e.nativeEvent.layout.width);
     if (w > 60) setChartWidth(w);
   };
 
+  const renderSkiaPlot = (): React.JSX.Element | null => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const skiaMod = require('@shopify/react-native-skia') as typeof import('@shopify/react-native-skia');
+      const { Canvas, Circle: SkCircle, Line: SkLine, Path: SkPath, Skia, vec } = skiaMod;
+      const skLine = linePath ? Skia.Path.MakeFromSVGString(linePath) : null;
+      const span = Math.max(0.001, axis.max - axis.min);
+
+      return (
+        <Canvas style={{ width: chartWidth, height }}>
+          {/* 4 horizontal 0.75dp hairline gridlines at 60% opacity */}
+          {axis.ticks.map((tickVal, idx) => {
+            const frac = (tickVal - axis.min) / span;
+            const y = padTop + plotH * (1 - frac);
+            return (
+              <SkLine
+                key={`g_${idx}`}
+                p1={vec(padStart, y)}
+                p2={vec(padStart + plotW, y)}
+                color={tokens.color.chart.gridLine}
+                strokeWidth={0.75}
+              />
+            );
+          })}
+
+          {/* Bare 2.2 dp crisp line (zero area gradient, zero glow) */}
+          {skLine && (
+            <SkPath
+              path={skLine}
+              color={strokeColor}
+              style="stroke"
+              strokeWidth={2.2}
+              strokeCap="round"
+              strokeJoin="round"
+            />
+          )}
+
+          {/* Latest 6 dp Ember LED dot (idle) */}
+          {latestCoord && !activeCoord && (
+            <SkCircle
+              cx={latestCoord.x}
+              cy={latestCoord.y}
+              r={3}
+              color={tokens.color.accent.ember}
+            />
+          )}
+
+          {/* Active vertical 1px crosshair + 8 dp knockout ring */}
+          {activeCoord && (
+            <>
+              <SkLine
+                p1={vec(activeCoord.x, padTop)}
+                p2={vec(activeCoord.x, padTop + plotH)}
+                color={tokens.color.border.control}
+                strokeWidth={1}
+              />
+              <SkCircle
+                cx={activeCoord.x}
+                cy={activeCoord.y}
+                r={4}
+                color={tokens.color.bg.well}
+              />
+              <SkCircle
+                cx={activeCoord.x}
+                cy={activeCoord.y}
+                r={4}
+                color={tokens.color.accent.ember}
+                style="stroke"
+                strokeWidth={2}
+              />
+            </>
+          )}
+        </Canvas>
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  const skiaPlot = useSkia ? renderSkiaPlot() : null;
+  const span = Math.max(0.001, axis.max - axis.min);
+
   return (
     <ChartLowData
       title={title}
       currentCount={points.length}
       minRequired={minRequired}
-      scrubReadout={scrubReadout}
+      readoutDate={readoutDate}
+      readoutValue={readoutValue}
+      readoutBadge={readoutBadge}
+      isScrubbing={activePoint !== null}
     >
-      <View onLayout={handleLayout} style={styles.chartWrap}>
+      <View
+        onLayout={handleLayout}
+        style={[
+          styles.plotBed,
+          {
+            backgroundColor: tokens.color.bg.well,
+            borderRadius: tokens.radius.card,
+            boxShadow: tokens.shadow.well,
+          },
+        ]}
+      >
         <GestureDetector gesture={scrubGesture}>
           <View style={{ height, width: '100%' }}>
-            <Svg width={chartWidth} height={height}>
-              <Defs>
-                <LinearGradient id="hakiAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor={tokens.color.chart.linePrimary} stopOpacity="0.28" />
-                  <Stop offset="100%" stopColor={tokens.color.chart.linePrimary} stopOpacity="0.02" />
-                </LinearGradient>
-              </Defs>
+            {skiaPlot ?? (
+              <Svg width={chartWidth} height={height}>
+                {/* 4 horizontal 0.75 dp border.hairline gridlines */}
+                {axis.ticks.map((tickVal, idx) => {
+                  const frac = (tickVal - axis.min) / span;
+                  const y = padTop + plotH * (1 - frac);
+                  return (
+                    <Line
+                      key={`grid_${idx}`}
+                      x1={padStart}
+                      x2={padStart + plotW}
+                      y1={y}
+                      y2={y}
+                      stroke={tokens.color.chart.gridLine}
+                      strokeWidth={0.75}
+                    />
+                  );
+                })}
 
-              {/* Horizontal Gridlines */}
-              {axis.ticks.map((tickVal, idx) => {
-                const frac = tickVal / Math.max(1, axis.max);
-                const y = padTop + plotH * (1 - frac);
-                return (
-                  <Line
-                    key={`grid_${idx}`}
-                    x1={padStart}
-                    x2={padStart + plotW}
-                    y1={y}
-                    y2={y}
-                    stroke={tokens.color.chart.gridLine}
-                    strokeWidth={1}
-                    strokeDasharray={idx === 2 ? undefined : '3 3'}
+                {/* Bare 2.2 dp crisp line (zero gradient fill, zero glow) */}
+                {linePath ? (
+                  <SvgPath
+                    d={linePath}
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth={2.2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
-                );
-              })}
+                ) : null}
 
-              {/* Area fill + primary line */}
-              {areaPath ? <Path d={areaPath} fill="url(#hakiAreaGrad)" /> : null}
-              {linePath ? (
-                <Path
-                  d={linePath}
-                  fill="none"
-                  stroke={tokens.color.chart.linePrimary}
-                  strokeWidth={2.25}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ) : null}
+                {/* Single 6 dp Ember LED dot on latest point when idle */}
+                {latestCoord && !activeCoord && (
+                  <Circle
+                    cx={latestCoord.x}
+                    cy={latestCoord.y}
+                    r={3}
+                    fill={tokens.color.accent.ember}
+                  />
+                )}
 
-              {/* Data points */}
-              {coords.map((pt, idx) => (
-                <Circle
-                  key={points[idx]!.id}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={activeIndex === idx ? 5.5 : 3}
-                  fill={
-                    activeIndex === idx
-                      ? tokens.color.text.primary
-                      : tokens.color.chart.linePrimary
-                  }
-                  stroke={tokens.color.bg.card}
-                  strokeWidth={1.5}
-                />
-              ))}
+                {/* Active vertical 1px crosshair + 8 dp knockout ring */}
+                {activeCoord && (
+                  <>
+                    <Line
+                      x1={activeCoord.x}
+                      x2={activeCoord.x}
+                      y1={padTop}
+                      y2={padTop + plotH}
+                      stroke={tokens.color.border.control}
+                      strokeWidth={1}
+                    />
+                    <Circle
+                      cx={activeCoord.x}
+                      cy={activeCoord.y}
+                      r={4}
+                      fill={tokens.color.bg.well}
+                      stroke={tokens.color.accent.ember}
+                      strokeWidth={2}
+                    />
+                  </>
+                )}
+              </Svg>
+            )}
 
-              {/* Active vertical scrub crosshair */}
-              {activeCoord && (
-                <Line
-                  x1={activeCoord.x}
-                  x2={activeCoord.x}
-                  y1={padTop}
-                  y2={padTop + plotH}
-                  stroke={tokens.color.border.strong}
-                  strokeWidth={1}
-                  strokeDasharray="2 2"
-                />
-              )}
-            </Svg>
-
-            {/* Bright Y-axis tabular tick labels */}
+            {/* Right-aligned 11 sp mono Y-axis ticks */}
             {axis.ticks.map((tickVal, idx) => {
-              const frac = tickVal / Math.max(1, axis.max);
-              const y = padTop + plotH * (1 - frac) - 7;
+              const frac = (tickVal - axis.min) / span;
+              const y = padTop + plotH * (1 - frac) - 6;
               return (
                 <Text
                   key={`y_${idx}`}
                   numberOfLines={1}
                   style={[
-                    styles.yTick,
+                    styles.yTickRight,
                     {
                       top: y,
                       color: tokens.color.chart.axisText,
@@ -241,7 +366,7 @@ export function WeeklyVolumeChart({
                     },
                   ]}
                 >
-                  {tickVal >= 1000 ? `${Math.round(tickVal / 100) / 10}k` : String(tickVal)}
+                  {formatAxisTick(tickVal)}
                 </Text>
               );
             })}
@@ -281,29 +406,30 @@ export function WeeklyVolumeChart({
 }
 
 const styles = StyleSheet.create({
-  chartWrap: {
+  plotBed: {
     width: '100%',
+    overflow: 'hidden',
   },
-  yTick: {
+  yTickRight: {
     position: 'absolute',
-    left: 0,
-    width: 40,
+    right: 8,
+    width: 34,
     fontSize: 11,
-    fontWeight: '600',
     fontVariant: ['tabular-nums'],
     textAlign: 'right',
+    includeFontPadding: false,
   },
   xAxisRow: {
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: 2,
+    bottom: 5,
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
   xTick: {
     fontSize: 11,
-    fontWeight: '500',
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
 });

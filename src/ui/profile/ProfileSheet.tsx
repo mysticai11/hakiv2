@@ -147,8 +147,8 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
               style={[
                 styles.avatarCircle,
                 {
-                  backgroundColor: tokens.color.bg.well,
-                  borderColor: tokens.color.border.strong,
+                  backgroundColor: tokens.color.bg.surface2,
+                  boxShadow: tokens.shadow.surface,
                 },
               ]}
             >
@@ -161,6 +161,7 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
                     {
                       color: tokens.color.text.primary,
                       fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.bold,
                     },
                   ]}
                 >
@@ -176,12 +177,22 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
                   {
                     color: tokens.color.text.primary,
                     fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
                 {profile?.name ?? 'Lifter'}
               </Text>
-              <Text style={[styles.profileTagline, { color: tokens.color.text.secondary }]}>
+              <Text
+                style={[
+                  styles.profileTagline,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
                 {profile?.tagline?.trim() || 'Tap avatar to set photo · Offline vault'}
               </Text>
             </View>
@@ -192,19 +203,31 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
               styles.statCard,
               {
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
                 borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.well,
               },
             ]}
           >
             <View style={styles.statCol}>
-              <Text style={[styles.statLabel, { color: tokens.color.text.muted }]}>Sessions</Text>
+              <Text
+                style={[
+                  styles.statLabel,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                SESSIONS
+              </Text>
               <Text
                 style={[
                   styles.statVal,
                   {
                     color: tokens.color.text.primary,
                     fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
@@ -213,8 +236,17 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
             </View>
             <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
             <View style={styles.statCol}>
-              <Text style={[styles.statLabel, { color: tokens.color.text.muted }]}>
-                Weekly streak
+              <Text
+                style={[
+                  styles.statLabel,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                WEEKLY STREAK
               </Text>
               <Text
                 style={[
@@ -222,6 +254,7 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
                   {
                     color: tokens.color.accent.ember,
                     fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
@@ -234,7 +267,16 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
 
       {phase === 'edit' && (
         <View style={styles.formStack}>
-          <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
+          <Text
+            style={[
+              styles.fieldLabel,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
             Display name
           </Text>
           <TextInput
@@ -248,13 +290,24 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
               {
                 color: tokens.color.text.primary,
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.strong,
                 borderRadius: tokens.radius.sm,
+                boxShadow: tokens.shadow.well,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
               },
             ]}
           />
 
-          <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
+          <Text
+            style={[
+              styles.fieldLabel,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
             Focus note (optional)
           </Text>
           <TextInput
@@ -268,8 +321,10 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
               {
                 color: tokens.color.text.primary,
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
                 borderRadius: tokens.radius.sm,
+                boxShadow: tokens.shadow.well,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
               },
             ]}
           />
@@ -277,7 +332,16 @@ export function ProfileSheet({ visible, onClose }: ProfileSheetProps): React.JSX
       )}
 
       {phase === 'avatar' && (
-        <Text style={[styles.profileTagline, { color: tokens.color.text.secondary }]}>
+        <Text
+          style={[
+            styles.profileTagline,
+            {
+              color: tokens.color.text.secondary,
+              fontFamily: tokens.typography.family.body,
+              fontWeight: tokens.typography.weight.regular,
+            },
+          ]}
+        >
           Your photo stays strictly on this device and is never uploaded.
         </Text>
       )}
@@ -301,7 +365,6 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 30,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -312,7 +375,6 @@ const styles = StyleSheet.create({
   },
   avatarInitial: {
     fontSize: 24,
-    fontWeight: '700',
   },
   identityText: {
     flex: 1,
@@ -320,7 +382,6 @@ const styles = StyleSheet.create({
   },
   profileName: {
     fontSize: 20,
-    fontWeight: '700',
   },
   profileTagline: {
     fontSize: 13,
@@ -329,7 +390,6 @@ const styles = StyleSheet.create({
   statCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
     paddingVertical: 14,
     paddingHorizontal: 10,
   },
@@ -339,16 +399,15 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   divider: {
-    width: 1,
+    width: StyleSheet.hairlineWidth,
     height: 28,
   },
   statLabel: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 10,
+    letterSpacing: 0.7,
   },
   statVal: {
     fontSize: 14,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   formStack: {
@@ -356,12 +415,10 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     fontSize: 13,
-    fontWeight: '600',
   },
   input: {
     minHeight: 48,
-    borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     fontSize: 15,
   },
 });

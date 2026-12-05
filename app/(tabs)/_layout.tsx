@@ -1,58 +1,100 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   createBottomTabNavigator,
   type BottomTabBarProps,
 } from '@react-navigation/bottom-tabs';
+import type { NavigationProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { haptics } from '../../src/native/haptics';
-import type { MainTabParamList } from '../../src/navigation/types';
+import type { MainTabParamList, RootStackParamList } from '../../src/navigation/types';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
+import { HistoryIcon, TodayIcon, TrainIcon } from '../../src/ui/icons/HakiIcons';
 import { HistoryScreen } from './history';
 import { TodayScreen } from './today';
 import { TrainScreen } from './train';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
+const TAB_LABELS: Record<keyof MainTabParamList, string> = {
+  Today: 'Today',
+  Train: 'Train',
+  History: 'History',
+};
+
 /**
- * Hardware-Instrument Bottom Tab Bar:
- * - Uniform active charcoal pill (`#27272A` + `1px` `#52525B` border + `#FAFAFA` ink) across all 3 tabs.
- * - Zero solid white-pill collision.
- * - `Train` tab morphs cleanly into the isolated `<LiveSessionClock compact />` leaf when an active workout exists.
- * - `animation: 'none'` obeys the Frequency-Tier Gate (zero slide animations on tab switch).
+ * Flush Hardware Bottom Dock (HAKI 2026 — `DESIGN_SYSTEM_2026.md` §5.1):
+ * - Full-bleed `bg.surface1` strip (`60 dp + bottom safe-area inset`).
+ * - Single `0.75 dp` `border.hairline` top edge, zero side/bottom borders.
+ * - 3 equal slots (`Today | Train | History`), `>= 48 dp` tall, `20 dp` monoline icons,
+ *   `10.5 sp` labels (`maxFontSizeMultiplier={1.25}`).
+ * - Active tab switches ink to `text.primary` + `16×2 dp` `accent.ember` Hardware LED Bar
+ *   flush against the top inner edge of the active slot (zero gray pill boxes).
+ * - Center `Train` slot morphs in-place (`0 px` shift) into a Recessed Capsule (`bg.well`,
+ *   radius `12`, height `40 dp`, `6 dp` Ember pip / hollow paused ring + `14 sp` mono elapsed clock)
+ *   when a workout is active; tapping jumps straight to `WorkoutLogger`.
  */
-function HakiTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Element {
+function HardwareBottomDock({
+  state,
+  navigation,
+}: BottomTabBarProps): React.JSX.Element {
   const tokens = useTheme();
   const insets = useSafeAreaInsets();
-  const hasActiveSession = useActiveSessionStore((s) => s.activeSession !== null);
+  const activeSession = useActiveSessionStore((s) => s.activeSession);
+  const bottomInset = Math.max(insets.bottom, 6);
+
+  const rootNav = useMemo(
+    () => navigation.getParent<NavigationProp<RootStackParamList>>(),
+    [navigation]
+  );
 
   return (
     <View
       style={[
-        styles.bar,
+        styles.dock,
         {
-          backgroundColor: tokens.color.bg.deck,
+          backgroundColor: tokens.color.bg.dock,
           borderTopColor: tokens.color.border.hairline,
-          paddingBottom: Math.max(insets.bottom, 8),
+          paddingBottom: bottomInset,
+          height: 70 + bottomInset,
         },
       ]}
     >
       {state.routes.map((route, idx) => {
+        const routeName = route.name as keyof MainTabParamList;
         const isFocused = state.index === idx;
-        const isTrainActive = route.name === 'Train' && hasActiveSession;
+        const isCenterLiveSlot = routeName === 'Train' && Boolean(activeSession);
+
+        const inkColor = isFocused
+          ? tokens.color.text.primary
+          : tokens.color.text.muted;
 
         const onPress = (): void => {
           haptics.lightTick();
+          if (isCenterLiveSlot && activeSession) {
+            rootNav?.navigate('WorkoutLogger', { id: activeSession.id });
+            return;
+          }
           const event = navigation.emit({
             type: 'tabPress',
             target: route.key,
             canPreventDefault: true,
           });
           if (!isFocused && !event.defaultPrevented) {
-            navigation.navigate(route.name as keyof MainTabParamList);
+            navigation.navigate(route.name);
           }
+        };
+
+        const renderIcon = (): React.JSX.Element => {
+          if (routeName === 'Today') {
+            return <TodayIcon size={21} color={inkColor} />;
+          }
+          if (routeName === 'Train') {
+            return <TrainIcon size={21} color={inkColor} />;
+          }
+          return <HistoryIcon size={21} color={inkColor} />;
         };
 
         return (
@@ -60,38 +102,60 @@ function HakiTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Element
             key={route.key}
             accessibilityRole="tab"
             accessibilityState={{ selected: isFocused }}
-            accessibilityLabel={route.name}
+            accessibilityLabel={
+              isCenterLiveSlot && activeSession
+                ? `Resume ${activeSession.name}`
+                : TAB_LABELS[routeName]
+            }
             onPress={onPress}
-            style={[
-              styles.tabItem,
-              {
-                backgroundColor: isFocused
-                  ? tokens.color.control.selectedBg
-                  : 'transparent',
-                borderColor: isFocused
-                  ? tokens.color.control.selectedBorder
-                  : 'transparent',
-                borderRadius: tokens.radius.md,
-              },
-            ]}
+            style={styles.tabSlot}
           >
-            {isTrainActive ? (
-              <View style={styles.liveTabStack}>
-                <LiveSessionClock compact />
-              </View>
-            ) : (
-              <Text
+            {/* Flush top 20×2.5 dp Ember Hardware LED Bar for active tab */}
+            {isFocused && (
+              <View
                 style={[
-                  styles.tabLabel,
+                  styles.activeLedBar,
+                  { backgroundColor: tokens.color.accent.ember },
+                ]}
+              />
+            )}
+
+            {isCenterLiveSlot ? (
+              <View
+                style={[
+                  styles.liveCapsule,
                   {
-                    color: isFocused
-                      ? tokens.color.control.selectedInk
-                      : tokens.color.text.muted,
+                    backgroundColor: tokens.color.bg.well,
+                    borderRadius: tokens.radius.lg,
+                    boxShadow: tokens.shadow.well,
                   },
                 ]}
               >
-                {route.name}
-              </Text>
+                <LiveSessionClock variant="capsule" />
+              </View>
+            ) : (
+              <View style={styles.tabInner}>
+                {renderIcon()}
+                <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.25}
+                  style={[
+                    styles.tabLabel,
+                    {
+                      color: inkColor,
+                      fontSize: tokens.typography.size.tab,
+                      fontFamily: isFocused
+                        ? tokens.typography.family.heading
+                        : tokens.typography.family.body,
+                      fontWeight: isFocused
+                        ? tokens.typography.weight.bold
+                        : tokens.typography.weight.medium,
+                    },
+                  ]}
+                >
+                  {TAB_LABELS[routeName]}
+                </Text>
+              </View>
             )}
           </Pressable>
         );
@@ -103,11 +167,9 @@ function HakiTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Element
 export function MainTabsLayout(): React.JSX.Element {
   return (
     <Tab.Navigator
-      tabBar={(props) => <HakiTabBar {...props} />}
-      screenOptions={{
-        headerShown: false,
-        animation: 'none',
-      }}
+      initialRouteName="Today"
+      screenOptions={{ headerShown: false }}
+      tabBar={(props) => <HardwareBottomDock {...props} />}
     >
       <Tab.Screen name="Today" component={TodayScreen} />
       <Tab.Screen name="Train" component={TrainScreen} />
@@ -117,26 +179,39 @@ export function MainTabsLayout(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  bar: {
+  dock: {
     flexDirection: 'row',
-    borderTopWidth: 1,
-    paddingTop: 8,
-    paddingHorizontal: 12,
-    gap: 8,
+    alignItems: 'stretch',
+    borderTopWidth: 0.75,
+    width: '100%',
   },
-  tabItem: {
+  tabSlot: {
     flex: 1,
-    minHeight: 48,
-    borderWidth: 1,
+    minHeight: 56,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 8,
+    position: 'relative',
+  },
+  activeLedBar: {
+    position: 'absolute',
+    top: 0,
+    width: 20,
+    height: 2.5,
+    borderBottomLeftRadius: 2,
+    borderBottomRightRadius: 2,
+  },
+  tabInner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
   },
   tabLabel: {
-    fontSize: 14,
-    fontWeight: '600',
+    letterSpacing: 0.15,
+    includeFontPadding: false,
   },
-  liveTabStack: {
+  liveCapsule: {
+    height: 42,
+    paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },

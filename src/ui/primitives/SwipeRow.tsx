@@ -9,23 +9,26 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../../theme/ThemeProvider';
+import { CheckIcon, TrashIcon } from '../icons/HakiIcons';
 
 export interface SwipeRowProps {
   readonly enabled?: boolean;
   readonly onSwipeRightLog?: () => void;
   readonly onSwipeLeftDelete?: () => void;
   readonly onDelete?: () => void;
+  /** Optional surface background override (defaults to borderless `bg.canvas`). */
+  readonly foregroundColor?: string;
   readonly children: React.ReactNode;
 }
 
-const DISTANCE_THRESHOLD = 74;
+const DISTANCE_THRESHOLD = 72;
 const VELOCITY_THRESHOLD = 620;
-const MAX_TRANSLATE = 104;
+const MAX_TRANSLATE = 100;
 
 /**
- * Opaque Rigid SwipeRow (Gesture Handler 3 + Reanimated 4):
- * - Swipe right to log set (when `onSwipeRightLog` is supplied).
- * - Swipe left to delete (paired with undo banner in logger & body logs).
+ * Opaque Rigid SwipeRow (HAKI 2026 — Gesture Handler 3 + Reanimated 4):
+ * - Horizontal swipe (`72 dp` threshold) reveals matte `semantic.danger` trash well on left swipe
+ *   and subtle `accent.emberTint` log cue on right swipe.
  * - Uses `scheduleOnRN` strictly on `onEnd` (never per-frame `onUpdate`).
  */
 export function SwipeRow({
@@ -33,6 +36,7 @@ export function SwipeRow({
   onSwipeRightLog,
   onSwipeLeftDelete,
   onDelete,
+  foregroundColor,
   children,
 }: SwipeRowProps): React.JSX.Element {
   const tokens = useTheme();
@@ -55,7 +59,10 @@ export function SwipeRow({
       const tx = e.translationX;
       const vx = e.velocityX;
 
-      if (onSwipeRightLog && (tx >= DISTANCE_THRESHOLD || (tx > 24 && vx >= VELOCITY_THRESHOLD))) {
+      if (
+        onSwipeRightLog &&
+        (tx >= DISTANCE_THRESHOLD || (tx > 24 && vx >= VELOCITY_THRESHOLD))
+      ) {
         scheduleOnRN(onSwipeRightLog);
       } else if (
         deleteHandler &&
@@ -91,41 +98,42 @@ export function SwipeRow({
 
   return (
     <View style={styles.container}>
-      <View style={styles.underlay} pointerEvents="none">
+      <View style={styles.underlay}>
         <Animated.View
           style={[
             styles.actionSide,
             styles.leftAction,
-            { backgroundColor: tokens.color.accent.emberSoft },
+            { backgroundColor: tokens.color.accent.emberTint },
             leftCueStyle,
           ]}
         >
-          <Text
-            style={[
-              styles.actionText,
-              { color: tokens.color.accent.ember },
-            ]}
-          >
-            ✓ Log
-          </Text>
+          <View style={styles.cueInner}>
+            <CheckIcon size={16} color={tokens.color.accent.ember} />
+            <Text style={[styles.actionText, { color: tokens.color.accent.ember }]}>
+              Log
+            </Text>
+          </View>
         </Animated.View>
 
         <Animated.View
           style={[
             styles.actionSide,
             styles.rightAction,
-            { backgroundColor: tokens.color.control.destructiveBg },
+            { backgroundColor: tokens.color.semantic.danger },
             rightCueStyle,
           ]}
         >
-          <Text
-            style={[
-              styles.actionText,
-              { color: tokens.color.control.destructiveInk },
-            ]}
-          >
-            Delete
-          </Text>
+          <View style={styles.cueInner}>
+            <TrashIcon size={16} color={tokens.color.control.destructiveInk} />
+            <Text
+              style={[
+                styles.actionText,
+                { color: tokens.color.control.destructiveInk },
+              ]}
+            >
+              Delete
+            </Text>
+          </View>
         </Animated.View>
       </View>
 
@@ -133,7 +141,7 @@ export function SwipeRow({
         <Animated.View
           style={[
             styles.foreground,
-            { backgroundColor: tokens.color.bg.card },
+            { backgroundColor: foregroundColor ?? tokens.color.bg.canvas },
             fgStyle,
           ]}
         >
@@ -158,10 +166,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    pointerEvents: 'none',
   },
   actionSide: {
     height: '100%',
-    minWidth: 88,
+    minWidth: 92,
     justifyContent: 'center',
     paddingHorizontal: 16,
   },
@@ -171,9 +180,15 @@ const styles = StyleSheet.create({
   rightAction: {
     alignItems: 'flex-end',
   },
+  cueInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   actionText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
+    includeFontPadding: false,
   },
   foreground: {
     width: '100%',

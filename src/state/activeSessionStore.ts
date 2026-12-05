@@ -12,6 +12,11 @@
 import { create } from 'zustand';
 import type { VaultRepository } from '../data/vaultRepository';
 import { getExerciseById } from '../domain/exercises/catalog';
+import type { VolumeLandmarkPreset } from '../domain/fatigue';
+import {
+  DEFAULT_BAR_WEIGHT_KG,
+  STANDARD_METRIC_PLATES_KG,
+} from '../domain/plates';
 import {
   acknowledgeRestTimer,
   adjustRestTimer,
@@ -68,6 +73,7 @@ export interface ActiveSessionStoreState {
   readonly lastDeletedWeight: WeightEntry | null;
   readonly lastDeletedMeasurement: MeasurementEntry | null;
   readonly lastCompletedSummary: CompletedWorkoutSummary | null;
+  readonly exerciseStickyNotes: Readonly<Record<string, string>>;
 
   bindRepository: (repo: VaultRepository) => void;
   getRepository: () => VaultRepository | null;
@@ -86,6 +92,15 @@ export interface ActiveSessionStoreState {
     readonly nowMs?: number;
     readonly autoStartRest?: boolean;
   }) => Promise<void>;
+
+  applyExercisePrescription: (
+    exerciseIndex: number,
+    params: {
+      readonly weightKg: number | null;
+      readonly reps: number;
+      readonly rir?: number | null;
+    }
+  ) => Promise<void>;
 
   toggleSetCompleted: (exerciseIndex: number, setIndex: number, nowMs?: number) => Promise<void>;
   updateSetType: (exerciseIndex: number, setIndex: number, setType: SetType) => Promise<void>;
@@ -127,6 +142,10 @@ export interface ActiveSessionStoreState {
   undoDeleteMeasurement: () => Promise<void>;
   updateProfile: (patch: Partial<Pick<UserProfile, 'name' | 'tagline' | 'unit' | 'defaultRestSeconds' | 'autoStartRest' | 'hapticsEnabled' | 'soundEnabled' | 'weightIncrementKg' | 'weightIncrementLb' | 'hasCompletedSetup' | 'lastBackupAt' | 'weightGoal'>>) => Promise<void>;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
+  setBarWeightKg: (kg: number) => Promise<void>;
+  setAvailablePlatesKg: (plates: readonly number[]) => Promise<void>;
+  setVolumeLandmarkPreset: (preset: VolumeLandmarkPreset) => Promise<void>;
+  saveExerciseStickyNote: (exerciseId: string, note: string) => Promise<void>;
   updateProgram: (program: TrainingProgram) => Promise<void>;
   addCustomExercise: (def: ExerciseDefinition) => Promise<void>;
 }
@@ -157,6 +176,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
   lastDeletedWeight: null,
   lastDeletedMeasurement: null,
   lastCompletedSummary: null,
+  exerciseStickyNotes: {},
 
   bindRepository: (repo) => {
     boundRepo = repo;
@@ -176,7 +196,14 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         boundRepo.loadActiveSession(),
         boundRepo.loadRestTimerState(),
       ]);
-      const theme = await boundRepo.getSetting<'dark' | 'light'>('theme', 'dark');
+      const [theme, barWeightKg, availablePlatesKg, volumeLandmarkPreset, exerciseStickyNotes] =
+        await Promise.all([
+          boundRepo.getSetting<'dark' | 'light'>('theme', 'dark'),
+          boundRepo.getSetting<number>('bar_weight_kg', DEFAULT_BAR_WEIGHT_KG),
+          boundRepo.getSetting<readonly number[]>('available_plates_kg', STANDARD_METRIC_PLATES_KG),
+          boundRepo.getSetting<VolumeLandmarkPreset>('volume_landmark_preset', 'intermediate'),
+          boundRepo.getSetting<Record<string, string>>('exercise_sticky_notes', {}),
+        ]);
 
       usePreferencesStore.getState().hydrateFromProfile({
         theme,
@@ -187,6 +214,9 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         autoStartRest: profile.autoStartRest,
         hapticsEnabled: profile.hapticsEnabled,
         soundEnabled: profile.soundEnabled,
+        barWeightKg,
+        availablePlatesKg,
+        volumeLandmarkPreset,
       });
 
       set({
@@ -195,6 +225,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         profile,
         activeSession,
         restTimer,
+        exerciseStickyNotes: exerciseStickyNotes && typeof exerciseStickyNotes === 'object' ? exerciseStickyNotes : {},
       });
     } catch (err) {
       set({
@@ -317,6 +348,35 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       const restSec = ex.restSeconds ?? prefs.defaultRestSeconds;
       await get().startRest(restSec, ex.name, nowMs);
     }
+  },
+
+  applyExercisePrescription: async (exerciseIndex, { weightKg, reps, rir = null }) => {
+    const current = get().activeSession;
+    if (!current) return;
+    const ex = current.exercises[exerciseIndex];
+    if (!ex) return;
+    const nowMs = Date.now();
+    const updatedExercises = current.exercises.map((item, eIdx) => {
+      if (eIdx !== exerciseIndex) return item;
+      return {
+        ...item,
+        sets: item.sets.map((s) => {
+          if (s.isCompleted || s.setType === 'warmup') return s;
+          return {
+            ...s,
+            weightKg: weightKg !== null ? weightKg : s.weightKg,
+            reps: reps > 0 ? reps : s.reps,
+            plannedWeightKg: weightKg !== null ? weightKg : s.plannedWeightKg,
+            plannedReps: reps > 0 ? reps : s.plannedReps,
+            rir: rir !== undefined ? rir : s.rir,
+            isCompleted: false,
+          };
+        }),
+      };
+    });
+    const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
+    set({ activeSession: nextSession });
+    await persistSessionWriteThrough(nextSession, nowMs);
   },
 
   toggleSetCompleted: async (exerciseIndex, setIndex, nowMs = Date.now()) => {
@@ -870,6 +930,8 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       autoStartRest: updated.autoStartRest,
       hapticsEnabled: updated.hapticsEnabled,
       soundEnabled: updated.soundEnabled,
+      barWeightKg: usePreferencesStore.getState().barWeightKg,
+      availablePlatesKg: usePreferencesStore.getState().availablePlatesKg,
     });
     set({ profile: updated });
   },
@@ -878,6 +940,48 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     usePreferencesStore.getState().setTheme(mode);
     if (boundRepo) {
       await boundRepo.setSetting<ThemeMode>('theme', mode);
+    }
+  },
+
+  setBarWeightKg: async (kg) => {
+    usePreferencesStore.getState().setBarWeightKg(kg);
+    if (boundRepo) {
+      await boundRepo.setSetting<number>('bar_weight_kg', usePreferencesStore.getState().barWeightKg);
+    }
+  },
+
+  setAvailablePlatesKg: async (plates) => {
+    usePreferencesStore.getState().setAvailablePlatesKg(plates);
+    if (boundRepo) {
+      await boundRepo.setSetting<readonly number[]>(
+        'available_plates_kg',
+        usePreferencesStore.getState().availablePlatesKg
+      );
+    }
+  },
+
+  setVolumeLandmarkPreset: async (preset) => {
+    usePreferencesStore.getState().setVolumeLandmarkPreset(preset);
+    if (boundRepo) {
+      await boundRepo.setSetting<VolumeLandmarkPreset>(
+        'volume_landmark_preset',
+        usePreferencesStore.getState().volumeLandmarkPreset
+      );
+    }
+  },
+
+  saveExerciseStickyNote: async (exerciseId, note) => {
+    const trimmed = note.trim();
+    const current = get().exerciseStickyNotes;
+    const next: Record<string, string> = { ...current };
+    if (trimmed.length === 0) {
+      delete next[exerciseId];
+    } else {
+      next[exerciseId] = trimmed;
+    }
+    set({ exerciseStickyNotes: next });
+    if (boundRepo) {
+      await boundRepo.setSetting<Record<string, string>>('exercise_sticky_notes', next);
     }
   },
 

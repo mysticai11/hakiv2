@@ -1,19 +1,20 @@
 /**
- * HAKIV2 Pure Poster & Recap Layout Engine — 100% Pure TypeScript
+ * HAKI 2026 Pure Poster & Recap Layout Engine — 100% Pure TypeScript
  *
- * Enforces Stage 6 Typography & Layout Contracts:
- * - Canvas dimensions: 1080×1350 (4:5 Feed) and 1080×1920 (9:16 Story).
+ * Enforces 2026 Swiss Technical Spec Sheet (`4:5`) & Leica Frame Story (`9:16`) Contracts:
+ * - Canvas dimensions: 1080×1350 (4:5 Summary) and 1080×1920 (9:16 Selfie Story).
  * - Strict font floors on 1080px canvas:
  *   - Metadata / captions >= 22 px (`POSTER_MIN_META_PX`)
  *   - Headlines & exercise rows >= 28 px (`POSTER_MIN_ROW_PX`)
- * - Deterministic exercise row capping + `+N more` overflow badge (zero vertical clipping).
- * - Canonical `getTopMuscles(workout, 3)` across every poster and recap.
- * - Adaptive Weekly Recap for 1–3 session weeks with 7-day Mon–Sun bars.
- * - Strict calendar-month Monthly Recap (`DEC-2`).
+ * - Deterministic exercise row capping (`4:5`: up to 6 lifts in 2-col manifest;
+ *   `9:16` photo story: top 3 lifts) + `+N more` overflow badge.
+ * - Live Plate Strip model for the heaviest plate-loaded barbell lift in the session.
+ * - Session muscle-set distribution map for 14-group anatomical heatmap rendering.
  */
 
 import {
   addDaysToDateKey,
+  computePeriodAnalytics,
   computeWorkoutVolumeKg,
   getCalendarMonthRecap,
   getIsoWeekStartKey,
@@ -33,7 +34,15 @@ import {
   formatSetSummary,
   formatTonnage,
 } from '../formatters';
+import {
+  computeBarbellPlates,
+  DEFAULT_BAR_WEIGHT_KG,
+  isBarbellExercise,
+  STANDARD_METRIC_PLATES_KG,
+  type BarbellPlateSolution,
+} from '../plates';
 import type {
+  CanonicalMuscleId,
   ExerciseDefinition,
   WeightUnit,
   WorkoutExercise,
@@ -43,7 +52,9 @@ import type {
 export type PosterAspect = '4:5' | '9:16';
 export type PosterFrameMode = 'full' | 'framed';
 
-export const POSTER_CANVAS: Readonly<Record<PosterAspect, { readonly width: number; readonly height: number }>> = {
+export const POSTER_CANVAS: Readonly<
+  Record<PosterAspect, { readonly width: number; readonly height: number }>
+> = {
   '4:5': { width: 1080, height: 1350 },
   '9:16': { width: 1080, height: 1920 },
 };
@@ -71,6 +82,14 @@ export interface PosterExerciseRow {
   readonly hasPR: boolean;
 }
 
+export interface PosterHeaviestBarbellLift {
+  readonly exerciseName: string;
+  readonly weightKg: number;
+  readonly reps: number;
+  readonly topSetLabel: string;
+  readonly plateSolution: BarbellPlateSolution;
+}
+
 export interface WorkoutPosterModel {
   readonly aspect: PosterAspect;
   readonly frameMode: PosterFrameMode;
@@ -79,9 +98,12 @@ export interface WorkoutPosterModel {
   readonly height: number;
   readonly brandTag: string;
   readonly dateLabel: string;
+  readonly durationLabel: string;
   readonly title: string;
   readonly stats: readonly { readonly label: string; readonly value: string }[];
   readonly topMuscles: readonly string[];
+  readonly muscleSets: Readonly<Partial<Record<CanonicalMuscleId, number>>>;
+  readonly heaviestBarbellLift: PosterHeaviestBarbellLift | null;
   readonly rows: readonly PosterExerciseRow[];
   readonly overflowCount: number;
   readonly overflowLabel: string | null;
@@ -110,7 +132,7 @@ export interface WeeklyRecapModel {
   readonly totalPRs: number;
   readonly topMuscles: readonly string[];
   readonly dayBars: readonly WeeklyRecapDayBar[];
-  readonly densityMode: 'compact' | 'standard'; // adaptive for 1–3 session weeks
+  readonly densityMode: 'compact' | 'standard';
   readonly typography: PosterTypographySpec;
 }
 
@@ -136,9 +158,9 @@ export function getPosterTypographySpec(aspect: PosterAspect): PosterTypographyS
   return {
     brandPx: 24,
     datePx: 24,
-    titlePx: isStory ? 62 : 56,
+    titlePx: isStory ? 62 : 64,
     statLabelPx: 22,
-    statValuePx: isStory ? 44 : 40,
+    statValuePx: isStory ? 44 : 46,
     rowNamePx: 30,
     rowSummaryPx: 28,
     chipPx: 24,
@@ -146,14 +168,25 @@ export function getPosterTypographySpec(aspect: PosterAspect): PosterTypographyS
   };
 }
 
-function summarizeBestExerciseSet(ex: WorkoutExercise, unit: WeightUnit): {
+function summarizeBestExerciseSet(
+  ex: WorkoutExercise,
+  unit: WeightUnit
+): {
   readonly workingSetsCount: number;
   readonly topSetLabel: string;
+  readonly bestWeightKg: number | null;
+  readonly bestReps: number;
   readonly hasPR: boolean;
 } {
   const working = ex.sets.filter(isWorkingSet);
   if (working.length === 0) {
-    return { workingSetsCount: 0, topSetLabel: '—', hasPR: false };
+    return {
+      workingSetsCount: 0,
+      topSetLabel: '—',
+      bestWeightKg: null,
+      bestReps: 0,
+      hasPR: false,
+    };
   }
   let best = working[0]!;
   let hasPR = false;
@@ -168,12 +201,14 @@ function summarizeBestExerciseSet(ex: WorkoutExercise, unit: WeightUnit): {
   return {
     workingSetsCount: working.length,
     topSetLabel: formatSetSummary(best, Boolean(ex.bodyweight), unit),
+    bestWeightKg: best.weightKg,
+    bestReps: best.reps,
     hasPR,
   };
 }
 
 /**
- * Computes the deterministic layout model for a Workout Share Poster (`4:5` or `9:16`).
+ * Computes the deterministic layout model for a 2026 Workout Share Poster (`4:5` or `9:16`).
  */
 export function buildWorkoutPosterModel(params: {
   readonly workout: WorkoutRecord;
@@ -182,17 +217,34 @@ export function buildWorkoutPosterModel(params: {
   readonly frameMode: PosterFrameMode;
   readonly hasBackgroundPhoto?: boolean;
   readonly customExercises?: readonly ExerciseDefinition[];
+  readonly barWeightKg?: number;
+  readonly availablePlatesKg?: readonly number[];
 }): WorkoutPosterModel {
-  const { workout, unit, aspect, frameMode, customExercises = [] } = params;
+  const {
+    workout,
+    unit,
+    aspect,
+    frameMode,
+    customExercises = [],
+    barWeightKg = DEFAULT_BAR_WEIGHT_KG,
+    availablePlatesKg = STANDARD_METRIC_PLATES_KG,
+  } = params;
   const hasBackgroundPhoto = Boolean(params.hasBackgroundPhoto);
   const dims = POSTER_CANVAS[aspect];
   const typography = getPosterTypographySpec(aspect);
 
-  // Strict row cap guarantees zero bottom overflow on 1080px canvases
-  const maxRows = hasBackgroundPhoto ? 4 : aspect === '9:16' ? 6 : 5;
+  // Strict row cap: 4:5 Swiss Spec Sheet shows up to 6 lifts; 9:16 photo story shows top 3 lifts
+  const maxRows = aspect === '9:16' && hasBackgroundPhoto ? 3 : 6;
 
   const activeExercises: PosterExerciseRow[] = [];
   let prCount = 0;
+  let heaviestBarbellCandidate: {
+    readonly exerciseName: string;
+    readonly weightKg: number;
+    readonly reps: number;
+    readonly topSetLabel: string;
+  } | null = null;
+
   for (const ex of workout.exercises) {
     const info = summarizeBestExerciseSet(ex, unit);
     if (info.workingSetsCount === 0) continue;
@@ -206,7 +258,36 @@ export function buildWorkoutPosterModel(params: {
       topSetLabel: info.topSetLabel,
       hasPR: info.hasPR,
     });
+
+    if (
+      !ex.bodyweight &&
+      isBarbellExercise(ex.equipment, ex.name) &&
+      info.bestWeightKg !== null &&
+      info.bestWeightKg >= barWeightKg
+    ) {
+      if (
+        !heaviestBarbellCandidate ||
+        info.bestWeightKg > heaviestBarbellCandidate.weightKg
+      ) {
+        heaviestBarbellCandidate = {
+          exerciseName: ex.name,
+          weightKg: info.bestWeightKg,
+          reps: info.bestReps,
+          topSetLabel: info.topSetLabel,
+        };
+      }
+    }
   }
+
+  const heaviestBarbellLift: PosterHeaviestBarbellLift | null = heaviestBarbellCandidate
+    ? {
+        ...heaviestBarbellCandidate,
+        plateSolution: computeBarbellPlates(heaviestBarbellCandidate.weightKg, {
+          barWeightKg,
+          plateInventoryKg: availablePlatesKg,
+        }),
+      }
+    : null;
 
   const visibleRows = activeExercises.slice(0, maxRows);
   const overflowCount = Math.max(0, activeExercises.length - visibleRows.length);
@@ -214,8 +295,15 @@ export function buildWorkoutPosterModel(params: {
   const tonnage = formatTonnage(computeWorkoutVolumeKg(workout), unit, {
     compactTonnes: true,
   }).compact;
+  const durationLabel = formatDuration(workout.durationMinutes);
 
   const topMuscles = getTopMuscles(workout, 3, customExercises).map(formatMuscleLabel);
+  const sessionAnalytics = computePeriodAnalytics(
+    [workout],
+    1,
+    workout.dateKey,
+    customExercises
+  );
 
   return {
     aspect,
@@ -223,15 +311,18 @@ export function buildWorkoutPosterModel(params: {
     hasBackgroundPhoto,
     width: dims.width,
     height: dims.height,
-    brandTag: '| HAKI',
+    brandTag: 'HAKI',
     dateLabel: formatDateShort(workout.dateKey),
+    durationLabel,
     title: workout.name,
     stats: [
-      { label: 'Working sets', value: String(workingSets) },
-      { label: 'Duration', value: formatDuration(workout.durationMinutes) },
-      { label: 'Tonnage', value: tonnage },
+      { label: 'WORKING SETS', value: String(workingSets) },
+      { label: 'TONNAGE', value: tonnage },
+      { label: 'DURATION', value: durationLabel },
     ],
     topMuscles,
+    muscleSets: sessionAnalytics.muscleSets,
+    heaviestBarbellLift,
     rows: visibleRows,
     overflowCount,
     overflowLabel: overflowCount > 0 ? `+${overflowCount} more` : null,
@@ -242,7 +333,6 @@ export function buildWorkoutPosterModel(params: {
 
 /**
  * Adaptive Weekly Recap model (ISO Mon–Sun week containing `anchorDateKey`).
- * Automatically switches to `'compact'` density for 1–3 session weeks so sparse weeks look intentional.
  */
 export function buildWeeklyRecapModel(params: {
   readonly workouts: readonly WorkoutRecord[];
@@ -325,11 +415,10 @@ export function buildWeeklyRecapModel(params: {
 
 /**
  * Strict Calendar-Month Monthly Recap model (`DEC-2`).
- * Fixed 4-cell metric grid keeps monthly posters balanced regardless of session count.
  */
 export function buildMonthlyRecapModel(params: {
   readonly workouts: readonly WorkoutRecord[];
-  readonly monthPrefix: string; // YYYY-MM
+  readonly monthPrefix: string;
   readonly unit: WeightUnit;
   readonly customExercises?: readonly ExerciseDefinition[];
 }): MonthlyRecapModel {

@@ -15,7 +15,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { hasCompletedWorkingSets } from '../../src/domain/analytics';
-import { formatDateShort } from '../../src/domain/formatters';
+import { formatDateShort, formatLoadNumber } from '../../src/domain/formatters';
+import type { VolumeLandmarkPreset } from '../../src/domain/fatigue';
 import type { ThemeMode, WeightUnit } from '../../src/domain/types';
 import { haptics } from '../../src/native/haptics';
 import {
@@ -28,6 +29,7 @@ import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { RestoreConfirmSheet } from '../../src/ui/backup/RestoreConfirmSheet';
+import { ChevronLeftIcon } from '../../src/ui/icons/HakiIcons';
 import { Button } from '../../src/ui/primitives/Button';
 import { HardwareToggle } from '../../src/ui/primitives/HardwareToggle';
 import { SegmentedControl } from '../../src/ui/primitives/SegmentedControl';
@@ -35,19 +37,14 @@ import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
 
 const APP_VERSION_LABEL = '3.0.0-native';
 const APP_BUILD_TAG = 'Hermes V1 · SQLite WAL · Expo 58';
+const ALL_METRIC_PLATE_OPTIONS: readonly number[] = [25, 20, 15, 10, 5, 2.5, 1.25];
 
 /**
- * Eagerly Bundled Settings Screen (Stage 6 M6.3):
- * - Zero skeleton flash on open.
- * - Backup & Restore:
- *   - Displays `Last backup: Never · Back up now` (or timestamp + 5-workout/14-day reminder).
- *   - SAF Auto-Backup requires BOTH a persisted SAF folder URI AND a Keystore passphrase
- *     (stored strictly in Android Keystore via `expo-secure-store`, NEVER in SQLite).
- *   - Clear new-device decryption passphrase warning.
- *   - Single-line `Export JSON` / `Export .haki` buttons + `Merge`-default Restore picker.
- * - Tactile `HardwareToggle` orange-LED switches for Auto-start rest, Haptics, Sound, Training insights.
- * - Dark (`Obsidian & Bone`) & Light (`Editorial Stone`) theme switcher.
- * - Clean `Version` row collapsing build tag & active skin.
+ * Eagerly Bundled Settings Screen (2026 Borderless Hardware-Instrument Edition):
+ * - Borderless hairline-grouped `bg.surface1` panels (`boxShadow: tokens.shadow.surface`).
+ * - Includes Bar Weight (`20 / 15 / 10`) & Plate Inventory toggles (`25..1.25`) wired to
+ *   SQLite `app_settings` + `preferencesStore` for the Live Plate Strip & Share Posters.
+ * - SAF Auto-Backup requires both SAF folder URI + Android Keystore passphrase.
  */
 export function SettingsScreen(): React.JSX.Element {
   const tokens = useTheme();
@@ -57,6 +54,9 @@ export function SettingsScreen(): React.JSX.Element {
   const getRepository = useActiveSessionStore((s) => s.getRepository);
   const updateProfile = useActiveSessionStore((s) => s.updateProfile);
   const setThemeMode = useActiveSessionStore((s) => s.setThemeMode);
+  const setBarWeightKg = useActiveSessionStore((s) => s.setBarWeightKg);
+  const setAvailablePlatesKg = useActiveSessionStore((s) => s.setAvailablePlatesKg);
+  const setVolumeLandmarkPreset = useActiveSessionStore((s) => s.setVolumeLandmarkPreset);
 
   const theme = usePreferencesStore((s) => s.theme);
   const unit = usePreferencesStore((s) => s.unit);
@@ -64,6 +64,9 @@ export function SettingsScreen(): React.JSX.Element {
   const hapticsEnabled = usePreferencesStore((s) => s.hapticsEnabled);
   const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
   const defaultRestSeconds = usePreferencesStore((s) => s.defaultRestSeconds);
+  const barWeightKg = usePreferencesStore((s) => s.barWeightKg);
+  const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
+  const volumeLandmarkPreset = usePreferencesStore((s) => s.volumeLandmarkPreset);
 
   const [autoBackupStatus, setAutoBackupStatus] = useState<AutoBackupConfigStatus>({
     folderUri: null,
@@ -86,6 +89,7 @@ export function SettingsScreen(): React.JSX.Element {
 
   const [trainingInsightsOn, setTrainingInsightsOn] = useState(true);
   const [versionExpanded, setVersionExpanded] = useState(false);
+  const [debugToolsEnabled, setDebugToolsEnabled] = useState(false);
 
   useEffect(() => {
     void vaultBackupService.getConfigStatus().then(setAutoBackupStatus);
@@ -112,6 +116,16 @@ export function SettingsScreen(): React.JSX.Element {
   const refreshAutoBackupStatus = async (): Promise<void> => {
     const next = await vaultBackupService.getConfigStatus();
     setAutoBackupStatus(next);
+  };
+
+  const handleTogglePlate = (plateKg: number): void => {
+    haptics.clockTick();
+    const exists = availablePlatesKg.includes(plateKg);
+    if (exists && availablePlatesKg.length <= 1) return;
+    const next = exists
+      ? availablePlatesKg.filter((p) => p !== plateKg)
+      : [...availablePlatesKg, plateKg].sort((a, b) => b - a);
+    void setAvailablePlatesKg(next);
   };
 
   const handlePickSafFolder = async (): Promise<void> => {
@@ -252,21 +266,39 @@ export function SettingsScreen(): React.JSX.Element {
     }
   };
 
+  const barWeightKey: '20' | '15' | '10' =
+    barWeightKg === 15 ? '15' : barWeightKg === 10 ? '10' : '20';
+
   return (
     <SafeAreaView
       style={[styles.safe, { backgroundColor: tokens.color.bg.canvas }]}
       edges={['top', 'bottom']}
     >
-      {/* Top Bar */}
+      {/* Borderless Top Bar */}
       <View style={[styles.topBar, { borderBottomColor: tokens.color.border.hairline }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Back"
-          hitSlop={10}
-          onPress={() => navigation.goBack()}
+          hitSlop={4}
+          onPress={() => {
+            haptics.lightTick();
+            navigation.goBack();
+          }}
           style={styles.backBtn}
         >
-          <Text style={[styles.backText, { color: tokens.color.text.primary }]}>‹ Back</Text>
+          <ChevronLeftIcon size={20} color={tokens.color.text.primary} />
+          <Text
+            style={[
+              styles.backText,
+              {
+                color: tokens.color.text.primary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
+            Back
+          </Text>
         </Pressable>
         <Text
           accessibilityRole="header"
@@ -275,6 +307,7 @@ export function SettingsScreen(): React.JSX.Element {
             {
               color: tokens.color.text.primary,
               fontFamily: tokens.typography.family.heading,
+              fontWeight: tokens.typography.weight.bold,
             },
           ]}
         >
@@ -293,35 +326,499 @@ export function SettingsScreen(): React.JSX.Element {
             style={[
               styles.banner,
               {
-                backgroundColor: tokens.color.accent.emberSoft,
-                borderColor: tokens.color.border.accent,
-                borderRadius: tokens.radius.md,
+                backgroundColor: tokens.color.accent.emberTint,
+                borderRadius: tokens.radius.sm,
               },
             ]}
           >
-            <Text style={[styles.bannerText, { color: tokens.color.text.primary }]}>
+            <View
+              style={[
+                styles.bannerRail,
+                { backgroundColor: tokens.color.accent.ember },
+              ]}
+            />
+            <Text
+              style={[
+                styles.bannerText,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.body,
+                  fontWeight: tokens.typography.weight.medium,
+                },
+              ]}
+            >
               {statusBanner}
             </Text>
           </View>
         )}
 
-        {/* SECTION 1: BACKUP & VAULT */}
-        <Text style={[styles.groupTitle, { color: tokens.color.text.muted }]}>
+        {/* SECTION 1: BARBELL & PLATE INVENTORY */}
+        <Text
+          style={[
+            styles.groupTitle,
+            {
+              color: tokens.color.text.muted,
+              fontFamily: tokens.typography.family.mono,
+              fontWeight: tokens.typography.weight.regular,
+            },
+          ]}
+        >
+          BARBELL & PLATES
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: tokens.color.bg.surface1,
+              borderRadius: tokens.radius.card,
+              boxShadow: tokens.shadow.surface,
+            },
+          ]}
+        >
+          <View style={styles.settingCol}>
+            <Text
+              style={[
+                styles.rowTitle,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
+              Bar weight
+            </Text>
+            <SegmentedControl<'20' | '15' | '10'>
+              compact
+              value={barWeightKey}
+              onChange={(val) => void setBarWeightKg(Number(val))}
+              options={[
+                { value: '20', label: '20' },
+                { value: '15', label: '15' },
+                { value: '10', label: '10' },
+              ]}
+            />
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
+
+          <View style={styles.settingCol}>
+            <View style={styles.plateLabelRow}>
+              <Text
+                style={[
+                  styles.rowTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
+                Available plates (per side)
+              </Text>
+              <Text
+                style={[
+                  styles.plateUnitMeta,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                METRIC
+              </Text>
+            </View>
+            <View style={styles.plateGrid}>
+              {ALL_METRIC_PLATE_OPTIONS.map((plateKg) => {
+                const active = availablePlatesKg.includes(plateKg);
+                return (
+                  <Pressable
+                    key={plateKg}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Toggle ${formatLoadNumber(plateKg, 'kg')} plate`}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => handleTogglePlate(plateKg)}
+                    style={[
+                      styles.plateKey,
+                      {
+                        backgroundColor: active
+                          ? tokens.color.bg.surface2
+                          : tokens.color.bg.well,
+                        borderColor: active
+                          ? tokens.color.accent.ember
+                          : 'transparent',
+                        borderWidth: 1.5,
+                        borderRadius: tokens.radius.sm,
+                        boxShadow: active ? tokens.shadow.surface : tokens.shadow.well,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.plateKeyText,
+                        {
+                          color: active
+                            ? tokens.color.text.primary
+                            : tokens.color.text.muted,
+                          fontFamily: active
+                            ? tokens.typography.family.monoBold
+                            : tokens.typography.family.mono,
+                          fontWeight: active
+                            ? tokens.typography.weight.bold
+                            : tokens.typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {formatLoadNumber(plateKg, 'kg')}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+
+        {/* SECTION 2: TRAINING */}
+        <Text
+          style={[
+            styles.groupTitle,
+            {
+              color: tokens.color.text.muted,
+              fontFamily: tokens.typography.family.mono,
+              fontWeight: tokens.typography.weight.regular,
+            },
+          ]}
+        >
+          TRAINING
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: tokens.color.bg.surface1,
+              borderRadius: tokens.radius.card,
+              boxShadow: tokens.shadow.surface,
+            },
+          ]}
+        >
+          <View style={styles.settingCol}>
+            <Text
+              style={[
+                styles.rowTitle,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
+              Weight unit
+            </Text>
+            <SegmentedControl<WeightUnit>
+              compact
+              value={unit}
+              onChange={(nextUnit) => void updateProfile({ unit: nextUnit })}
+              options={[
+                { value: 'kg', label: 'Kilograms (kg)' },
+                { value: 'lb', label: 'Pounds (lb)' },
+              ]}
+            />
+          </View>
+
+          <View style={styles.settingCol}>
+            <Text
+              style={[
+                styles.rowTitle,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
+              Default rest timer
+            </Text>
+            <SegmentedControl<'60' | '90' | '120' | '180'>
+              compact
+              value={
+                defaultRestSeconds === 60 ||
+                defaultRestSeconds === 120 ||
+                defaultRestSeconds === 180
+                  ? (String(defaultRestSeconds) as '60' | '120' | '180')
+                  : '90'
+              }
+              onChange={(sec) => void updateProfile({ defaultRestSeconds: Number(sec) })}
+              options={[
+                { value: '60', label: '1:00' },
+                { value: '90', label: '1:30' },
+                { value: '120', label: '2:00' },
+                { value: '180', label: '3:00' },
+              ]}
+            />
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
+
+          <View style={styles.settingCol}>
+            <View>
+              <Text
+                style={[
+                  styles.rowTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
+                Weekly volume landmarks
+              </Text>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                Scales per-muscle MEV, MAV, and MRV thresholds for recovery & deload alerts
+              </Text>
+            </View>
+            <SegmentedControl<VolumeLandmarkPreset>
+              compact
+              value={volumeLandmarkPreset}
+              onChange={(preset) => void setVolumeLandmarkPreset(preset)}
+              options={[
+                { value: 'beginner', label: 'Beginner' },
+                { value: 'intermediate', label: 'Intermediate' },
+                { value: 'advanced', label: 'Advanced' },
+              ]}
+            />
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
+
+          <View style={styles.settingRow}>
+            <View style={styles.flexOne}>
+              <Text
+                style={[
+                  styles.rowTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
+                Auto-start rest timer
+              </Text>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                Begins countdown after each completed working set
+              </Text>
+            </View>
+            <HardwareToggle
+              value={autoStartRest}
+              accessibilityLabel="Auto-start rest timer"
+              onValueChange={(v) => void updateProfile({ autoStartRest: v })}
+            />
+          </View>
+
+          <View style={styles.settingRow}>
+            <View style={styles.flexOne}>
+              <Text
+                style={[
+                  styles.rowTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
+                Training insights
+              </Text>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                Show deterministic double-progression targets on lifts
+              </Text>
+            </View>
+            <HardwareToggle
+              value={trainingInsightsOn}
+              accessibilityLabel="Training insights"
+              onValueChange={setTrainingInsightsOn}
+            />
+          </View>
+        </View>
+
+        {/* SECTION 3: APPEARANCE & FEEDBACK */}
+        <Text
+          style={[
+            styles.groupTitle,
+            {
+              color: tokens.color.text.muted,
+              fontFamily: tokens.typography.family.mono,
+              fontWeight: tokens.typography.weight.regular,
+            },
+          ]}
+        >
+          APPEARANCE & FEEDBACK
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: tokens.color.bg.surface1,
+              borderRadius: tokens.radius.card,
+              boxShadow: tokens.shadow.surface,
+            },
+          ]}
+        >
+          <View style={styles.settingCol}>
+            <Text
+              style={[
+                styles.rowTitle,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
+              Theme
+            </Text>
+            <SegmentedControl<ThemeMode>
+              compact
+              value={theme}
+              onChange={(m) => void setThemeMode(m)}
+              options={[
+                { value: 'dark', label: 'Obsidian (Dark)' },
+                { value: 'light', label: 'Stone (Light)' },
+              ]}
+            />
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
+
+          <View style={styles.settingRow}>
+            <View style={styles.flexOne}>
+              <Text
+                style={[
+                  styles.rowTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
+                Tactile haptics
+              </Text>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                Dial detents on keypad, vernier scale, and rest expiry
+              </Text>
+            </View>
+            <HardwareToggle
+              value={hapticsEnabled}
+              accessibilityLabel="Tactile haptics"
+              onValueChange={(v) => void updateProfile({ hapticsEnabled: v })}
+            />
+          </View>
+
+          <View style={styles.settingRow}>
+            <View style={styles.flexOne}>
+              <Text
+                style={[
+                  styles.rowTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
+                Rest chime sound
+              </Text>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                Low-latency chime when rest timer finishes
+              </Text>
+            </View>
+            <HardwareToggle
+              value={soundEnabled}
+              accessibilityLabel="Rest chime sound"
+              onValueChange={(v) => void updateProfile({ soundEnabled: v })}
+            />
+          </View>
+        </View>
+
+        {/* SECTION 4: BACKUP & VAULT */}
+        <Text
+          style={[
+            styles.groupTitle,
+            {
+              color: tokens.color.text.muted,
+              fontFamily: tokens.typography.family.mono,
+              fontWeight: tokens.typography.weight.regular,
+            },
+          ]}
+        >
           VAULT BACKUP & RESTORE
         </Text>
         <View
           style={[
             styles.card,
             {
-              backgroundColor: tokens.color.bg.card,
-              borderColor: backupReminderDue
-                ? tokens.color.border.accent
-                : tokens.color.border.hairline,
+              backgroundColor: tokens.color.bg.surface1,
               borderRadius: tokens.radius.card,
-              borderCurve: 'continuous',
+              boxShadow: tokens.shadow.surface,
             },
           ]}
         >
+          {backupReminderDue && (
+            <View
+              style={[
+                styles.reminderRail,
+                { backgroundColor: tokens.color.accent.ember },
+              ]}
+            />
+          )}
           <View style={styles.backupHeader}>
             <View style={styles.flexOne}>
               <Text
@@ -329,13 +826,23 @@ export function SettingsScreen(): React.JSX.Element {
                   styles.rowTitle,
                   {
                     color: tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.mono,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
                 {lastBackupText}
               </Text>
-              <Text style={[styles.rowSub, { color: tokens.color.text.secondary }]}>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
                 {autoBackupStatus.isEnabled
                   ? 'SAF Auto-Backup active · keeps last 7 haki-auto-*.haki files'
                   : 'Set both a SAF folder and Keystore passphrase to auto-save after workouts.'}
@@ -351,15 +858,30 @@ export function SettingsScreen(): React.JSX.Element {
 
           <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
 
-          {/* SAF Folder + Keystore Passphrase Setup */}
           <View style={styles.settingRow}>
             <View style={styles.flexOne}>
-              <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>
+              <Text
+                style={[
+                  styles.rowTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
                 Auto-backup folder (SAF)
               </Text>
               <Text
                 numberOfLines={1}
-                style={[styles.rowSub, { color: tokens.color.text.muted }]}
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
               >
                 {autoBackupStatus.folderUri ? 'Folder connected (persisted)' : 'Not selected'}
               </Text>
@@ -374,10 +896,28 @@ export function SettingsScreen(): React.JSX.Element {
 
           <View style={styles.settingRow}>
             <View style={styles.flexOne}>
-              <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>
+              <Text
+                style={[
+                  styles.rowTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
                 Vault passphrase (Keystore)
               </Text>
-              <Text style={[styles.rowSub, { color: tokens.color.text.muted }]}>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
                 {autoBackupStatus.hasPassphrase
                   ? 'Stored in Android Keystore (never in SQLite)'
                   : 'Required before auto-backup activates'}
@@ -396,7 +936,6 @@ export function SettingsScreen(): React.JSX.Element {
 
           <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
 
-          {/* Single-line Manual Export Row */}
           <View style={styles.exportRow}>
             <View style={styles.flexOne}>
               <Button
@@ -426,154 +965,7 @@ export function SettingsScreen(): React.JSX.Element {
           />
         </View>
 
-        {/* SECTION 2: TRAINING */}
-        <Text style={[styles.groupTitle, { color: tokens.color.text.muted }]}>TRAINING</Text>
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: tokens.color.bg.card,
-              borderColor: tokens.color.border.hairline,
-              borderRadius: tokens.radius.card,
-              borderCurve: 'continuous',
-            },
-          ]}
-        >
-          <View style={styles.settingCol}>
-            <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>Weight unit</Text>
-            <SegmentedControl<WeightUnit>
-              compact
-              value={unit}
-              onChange={(nextUnit) => void updateProfile({ unit: nextUnit })}
-              options={[
-                { value: 'kg', label: 'Kilograms (kg)' },
-                { value: 'lb', label: 'Pounds (lb)' },
-              ]}
-            />
-          </View>
-
-          <View style={styles.settingCol}>
-            <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>
-              Default rest timer
-            </Text>
-            <SegmentedControl<'60' | '90' | '120' | '180'>
-              compact
-              value={
-                defaultRestSeconds === 60 ||
-                defaultRestSeconds === 120 ||
-                defaultRestSeconds === 180
-                  ? (String(defaultRestSeconds) as '60' | '120' | '180')
-                  : '90'
-              }
-              onChange={(sec) => void updateProfile({ defaultRestSeconds: Number(sec) })}
-              options={[
-                { value: '60', label: '1:00' },
-                { value: '90', label: '1:30' },
-                { value: '120', label: '2:00' },
-                { value: '180', label: '3:00' },
-              ]}
-            />
-          </View>
-
-          <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
-
-          <View style={styles.settingRow}>
-            <View style={styles.flexOne}>
-              <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>
-                Auto-start rest timer
-              </Text>
-              <Text style={[styles.rowSub, { color: tokens.color.text.muted }]}>
-                Begins countdown after each completed working set
-              </Text>
-            </View>
-            <HardwareToggle
-              value={autoStartRest}
-              accessibilityLabel="Auto-start rest timer"
-              onValueChange={(v) => void updateProfile({ autoStartRest: v })}
-            />
-          </View>
-
-          <View style={styles.settingRow}>
-            <View style={styles.flexOne}>
-              <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>
-                Training insights
-              </Text>
-              <Text style={[styles.rowSub, { color: tokens.color.text.muted }]}>
-                Show deterministic double-progression targets on lifts
-              </Text>
-            </View>
-            <HardwareToggle
-              value={trainingInsightsOn}
-              accessibilityLabel="Training insights"
-              onValueChange={setTrainingInsightsOn}
-            />
-          </View>
-        </View>
-
-        {/* SECTION 3: HARDWARE FEEDBACK & THEME */}
-        <Text style={[styles.groupTitle, { color: tokens.color.text.muted }]}>
-          APPEARANCE & FEEDBACK
-        </Text>
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: tokens.color.bg.card,
-              borderColor: tokens.color.border.hairline,
-              borderRadius: tokens.radius.card,
-              borderCurve: 'continuous',
-            },
-          ]}
-        >
-          <View style={styles.settingCol}>
-            <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>Theme</Text>
-            <SegmentedControl<ThemeMode>
-              compact
-              value={theme}
-              onChange={(m) => void setThemeMode(m)}
-              options={[
-                { value: 'dark', label: 'Obsidian (Dark)' },
-                { value: 'light', label: 'Stone (Light)' },
-              ]}
-            />
-          </View>
-
-          <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
-
-          <View style={styles.settingRow}>
-            <View style={styles.flexOne}>
-              <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>
-                Tactile haptics
-              </Text>
-              <Text style={[styles.rowSub, { color: tokens.color.text.muted }]}>
-                Dial detents on keypad, set logs, and rest expiry
-              </Text>
-            </View>
-            <HardwareToggle
-              value={hapticsEnabled}
-              accessibilityLabel="Tactile haptics"
-              onValueChange={(v) => void updateProfile({ hapticsEnabled: v })}
-            />
-          </View>
-
-          <View style={styles.settingRow}>
-            <View style={styles.flexOne}>
-              <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>
-                Rest chime sound
-              </Text>
-              <Text style={[styles.rowSub, { color: tokens.color.text.muted }]}>
-                Low-latency chime when rest timer finishes
-              </Text>
-            </View>
-            <HardwareToggle
-              value={soundEnabled}
-              accessibilityLabel="Rest chime sound"
-              onValueChange={(v) => void updateProfile({ soundEnabled: v })}
-            />
-          </View>
-        </View>
-
-        {/* SECTION 4: VERSION (Collapsible technical metadata) */}
+        {/* SECTION 5: VERSION (Collapsible technical metadata) */}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Toggle build version details"
@@ -584,20 +976,32 @@ export function SettingsScreen(): React.JSX.Element {
           style={[
             styles.card,
             {
-              backgroundColor: tokens.color.bg.card,
-              borderColor: tokens.color.border.hairline,
+              backgroundColor: tokens.color.bg.surface1,
               borderRadius: tokens.radius.card,
+              boxShadow: tokens.shadow.surface,
             },
           ]}
         >
           <View style={styles.settingRow}>
-            <Text style={[styles.rowTitle, { color: tokens.color.text.primary }]}>Version</Text>
+            <Text
+              style={[
+                styles.rowTitle,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
+              Version
+            </Text>
             <Text
               style={[
                 styles.versionMono,
                 {
                   color: tokens.color.text.secondary,
                   fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             >
@@ -605,17 +1009,72 @@ export function SettingsScreen(): React.JSX.Element {
             </Text>
           </View>
           {versionExpanded && (
-            <Text
-              style={[
-                styles.rowSub,
-                {
-                  color: tokens.color.text.muted,
-                  fontFamily: tokens.typography.family.mono,
-                },
-              ]}
-            >
-              {`${APP_BUILD_TAG} · Skin: ${theme === 'dark' ? 'Obsidian & Bone' : 'Editorial Stone'}`}
-            </Text>
+            <View style={styles.settingCol}>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                {`${APP_BUILD_TAG} · Skin: ${theme === 'dark' ? 'Matte Obsidian' : 'Anodized Stone'}`}
+              </Text>
+              {__DEV__ && (
+                <>
+                  <View
+                    style={[
+                      styles.divider,
+                      { backgroundColor: tokens.color.border.hairline },
+                    ]}
+                  />
+                  <View style={styles.settingRow}>
+                    <View style={styles.flexOne}>
+                      <Text
+                        style={[
+                          styles.rowTitle,
+                          {
+                            color: tokens.color.text.primary,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.semibold,
+                          },
+                        ]}
+                      >
+                        Developer tools
+                      </Text>
+                      <Text
+                        style={[
+                          styles.rowSub,
+                          {
+                            color: tokens.color.text.muted,
+                            fontFamily: tokens.typography.family.body,
+                            fontWeight: tokens.typography.weight.regular,
+                          },
+                        ]}
+                      >
+                        Reveal internal UI component gallery
+                      </Text>
+                    </View>
+                    <HardwareToggle
+                      value={debugToolsEnabled}
+                      accessibilityLabel="Developer tools"
+                      onValueChange={setDebugToolsEnabled}
+                    />
+                  </View>
+                  {debugToolsEnabled && (
+                    <Button
+                      label="Open component gallery"
+                      tier="secondary"
+                      compact
+                      fullWidth
+                      onPress={() => navigation.navigate('ComponentGallery')}
+                    />
+                  )}
+                </>
+              )}
+            </View>
           )}
         </Pressable>
       </ScrollView>
@@ -638,19 +1097,30 @@ export function SettingsScreen(): React.JSX.Element {
         <View style={styles.modalStack}>
           <View
             style={[
-              styles.warningBox,
+              styles.banner,
               {
-                backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.accent,
+                backgroundColor: tokens.color.accent.emberTint,
                 borderRadius: tokens.radius.sm,
               },
             ]}
           >
-            <Text style={[styles.warningTitle, { color: tokens.color.accent.paused }]}>
-              Save this passphrase safely
-            </Text>
-            <Text style={[styles.rowSub, { color: tokens.color.text.secondary }]}>
-              Your `.haki` files are encrypted with AES-256-GCM. You will need this exact passphrase to decrypt your backups on a new device.
+            <View
+              style={[
+                styles.bannerRail,
+                { backgroundColor: tokens.color.accent.ember },
+              ]}
+            />
+            <Text
+              style={[
+                styles.bannerText,
+                {
+                  color: tokens.color.text.secondary,
+                  fontFamily: tokens.typography.family.body,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              Your `.haki` files are encrypted with AES-256-GCM. Save this passphrase safely — it is required to decrypt backups on a new device.
             </Text>
           </View>
 
@@ -666,8 +1136,10 @@ export function SettingsScreen(): React.JSX.Element {
               {
                 color: tokens.color.text.primary,
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.strong,
                 borderRadius: tokens.radius.sm,
+                boxShadow: tokens.shadow.well,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
               },
             ]}
           />
@@ -684,14 +1156,25 @@ export function SettingsScreen(): React.JSX.Element {
               {
                 color: tokens.color.text.primary,
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.strong,
                 borderRadius: tokens.radius.sm,
+                boxShadow: tokens.shadow.well,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
               },
             ]}
           />
 
           {passphraseError && (
-            <Text style={[styles.errorText, { color: tokens.color.control.destructiveInk }]}>
+            <Text
+              style={[
+                styles.errorText,
+                {
+                  color: tokens.color.semantic.danger,
+                  fontFamily: tokens.typography.family.body,
+                  fontWeight: tokens.typography.weight.medium,
+                },
+              ]}
+            >
               {passphraseError}
             </Text>
           )}
@@ -714,7 +1197,16 @@ export function SettingsScreen(): React.JSX.Element {
         }
       >
         <View style={styles.modalStack}>
-          <Text style={[styles.rowSub, { color: tokens.color.text.secondary }]}>
+          <Text
+            style={[
+              styles.rowSub,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
+              },
+            ]}
+          >
             Choose a passphrase to lock this backup file. Remember it to restore on another phone.
           </Text>
           <TextInput
@@ -729,8 +1221,10 @@ export function SettingsScreen(): React.JSX.Element {
               {
                 color: tokens.color.text.primary,
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.strong,
                 borderRadius: tokens.radius.sm,
+                boxShadow: tokens.shadow.well,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
               },
             ]}
           />
@@ -763,24 +1257,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: {
-    minHeight: 40,
-    justifyContent: 'center',
+    minHeight: 48,
+    minWidth: 72,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   backText: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: 15,
   },
   screenTitle: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 17,
   },
   topSpacer: {
-    width: 48,
+    width: 72,
   },
   scrollContent: {
     padding: 16,
@@ -788,25 +1283,38 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   banner: {
-    borderWidth: 1,
-    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    overflow: 'hidden',
+  },
+  bannerRail: {
+    width: 2.5,
   },
   bannerText: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     fontSize: 13,
-    fontWeight: '600',
     lineHeight: 18,
   },
   groupTitle: {
     fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    marginTop: 4,
-    paddingStart: 4,
+    letterSpacing: 0.9,
+    marginTop: 6,
+    paddingStart: 2,
   },
   card: {
-    borderWidth: 1,
+    position: 'relative',
+    overflow: 'hidden',
     padding: 16,
     gap: 14,
+  },
+  reminderRail: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 2.5,
   },
   backupHeader: {
     flexDirection: 'row',
@@ -823,9 +1331,33 @@ const styles = StyleSheet.create({
   settingCol: {
     gap: 8,
   },
+  plateLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  plateUnitMeta: {
+    fontSize: 10,
+    letterSpacing: 0.8,
+  },
+  plateGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  plateKey: {
+    minWidth: 56,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plateKeyText: {
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+  },
   rowTitle: {
     fontSize: 15,
-    fontWeight: '600',
   },
   rowSub: {
     fontSize: 12,
@@ -833,7 +1365,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   divider: {
-    height: 1,
+    height: StyleSheet.hairlineWidth,
   },
   exportRow: {
     flexDirection: 'row',
@@ -846,23 +1378,12 @@ const styles = StyleSheet.create({
   modalStack: {
     gap: 12,
   },
-  warningBox: {
-    borderWidth: 1,
-    padding: 12,
-    gap: 4,
-  },
-  warningTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
   input: {
     minHeight: 48,
-    borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     fontSize: 15,
   },
   errorText: {
     fontSize: 13,
-    fontWeight: '600',
   },
 });
