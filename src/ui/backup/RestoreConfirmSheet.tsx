@@ -175,7 +175,16 @@ export function RestoreConfirmSheet({
     >
       <View style={styles.bodyStack}>
         <View style={styles.fieldGroup}>
-          <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
+          <Text
+            style={[
+              styles.fieldLabel,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
             Restore mode
           </Text>
           <SegmentedControl<RestoreMode>
@@ -186,7 +195,16 @@ export function RestoreConfirmSheet({
               { value: 'replace', label: 'Replace all' },
             ]}
           />
-          <Text style={[styles.hintText, { color: tokens.color.text.muted }]}>
+          <Text
+            style={[
+              styles.hintText,
+              {
+                color: tokens.color.text.muted,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
+              },
+            ]}
+          >
             {mode === 'merge'
               ? 'Adds missing sessions and weigh-ins while keeping your existing history intact.'
               : 'Replaces all local sessions, weigh-ins, and settings with the backup file.'}
@@ -195,7 +213,16 @@ export function RestoreConfirmSheet({
 
         {isEncrypted && (
           <View style={styles.fieldGroup}>
-            <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
+            <Text
+              style={[
+                styles.fieldLabel,
+                {
+                  color: tokens.color.text.secondary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
               Vault passphrase (.haki)
             </Text>
             <TextInput
@@ -210,8 +237,10 @@ export function RestoreConfirmSheet({
                 {
                   color: tokens.color.text.primary,
                   backgroundColor: tokens.color.bg.well,
-                  borderColor: tokens.color.border.strong,
                   borderRadius: tokens.radius.sm,
+                  boxShadow: tokens.shadow.well,
+                  fontFamily: tokens.typography.family.body,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             />
@@ -231,12 +260,20 @@ export function RestoreConfirmSheet({
               styles.callout,
               {
                 backgroundColor: tokens.color.control.destructiveBg,
-                borderColor: tokens.color.control.destructiveBorder,
                 borderRadius: tokens.radius.sm,
               },
             ]}
           >
-            <Text style={[styles.calloutText, { color: tokens.color.control.destructiveInk }]}>
+            <Text
+              style={[
+                styles.calloutText,
+                {
+                  color: tokens.color.control.destructiveInk,
+                  fontFamily: tokens.typography.family.body,
+                  fontWeight: tokens.typography.weight.medium,
+                },
+              ]}
+            >
               {errorMsg}
             </Text>
           </View>
@@ -248,8 +285,8 @@ export function RestoreConfirmSheet({
               styles.summaryCard,
               {
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
                 borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.well,
               },
             ]}
           >
@@ -259,6 +296,7 @@ export function RestoreConfirmSheet({
                 {
                   color: tokens.color.text.primary,
                   fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -266,52 +304,104 @@ export function RestoreConfirmSheet({
             </Text>
 
             <View style={styles.statRow}>
-              <Text style={[styles.statLabel, { color: tokens.color.text.secondary }]}>
+              <Text
+                style={[
+                  styles.statLabel,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
                 Workouts added
               </Text>
               <Text
                 style={[
                   styles.statVal,
-                  { color: tokens.color.text.primary, fontFamily: tokens.typography.family.monoBold },
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
                 ]}
               >
                 +{summary.workoutsAdded}
               </Text>
             </View>
             <View style={styles.statRow}>
-              <Text style={[styles.statLabel, { color: tokens.color.text.secondary }]}>
+              <Text
+                style={[
+                  styles.statLabel,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
                 Workouts updated / skipped
               </Text>
               <Text
                 style={[
                   styles.statVal,
-                  { color: tokens.color.text.secondary, fontFamily: tokens.typography.family.mono },
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
                 ]}
               >
                 {summary.workoutsUpdated} / {summary.workoutsSkipped}
               </Text>
             </View>
             <View style={styles.statRow}>
-              <Text style={[styles.statLabel, { color: tokens.color.text.secondary }]}>
+              <Text
+                style={[
+                  styles.statLabel,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
                 Sets added
               </Text>
               <Text
                 style={[
                   styles.statVal,
-                  { color: tokens.color.text.primary, fontFamily: tokens.typography.family.mono },
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
                 ]}
               >
                 +{summary.setsAdded}
               </Text>
             </View>
             <View style={styles.statRow}>
-              <Text style={[styles.statLabel, { color: tokens.color.text.secondary }]}>
+              <Text
+                style={[
+                  styles.statLabel,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
                 Weigh-ins & measurements added
               </Text>
               <Text
                 style={[
                   styles.statVal,
-                  { color: tokens.color.text.primary, fontFamily: tokens.typography.family.mono },
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
                 ]}
               >
                 +{summary.weighInsAdded + summary.measurementsAdded}
@@ -336,7 +426,6 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     fontSize: 13,
-    fontWeight: '600',
   },
   hintText: {
     fontSize: 12,
@@ -344,27 +433,22 @@ const styles = StyleSheet.create({
   },
   input: {
     minHeight: 48,
-    borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     fontSize: 15,
   },
   callout: {
-    borderWidth: 1,
     padding: 12,
   },
   calloutText: {
     fontSize: 13,
     lineHeight: 18,
-    fontWeight: '500',
   },
   summaryCard: {
-    borderWidth: 1,
     padding: 14,
     gap: 8,
   },
   summaryTitle: {
     fontSize: 14,
-    fontWeight: '700',
     marginBottom: 2,
   },
   statRow: {
@@ -377,7 +461,6 @@ const styles = StyleSheet.create({
   },
   statVal: {
     fontSize: 13,
-    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
 });

@@ -1,28 +1,49 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type TextStyle,
+} from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { FlashList } from '@shopify/flash-list';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, {
   FadeIn,
   FadeOut,
   LinearTransition,
   useReducedMotion,
 } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  initialWindowMetrics,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import {
   computeWorkoutVolumeKg,
-  suggestNextProgression,
+  getSetTonnageKg,
 } from '../../src/domain/analytics';
-import { EXERCISE_CATALOG, getExerciseById } from '../../src/domain/exercises/catalog';
+import {
+  EXERCISE_CATALOG,
+  getExerciseById,
+} from '../../src/domain/exercises/catalog';
 import {
   EMPTY_METRIC,
   formatLoadNumber,
-  formatLoadWithUnit,
+  formatMuscleLabel,
   formatPrevSet,
+  formatSetCount,
   formatTonnage,
+  unitToKg,
 } from '../../src/domain/formatters';
+import { isBarbellExercise } from '../../src/domain/plates';
+import { evaluateExerciseProgression } from '../../src/domain/progression';
 import type { SetType, WorkoutExercise, WorkoutSet } from '../../src/domain/types';
 import { getPreviousExerciseSets } from '../../src/domain/workout';
+import {
+  findNextAutoAdvanceTarget,
+  getInitialCollapsedExerciseIds,
+  isExerciseCompleted,
+} from '../../src/domain/workout/loggerTransitions';
 import { haptics } from '../../src/native/haptics';
 import type { RootStackParamList } from '../../src/navigation/types';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -31,12 +52,22 @@ import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { LiveRestTimerPill } from '../../src/ui/clocks/LiveRestTimerPill';
 import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  HistoryIcon,
+  MoreIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+} from '../../src/ui/icons/HakiIcons';
 import { CustomKeypad } from '../../src/ui/keypad/CustomKeypad';
 import { Button } from '../../src/ui/primitives/Button';
 import { ScreenStateFrame } from '../../src/ui/primitives/ChartLowData';
 import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
 import { SwipeRow } from '../../src/ui/primitives/SwipeRow';
 import { FinishWorkoutChainSheet } from '../../src/ui/workout/FinishWorkoutChainSheet';
+import { QuickLiftHistorySheet } from '../../src/ui/workout/QuickLiftHistorySheet';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'WorkoutLogger'>;
 
@@ -52,6 +83,8 @@ const SET_TYPE_OPTIONS: ReadonlyArray<{
   { value: 'failure', label: 'Failure set', badge: 'F', hint: 'Logged working set taken to muscular failure.' },
 ];
 
+const HIT_SLOP_48 = { top: 8, bottom: 8, left: 8, right: 8 } as const;
+
 function getSetBadgeLabel(setRow: WorkoutSet, workingIndex: number): string {
   if (setRow.setType === 'warmup') return 'W';
   if (setRow.setType === 'drop') return 'D';
@@ -60,26 +93,35 @@ function getSetBadgeLabel(setRow: WorkoutSet, workingIndex: number): string {
 }
 
 /**
- * Active Workout Logger (`app/workout/[id].tsx`):
- * - FlashList v2 virtualization over `WorkoutExercise` cards.
- * - Single-line tabular sticky header (`10/16 · 2,916 kg`, never wraps "kg" on 360dp).
- * - Guarded Pause/Resume button in header (never an accidental tap on the clock).
- * - Unwrapped 2-line exercise titles + reserved progression badge slot (zero jump on focus).
- * - Fixed single-line `SetRow` in opaque rigid `SwipeRow`: zero inline `- / +` or `RIR` controls;
- *   dimmed ~55% planned values vs 100% logged sets; high-contrast `Prev` (`50×14 @0`).
- * - Persistent `FinishWorkoutChainSheet` (`Finish Workout -> Session Complete`, zero Today flash).
+ * Active Workout Logger (`app/workout/[id].tsx` — `DESIGN_SYSTEM_2026.md` §6):
+ * - Synchronous safe-area top inset (`insets.top || initialWindowMetrics?.insets.top || 0`)
+ *   prevents 1-frame Android status-bar flash on mount.
+ * - Uncluttered `60 dp` header + `2 dp` Ember progress hairline: Back `<` (`48×48`),
+ *   two-line title + mono stats (`>= 13 sp`, wraps cleanly at 200% scale), icon-only Pause/Play
+ *   (`44×40`, `48 dp` hitSlop), explicit text `Finish` (`bg.surface2`, NEVER Ember).
+ * - Borderless ledger directly on `bg.canvas` (`24 dp` gaps + top `0.75 dp` hairline),
+ *   fixed 6-column grid (`SET 32 | PREV 78 | KG flex | REPS flex | RIR 38 | DONE 48`),
+ *   `2.5 dp` vertical Ember Datum Rail on focused row, recessed single active cell with `2 dp`
+ *   bottom Ember laser rule, deterministic auto-advance + final-set collapse, and `282 dp` CustomKeypad.
  */
 export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
   const tokens = useTheme();
+  const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
+  const listRef = useRef<FlashListRef<WorkoutExercise>>(null);
+
+  // Synchronous top safe-area inset avoids 1-frame status-bar paint flash on Android
+  const topInset = insets.top || initialWindowMetrics?.insets.top || 0;
 
   const status = useActiveSessionStore((s) => s.status);
   const errorMessage = useActiveSessionStore((s) => s.errorMessage);
   const profile = useActiveSessionStore((s) => s.profile);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
   const lastDeletedSet = useActiveSessionStore((s) => s.lastDeletedSet);
+  const exerciseStickyNotes = useActiveSessionStore((s) => s.exerciseStickyNotes);
 
   const logSet = useActiveSessionStore((s) => s.logSet);
+  const applyExercisePrescription = useActiveSessionStore((s) => s.applyExercisePrescription);
   const toggleSetCompleted = useActiveSessionStore((s) => s.toggleSetCompleted);
   const updateSetType = useActiveSessionStore((s) => s.updateSetType);
   const duplicateSet = useActiveSessionStore((s) => s.duplicateSet);
@@ -98,6 +140,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
   const unit = usePreferencesStore((s) => s.unit);
   const weightIncrementKg = usePreferencesStore((s) => s.weightIncrementKg);
   const weightIncrementLb = usePreferencesStore((s) => s.weightIncrementLb);
+  const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
 
   const draft = useKeypadStore((s) => s.draft);
   const openKeypad = useKeypadStore((s) => s.open);
@@ -105,6 +148,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
   const pressDigit = useKeypadStore((s) => s.pressDigit);
   const pressBackspace = useKeypadStore((s) => s.backspace);
   const pressStep = useKeypadStore((s) => s.step);
+  const copyPrevToKeypad = useKeypadStore((s) => s.copyPrev);
   const switchField = useKeypadStore((s) => s.switchField);
   const selectRir = useKeypadStore((s) => s.setRir);
   const validateAndPrepareLog = useKeypadStore((s) => s.validateAndPrepareLog);
@@ -115,21 +159,50 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
     setIndex: number;
   } | null>(null);
   const [exerciseOptionsIndex, setExerciseOptionsIndex] = useState<number | null>(null);
+  const [historyPeekExercise, setHistoryPeekExercise] = useState<WorkoutExercise | null>(null);
   const [swapPickerIndex, setSwapPickerIndex] = useState<number | null>(null);
   const [addExerciseSheetOpen, setAddExerciseSheetOpen] = useState(false);
-  const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
 
-  // Register sheet-dismiss hook on window/global ref for back-arbiter consistency
+  // Completed (`Done`) exercises initialize collapsed on reopen
+  const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>(() =>
+    activeSession ? getInitialCollapsedExerciseIds(activeSession.exercises) : {}
+  );
+  const initializedSessionIdRef = useRef<string | null>(activeSession?.id ?? null);
+
+  useEffect(() => {
+    if (!activeSession) return;
+    if (initializedSessionIdRef.current !== activeSession.id) {
+      initializedSessionIdRef.current = activeSession.id;
+      setCollapsedMap(getInitialCollapsedExerciseIds(activeSession.exercises));
+    }
+  }, [activeSession]);
+
   useEffect(() => {
     return () => {
       closeKeypad();
     };
   }, [closeKeypad]);
 
-  // Summary metrics for single-line sticky header
+  // Smoothly scroll focused exercise into upper third when focus changes
+  useEffect(() => {
+    if (!draft || !activeSession) return;
+    if (draft.exerciseIndex >= 0 && draft.exerciseIndex < activeSession.exercises.length) {
+      try {
+        listRef.current?.scrollToIndex({
+          index: draft.exerciseIndex,
+          animated: !reducedMotion,
+          viewPosition: 0.12,
+        });
+      } catch {
+        // Ignore if FlashList hasn't measured yet
+      }
+    }
+  }, [draft?.exerciseIndex, draft?.setIndex, activeSession, reducedMotion, draft]);
+
+  // Header telemetry + progress ratio
   const headerMetrics = useMemo(() => {
     if (!activeSession) {
-      return { completedWorking: 0, totalWorking: 0, tonnageCompact: '0' };
+      return { completedWorking: 0, totalWorking: 0, tonnageCompact: '0', progressPct: 0 };
     }
     let completedWorking = 0;
     let totalWorking = 0;
@@ -151,15 +224,68 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
       completedWorking,
       totalWorking,
       tonnageCompact: formatTonnage(volKg, unit).compact,
+      progressPct:
+        totalWorking > 0 ? Math.min(100, Math.round((completedWorking / totalWorking) * 100)) : 0,
     };
   }, [activeSession, unit]);
 
   const stepValue = unit === 'lb' ? weightIncrementLb : weightIncrementKg;
 
-  const focusedSetRow =
-    draft && activeSession
-      ? activeSession.exercises[draft.exerciseIndex]?.sets[draft.setIndex] ?? null
-      : null;
+  // Resolve metadata for currently focused set (for Live Plate Strip, Copy Prev, and LOG key badge)
+  const focusedContext = useMemo(() => {
+    if (!draft || !activeSession) {
+      return {
+        setRow: null as WorkoutSet | null,
+        isBarbell: false,
+        prevWeightKg: null as number | null,
+        prevReps: null as number | null,
+        setBadgeLabel: undefined as string | undefined,
+      };
+    }
+    const ex = activeSession.exercises[draft.exerciseIndex];
+    const setRow = ex?.sets[draft.setIndex] ?? null;
+    if (!ex || !setRow) {
+      return {
+        setRow: null,
+        isBarbell: false,
+        prevWeightKg: null,
+        prevReps: null,
+        setBadgeLabel: undefined,
+      };
+    }
+
+    const catalogDef = getExerciseById(ex.exerciseId, profile?.customExercises ?? []);
+    const barbell = isBarbellExercise(catalogDef?.equipment, ex.name);
+
+    let workingIdx = 0;
+    for (let i = 0; i <= draft.setIndex; i += 1) {
+      if (ex.sets[i]?.setType !== 'warmup') workingIdx += 1;
+    }
+    const badge = getSetBadgeLabel(setRow, workingIdx);
+
+    const prevSets = getPreviousExerciseSets(
+      profile?.workouts ?? [],
+      ex.exerciseId,
+      profile?.customExercises ?? []
+    );
+    const prevSet =
+      setRow.setType === 'warmup'
+        ? null
+        : prevSets[Math.max(0, workingIdx - 1)] ?? null;
+
+    // Also compare against immediately preceding set in same exercise for barbell plate diff
+    const priorSameExSet = draft.setIndex > 0 ? ex.sets[draft.setIndex - 1] ?? null : null;
+    const diffWeightKg =
+      priorSameExSet?.weightKg ?? prevSet?.weightKg ?? null;
+
+    return {
+      setRow,
+      isBarbell: barbell,
+      prevWeightKg: prevSet?.weightKg ?? diffWeightKg,
+      prevReps: prevSet?.reps ?? null,
+      setBadgeLabel: badge,
+    };
+  }, [draft, activeSession, profile?.customExercises, profile?.workouts]);
 
   const handleKeypadLogSet = async (): Promise<void> => {
     const activeDraft = useKeypadStore.getState().draft;
@@ -169,7 +295,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
       haptics.destructiveConfirm();
       return;
     }
-    haptics.logSet();
+    haptics.confirm();
     await logSet({
       exerciseIndex: activeDraft.exerciseIndex,
       setIndex: activeDraft.setIndex,
@@ -178,39 +304,51 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
       rir: activeDraft.rir,
     });
 
-    // Advance focus smoothly to the next unlogged set in this exercise, or close keypad
     const updatedSession = useActiveSessionStore.getState().activeSession;
-    const ex = updatedSession?.exercises[activeDraft.exerciseIndex];
-    if (ex) {
-      const nextUnloggedIdx = ex.sets.findIndex(
-        (s, idx) => idx > activeDraft.setIndex && !s.isCompleted
-      );
-      if (nextUnloggedIdx >= 0) {
-        const nextSet = ex.sets[nextUnloggedIdx]!;
+    if (!updatedSession) {
+      closeKeypad();
+      return;
+    }
+
+    const transition = findNextAutoAdvanceTarget(
+      updatedSession.exercises,
+      activeDraft.exerciseIndex,
+      activeDraft.setIndex
+    );
+
+    if (transition.collapsedExerciseId) {
+      setCollapsedMap((prev) => ({
+        ...prev,
+        [transition.collapsedExerciseId!]: true,
+      }));
+    }
+
+    if (transition.action === 'focus_set') {
+      const targetEx = updatedSession.exercises[transition.exerciseIndex];
+      const targetSet = targetEx?.sets[transition.setIndex];
+      if (targetEx && targetSet) {
+        // Ensure target exercise is expanded before focusing its set
+        setCollapsedMap((prev) =>
+          prev[targetEx.id] ? { ...prev, [targetEx.id]: false } : prev
+        );
         openKeypad({
-          exerciseIndex: activeDraft.exerciseIndex,
-          setIndex: nextUnloggedIdx,
-          field: 'weight',
-          weightKg: nextSet.weightKg,
-          reps: nextSet.reps,
-          rir: nextSet.rir ?? null,
-          isBodyweight: Boolean(ex.bodyweight),
+          exerciseIndex: transition.exerciseIndex,
+          setIndex: transition.setIndex,
+          field: targetEx.bodyweight ? 'reps' : 'weight',
+          weightKg: targetSet.weightKg,
+          reps: targetSet.reps,
+          rir: targetSet.rir ?? null,
+          isBodyweight: Boolean(targetEx.bodyweight),
           unit,
         });
         return;
       }
-      // Exercise completed -> defer collapse until focus leaves (right now!)
-      const allWorkingDone = ex.sets
-        .filter((s) => s.setType !== 'warmup')
-        .every((s) => s.isCompleted);
-      if (allWorkingDone) {
-        setCollapsedMap((prev) => ({ ...prev, [ex.id]: true }));
-      }
     }
+
     closeKeypad();
   };
 
-  const renderExerciseCard = ({
+  const renderExerciseSection = ({
     item: ex,
     index: exIdx,
   }: {
@@ -222,25 +360,41 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
       ex.exerciseId,
       profile?.customExercises ?? []
     );
-    const progression = suggestNextProgression(
-      prevSets,
-      ex.targetReps ?? '8-12',
-      ex.incrementKg ?? weightIncrementKg
-    );
+    const prescription = evaluateExerciseProgression({
+      exercise: ex,
+      workouts: profile?.workouts ?? [],
+      customExercises: profile?.customExercises ?? [],
+      availablePlatesKg,
+      unit,
+    });
+    const progressionDue =
+      prescription.status === 'progress_load' || prescription.status === 'progress_reps';
+    const hasApplyableTarget =
+      prescription.status !== 'baseline' &&
+      ex.sets.some((s) => !s.isCompleted && s.setType !== 'warmup');
 
     const workingSets = ex.sets.filter((s) => s.setType !== 'warmup');
     const completedWorkingCount = workingSets.filter((s) => s.isCompleted).length;
-    const allDone = workingSets.length > 0 && completedWorkingCount === workingSets.length;
+    const allDone = isExerciseCompleted(ex);
     const hasActiveKeypadFocus = draft?.exerciseIndex === exIdx;
     const isCollapsed = Boolean(collapsedMap[ex.id]) && !hasActiveKeypadFocus;
+    const hasPR = workingSets.some((s) => s.isCompleted && s.isPR);
 
-    const progressionLabel = allDone
+    const exVolumeKg = workingSets.reduce((sum, s) => sum + getSetTonnageKg(s), 0);
+    const exTonnageCompact = exVolumeKg > 0 ? formatTonnage(exVolumeKg, unit).compact : null;
+    const stickyNote = exerciseStickyNotes[ex.exerciseId] ?? '';
+
+    const targetLabel = allDone
       ? 'Done'
-      : progression?.action === 'add_weight'
-        ? `+${formatLoadWithUnit(ex.incrementKg ?? weightIncrementKg, unit)}`
-        : progression?.action === 'add_reps'
-          ? '+1 rep'
-          : ex.targetReps ?? `${workingSets.length}×`;
+      : ex.targetReps ?? `${workingSets.length}×`;
+
+    const catalogEntry = getExerciseById(ex.exerciseId, profile?.customExercises ?? []);
+    const equipmentTag = (catalogEntry?.equipment ?? (ex.bodyweight ? 'Bodyweight' : 'Strength')).toUpperCase();
+    const resolvedMuscle = ex.primaryMuscle ?? catalogEntry?.primaryMuscle;
+    const muscleTag = resolvedMuscle ? formatMuscleLabel(resolvedMuscle).toUpperCase() : 'FULL BODY';
+    const exerciseMetaLine = ex.targetReps
+      ? `${equipmentTag} · ${muscleTag} · TARGET ${ex.targetReps}`
+      : `${equipmentTag} · ${muscleTag}`;
 
     let workingCounter = 0;
 
@@ -252,109 +406,178 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
             : LinearTransition.duration(tokens.motion.durationMs.collapse)
         }
         style={[
-          styles.exerciseCard,
+          styles.forgedDeck,
           {
-            backgroundColor: tokens.color.bg.card,
-            borderColor: ex.supersetGroupId
-              ? tokens.color.border.accent
-              : tokens.color.border.hairline,
+            backgroundColor: tokens.color.bg.surface1,
             borderRadius: tokens.radius.card,
+            boxShadow: tokens.shadow.surface,
           },
+          isCollapsed && allDone && styles.forgedDeckCollapsed,
         ]}
       >
-        {/* Exercise Card Header: Unwrapped 2-line title + Reserved badge slot + Menu */}
-        <View style={styles.exerciseHeader}>
+        {/* Superset 3dp Copper-Ember Side Bracket */}
+        {Boolean(ex.supersetGroupId) && (
+          <View
+            style={[
+              styles.supersetBracket,
+              { backgroundColor: tokens.color.accent.ember },
+            ]}
+          />
+        )}
+
+        {/* Sculpted Deck Header */}
+        <View style={[styles.exerciseHeader, isCollapsed && allDone && styles.exerciseHeaderCollapsed]}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Toggle ${ex.name}`}
-            onPress={() =>
-              setCollapsedMap((prev) => ({ ...prev, [ex.id]: !isCollapsed }))
+            accessibilityLabel={
+              isCollapsed
+                ? `Expand ${ex.name}`
+                : `Open lift history for ${ex.name}`
             }
+            onPress={() => {
+              haptics.lightTick();
+              if (isCollapsed) {
+                setCollapsedMap((prev) => ({ ...prev, [ex.id]: false }));
+              } else {
+                closeKeypad();
+                setHistoryPeekExercise(ex);
+              }
+            }}
             style={styles.exerciseTitlePress}
           >
-            <View style={styles.titleRow}>
+            {Boolean(ex.supersetGroupId) && !isCollapsed && (
               <Text
-                numberOfLines={2}
+                style={[
+                  styles.supersetTag,
+                  {
+                    color: tokens.color.accent.ember,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                SUPERSET
+              </Text>
+            )}
+            <View style={styles.titleLineRow}>
+              <Text
+                numberOfLines={isCollapsed ? 1 : 2}
                 style={[
                   styles.exerciseName,
                   {
-                    color: tokens.color.text.primary,
-                    fontSize: tokens.typography.size.body,
+                    color: allDone && isCollapsed
+                      ? tokens.color.text.secondary
+                      : tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
+                    fontSize: isCollapsed ? 16.5 : tokens.typography.size.exercise,
+                    lineHeight: isCollapsed ? 21 : tokens.typography.lineHeight.exercise,
                   },
                 ]}
               >
                 {ex.name}
               </Text>
+              {hasPR && isCollapsed && (
+                <View
+                  style={[
+                    styles.prMicroBadge,
+                    { backgroundColor: tokens.color.accent.emberTint },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.prMicroText,
+                      {
+                        color: tokens.color.accent.ember,
+                        fontFamily: tokens.typography.family.monoBold,
+                        fontWeight: tokens.typography.weight.bold,
+                      },
+                    ]}
+                  >
+                    PR
+                  </Text>
+                </View>
+              )}
             </View>
-            <View style={styles.exerciseMetaRow}>
-              <Text
-                style={[
-                  styles.exerciseMeta,
-                  {
-                    color: tokens.color.text.secondary,
-                    fontFamily: tokens.typography.family.mono,
-                  },
-                ]}
-              >
-                {completedWorkingCount}/{workingSets.length} sets
-                {ex.supersetGroupId ? ' · Superset' : ''}
-              </Text>
-            </View>
-          </Pressable>
-
-          {/* Reserved badge slot prevents any horizontal/vertical jump on focus */}
-          <View style={styles.headerRight}>
-            <View
+            <Text
+              numberOfLines={1}
               style={[
-                styles.progressionBadge,
+                styles.collapsedSummary,
                 {
-                  backgroundColor: allDone
-                    ? tokens.color.accent.emberSoft
-                    : tokens.color.bg.well,
-                  borderColor: allDone
-                    ? tokens.color.border.accent
-                    : tokens.color.border.hairline,
-                  borderRadius: tokens.radius.xs,
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
+            >
+              {isCollapsed
+                ? `${completedWorkingCount}/${workingSets.length} ${formatSetCount(workingSets.length).replace(/^\d+\s/, '')}${exTonnageCompact ? ` · ${exTonnageCompact}` : ''}${ex.supersetGroupId ? ' · Superset' : ''}`
+                : exerciseMetaLine}
+            </Text>
+          </Pressable>
+
+          <View style={styles.exerciseHeaderRight}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Toggle collapse for ${ex.name}`}
+              hitSlop={HIT_SLOP_48}
+              onPress={() => {
+                haptics.lightTick();
+                setCollapsedMap((prev) => ({ ...prev, [ex.id]: !isCollapsed }));
+              }}
+              style={styles.targetToggleBtn}
             >
               <Text
                 numberOfLines={1}
                 style={[
-                  styles.progressionText,
+                  styles.targetMono,
                   {
                     color: allDone
                       ? tokens.color.accent.ember
-                      : tokens.color.text.secondary,
-                    fontFamily: tokens.typography.family.mono,
+                      : tokens.color.text.muted,
+                    fontFamily: allDone
+                      ? tokens.typography.family.monoBold
+                      : tokens.typography.family.mono,
+                    fontWeight: allDone
+                      ? tokens.typography.weight.bold
+                      : tokens.typography.weight.regular,
                   },
                 ]}
               >
-                {progressionLabel}
+                {targetLabel}
               </Text>
-            </View>
+            </Pressable>
+
+            {!isCollapsed && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Lift history and notes for ${ex.name}`}
+                hitSlop={HIT_SLOP_48}
+                onPress={() => {
+                  haptics.lightTick();
+                  closeKeypad();
+                  setHistoryPeekExercise(ex);
+                }}
+                style={styles.headerIconBtn}
+              >
+                <HistoryIcon
+                  size={18}
+                  color={stickyNote ? tokens.color.accent.ember : tokens.color.text.secondary}
+                />
+              </Pressable>
+            )}
 
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Exercise options for ${ex.name}`}
-              hitSlop={8}
               onPress={() => {
                 haptics.lightTick();
                 closeKeypad();
                 setExerciseOptionsIndex(exIdx);
               }}
-              style={[
-                styles.menuBtn,
-                {
-                  backgroundColor: tokens.color.bg.well,
-                  borderColor: tokens.color.border.hairline,
-                  borderRadius: tokens.radius.sm,
-                },
-              ]}
+              style={styles.moreBtn48}
             >
-              <Text style={[styles.menuDots, { color: tokens.color.text.secondary }]}>
-                ⋯
-              </Text>
+              <MoreIcon size={20} color={tokens.color.text.secondary} />
             </Pressable>
           </View>
         </View>
@@ -372,31 +595,188 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                 : FadeOut.duration(tokens.motion.durationMs.fast)
             }
           >
-            {/* Column labels */}
+            {/* Live Intelligence Strip — Double Progression + RIR Autoregulation + 1-Tap Apply */}
             <View
               style={[
-                styles.colHeaderRow,
-                { borderTopColor: tokens.color.border.hairline },
+                styles.intelStrip,
+                {
+                  backgroundColor: tokens.color.bg.well,
+                  borderRadius: tokens.radius.md,
+                  boxShadow: tokens.shadow.well,
+                },
               ]}
             >
-              <Text style={[styles.colHeader, styles.colSet, { color: tokens.color.text.muted }]}>
+              <Text
+                numberOfLines={2}
+                style={[
+                  styles.intelText,
+                  {
+                    color:
+                      prescription.status === 'baseline'
+                        ? tokens.color.text.muted
+                        : progressionDue || prescription.isPlateau
+                          ? tokens.color.accent.ember
+                          : tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {prescription.summaryText}
+              </Text>
+              {hasApplyableTarget && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Apply target to ${ex.name}`}
+                  hitSlop={HIT_SLOP_48}
+                  onPress={() => {
+                    haptics.confirm();
+                    void applyExercisePrescription(exIdx, {
+                      weightKg: prescription.targetKg,
+                      reps: prescription.targetReps,
+                      rir: prescription.targetRir,
+                    });
+                  }}
+                  style={[
+                    styles.applyChip,
+                    {
+                      backgroundColor: tokens.color.accent.emberTint,
+                      borderRadius: tokens.radius.xs,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.applyChipText,
+                      {
+                        color: tokens.color.accent.ember,
+                        fontFamily: tokens.typography.family.monoBold,
+                        fontWeight: tokens.typography.weight.bold,
+                      },
+                    ]}
+                  >
+                    Apply
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+
+            {/* Optional Global Sticky Technique Note Preview */}
+            {stickyNote.length > 0 && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Edit technique note for ${ex.name}`}
+                onPress={() => {
+                  haptics.lightTick();
+                  closeKeypad();
+                  setHistoryPeekExercise(ex);
+                }}
+                style={styles.stickyNotePreview}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.stickyNoteText,
+                    {
+                      color: tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.body,
+                    },
+                  ]}
+                >
+                  {`Note: ${stickyNote}`}
+                </Text>
+              </Pressable>
+            )}
+
+            {/* Fixed 6-Column Ledger Headers: SET 32 | PREV 78 | KG flex | REPS flex | RIR 38 | LOG 48 */}
+            <View style={styles.colHeaderRow}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.colHeadText,
+                  styles.colSet,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
                 SET
               </Text>
-              <Text style={[styles.colHeader, styles.colPrev, { color: tokens.color.text.muted }]}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.colHeadText,
+                  styles.colPrevHeader,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
                 PREV
               </Text>
-              <Text style={[styles.colHeader, styles.colInput, { color: tokens.color.text.muted }]}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.colHeadText,
+                  styles.colValue,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
                 {unit.toUpperCase()}
               </Text>
-              <Text style={[styles.colHeader, styles.colInput, { color: tokens.color.text.muted }]}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.colHeadText,
+                  styles.colValue,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
                 REPS
               </Text>
-              <Text style={[styles.colHeader, styles.colCheck, { color: tokens.color.text.muted }]}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.colHeadText,
+                  styles.colRir,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                RIR
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.colHeadText,
+                  styles.colDoneHeader,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
                 LOG
               </Text>
             </View>
 
-            {/* Fixed single-line SetRows in opaque rigid SwipeRow */}
+            {/* Set Rows */}
             {ex.sets.map((setRow, sIdx) => {
               if (setRow.setType !== 'warmup') workingCounter += 1;
               const badge = getSetBadgeLabel(setRow, workingCounter);
@@ -404,18 +784,16 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                 draft?.exerciseIndex === exIdx && draft?.setIndex === sIdx;
               const isWeightFocused = isRowFocused && draft?.field === 'weight';
               const isRepsFocused = isRowFocused && draft?.field === 'reps';
+              const hasValidationError =
+                isRowFocused && Boolean(draft?.validationBanner);
 
               const prevSet =
                 setRow.setType === 'warmup'
                   ? null
                   : prevSets[Math.max(0, workingCounter - 1)] ?? null;
               const prevBase = formatPrevSet(prevSet, Boolean(ex.bodyweight), unit);
-              const prevText =
-                prevSet && prevSet.rir !== null && prevSet.rir !== undefined && prevBase !== EMPTY_METRIC
-                  ? `${prevBase} @${prevSet.rir}`
-                  : prevBase;
+              const hasPrevData = prevBase !== EMPTY_METRIC && Boolean(prevSet);
 
-              // Display live keypad draft when focused, else exact stored value
               const weightValueText = isRowFocused
                 ? draft?.weightText || (ex.bodyweight ? 'BW' : EMPTY_METRIC)
                 : setRow.weightKg !== null && setRow.weightKg > 0
@@ -430,197 +808,361 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                   ? String(setRow.reps)
                   : EMPTY_METRIC;
 
-              const valueColor = setRow.isCompleted || isRowFocused
-                ? tokens.color.text.primary
-                : tokens.color.text.dimmed;
+              const activeRir = isRowFocused ? draft?.rir : setRow.rir;
+              const rirText =
+                activeRir !== null && activeRir !== undefined
+                  ? activeRir >= 3
+                    ? '3+'
+                    : String(activeRir)
+                  : EMPTY_METRIC;
+
+              const valueInkColor =
+                setRow.isCompleted || isRowFocused
+                  ? tokens.color.text.primary
+                  : tokens.color.text.dimmed;
+
+              const parsedDraftWeight = isRowFocused ? parseFloat(draft?.weightText ?? '') : NaN;
+              const activeWeightKg =
+                isRowFocused && Number.isFinite(parsedDraftWeight) && parsedDraftWeight > 0
+                  ? unitToKg(parsedDraftWeight, unit)
+                  : setRow.weightKg;
+              const weightDeltaKg =
+                !ex.bodyweight &&
+                prevSet?.weightKg != null &&
+                activeWeightKg != null &&
+                activeWeightKg - prevSet.weightKg >= 0.05
+                  ? activeWeightKg - prevSet.weightKg
+                  : null;
+
+              const rowBgColor = isRowFocused
+                ? tokens.color.accent.emberTint
+                : setRow.isCompleted
+                  ? tokens.color.bg.completedWash
+                  : tokens.color.bg.surface1;
+
+              const isSpecialSetType = setRow.setType !== 'working';
+              const isIntensityType = setRow.setType === 'drop' || setRow.setType === 'failure';
+
+              const activeCellErrorStyle: TextStyle | undefined =
+                hasValidationError
+                  ? {
+                      textDecorationLine: 'underline',
+                      textDecorationStyle: 'dashed',
+                    }
+                  : undefined;
 
               return (
                 <SwipeRow
                   key={setRow.id}
+                  foregroundColor={rowBgColor}
                   onSwipeRightLog={() => {
+                    haptics.confirm();
                     void toggleSetCompleted(exIdx, sIdx);
                   }}
                   onSwipeLeftDelete={() => {
+                    haptics.destructiveConfirm();
                     if (isRowFocused) closeKeypad();
                     void deleteSet(exIdx, sIdx);
                   }}
                 >
-                  <View
-                    style={[
-                      styles.setRow,
-                      {
-                        backgroundColor: isRowFocused
-                          ? tokens.color.bg.surface2
-                          : tokens.color.bg.card,
-                        borderTopColor: tokens.color.border.hairline,
-                      },
-                    ]}
-                  >
-                    {/* Set type / number badge */}
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Set ${sIdx + 1} options`}
-                      onPress={() => {
-                        haptics.lightTick();
-                        closeKeypad();
-                        setSetOptionsTarget({ exerciseIndex: exIdx, setIndex: sIdx });
-                      }}
-                      style={[
-                        styles.setBadgeBtn,
-                        styles.colSet,
-                        {
-                          backgroundColor:
-                            setRow.setType === 'warmup'
-                              ? tokens.color.bg.well
-                              : setRow.setType === 'drop' || setRow.setType === 'failure'
-                                ? tokens.color.accent.emberSoft
+                  <View style={[styles.setRowOuter, { backgroundColor: rowBgColor }]}>
+                    {/* Inset 14 dp hairline divider between peer rows */}
+                    {sIdx > 0 && !isRowFocused && (
+                      <View
+                        style={[
+                          styles.insetRowHairline,
+                          { backgroundColor: tokens.color.border.hairline },
+                        ]}
+                      />
+                    )}
+
+                    {/* THE DATUM RAIL (3 dp vertical Ember index bar on focused row start edge) */}
+                    {isRowFocused && (
+                      <View
+                        style={[
+                          styles.datumRail,
+                          {
+                            width: tokens.touch.datumRailWidth,
+                            backgroundColor: tokens.color.accent.ember,
+                          },
+                        ]}
+                      />
+                    )}
+
+                    <View style={styles.setRowInner}>
+                      {/* SET (32 dp) with inline W / D / F micro-badges */}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Set ${badge} type options`}
+                        hitSlop={HIT_SLOP_48}
+                        onPress={() => {
+                          haptics.lightTick();
+                          closeKeypad();
+                          setSetOptionsTarget({ exerciseIndex: exIdx, setIndex: sIdx });
+                        }}
+                        style={styles.colSet}
+                      >
+                        <View
+                          style={[
+                            styles.setTypeBadgeBox,
+                            isSpecialSetType && {
+                              backgroundColor: isIntensityType
+                                ? tokens.color.accent.emberTint
                                 : tokens.color.bg.well,
-                          borderColor: tokens.color.border.hairline,
-                          borderRadius: tokens.radius.xs,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.monoCell,
-                          {
-                            color:
-                              setRow.setType === 'warmup'
-                                ? tokens.color.text.muted
-                                : setRow.setType === 'drop' || setRow.setType === 'failure'
+                              borderRadius: tokens.radius.xs,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.setIndexText,
+                              {
+                                color: isIntensityType
                                   ? tokens.color.accent.ember
-                                  : tokens.color.text.secondary,
-                            fontFamily: tokens.typography.family.mono,
-                          },
-                        ]}
-                      >
-                        {badge}
-                      </Text>
-                    </Pressable>
+                                  : isRowFocused
+                                    ? tokens.color.text.primary
+                                    : tokens.color.text.muted,
+                                fontFamily: isSpecialSetType
+                                  ? tokens.typography.family.monoBold
+                                  : tokens.typography.family.mono,
+                                fontWeight: isSpecialSetType
+                                  ? tokens.typography.weight.bold
+                                  : tokens.typography.weight.regular,
+                              },
+                            ]}
+                          >
+                            {badge}
+                          </Text>
+                        </View>
+                      </Pressable>
 
-                    {/* High-contrast Prev reference */}
-                    <View style={styles.colPrev}>
-                      <Text
-                        numberOfLines={1}
+                      {/* PREV (78 dp) — Tappable to copy directly into KG / REPS */}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          hasPrevData
+                            ? `Copy previous set ${prevBase}`
+                            : 'No previous set'
+                        }
+                        disabled={!hasPrevData}
+                        onPress={() => {
+                          if (!prevSet) return;
+                          haptics.clockTick();
+                          openKeypad({
+                            exerciseIndex: exIdx,
+                            setIndex: sIdx,
+                            field: ex.bodyweight ? 'reps' : 'weight',
+                            weightKg: prevSet.weightKg,
+                            reps: prevSet.reps,
+                            rir: prevSet.rir ?? null,
+                            isBodyweight: Boolean(ex.bodyweight),
+                            unit,
+                          });
+                        }}
+                        style={[styles.colPrev, styles.prevCell]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.prevMono,
+                            {
+                              color: tokens.color.text.muted,
+                              fontFamily: tokens.typography.family.mono,
+                              fontWeight: tokens.typography.weight.regular,
+                            },
+                          ]}
+                        >
+                          {prevBase}
+                          {hasPrevData && progressionDue && !setRow.isCompleted && weightDeltaKg === null
+                            ? ' ↑'
+                            : ''}
+                        </Text>
+                        {weightDeltaKg !== null && (
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.prevDeltaMono,
+                              {
+                                color: tokens.color.accent.ember,
+                                fontFamily: tokens.typography.family.monoBold,
+                                fontWeight: tokens.typography.weight.bold,
+                              },
+                            ]}
+                          >
+                            {`+${formatLoadNumber(weightDeltaKg, unit)}↑`}
+                          </Text>
+                        )}
+                      </Pressable>
+
+                      {/* KG (flex) — Borderless idle; recessed bg.well + 2dp Ember bottom laser rule ONLY when focused */}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Edit ${unit} for set ${badge}`}
+                        onPress={() => {
+                          haptics.keyTap();
+                          openKeypad({
+                            exerciseIndex: exIdx,
+                            setIndex: sIdx,
+                            field: 'weight',
+                            weightKg: setRow.weightKg,
+                            reps: setRow.reps,
+                            rir: setRow.rir ?? null,
+                            isBodyweight: Boolean(ex.bodyweight),
+                            unit,
+                          });
+                        }}
                         style={[
-                          styles.prevText,
-                          {
-                            color: tokens.color.text.secondary,
-                            fontFamily: tokens.typography.family.mono,
+                          styles.colValue,
+                          styles.valueCell,
+                          isWeightFocused && {
+                            backgroundColor: tokens.color.bg.well,
+                            borderRadius: tokens.radius.sm,
+                            boxShadow: tokens.shadow.well,
                           },
                         ]}
                       >
-                        {prevText}
-                      </Text>
-                    </View>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.cellMono,
+                            {
+                              color: valueInkColor,
+                              fontFamily: tokens.typography.family.monoBold,
+                              fontWeight: tokens.typography.weight.bold,
+                              fontSize: tokens.typography.size.cell,
+                            },
+                            isWeightFocused && activeCellErrorStyle,
+                          ]}
+                        >
+                          {weightValueText}
+                        </Text>
+                        {isWeightFocused && (
+                          <View
+                            style={[
+                              styles.laserRule,
+                              {
+                                backgroundColor: hasValidationError
+                                  ? tokens.color.semantic.danger
+                                  : tokens.color.accent.ember,
+                              },
+                            ]}
+                          />
+                        )}
+                      </Pressable>
 
-                    {/* Weight well */}
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit weight for set ${sIdx + 1}`}
-                      onPress={() => {
-                        haptics.lightTick();
-                        openKeypad({
-                          exerciseIndex: exIdx,
-                          setIndex: sIdx,
-                          field: 'weight',
-                          weightKg: setRow.weightKg,
-                          reps: setRow.reps,
-                          rir: setRow.rir ?? null,
-                          isBodyweight: Boolean(ex.bodyweight),
-                          unit,
-                        });
-                      }}
-                      style={[
-                        styles.inputWell,
-                        styles.colInput,
-                        {
-                          backgroundColor: tokens.color.bg.well,
-                          borderColor: isWeightFocused
-                            ? tokens.color.accent.ember
-                            : tokens.color.border.hairline,
-                          borderRadius: tokens.radius.xs,
-                        },
-                      ]}
-                    >
-                      <Text
-                        numberOfLines={1}
+                      {/* REPS (flex) — Borderless idle; recessed bg.well + 2.5dp Ember bottom laser rule ONLY when focused */}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Edit reps for set ${badge}`}
+                        onPress={() => {
+                          haptics.keyTap();
+                          openKeypad({
+                            exerciseIndex: exIdx,
+                            setIndex: sIdx,
+                            field: 'reps',
+                            weightKg: setRow.weightKg,
+                            reps: setRow.reps,
+                            rir: setRow.rir ?? null,
+                            isBodyweight: Boolean(ex.bodyweight),
+                            unit,
+                          });
+                        }}
                         style={[
-                          styles.monoValue,
-                          {
-                            color: valueColor,
-                            fontFamily: tokens.typography.family.mono,
+                          styles.colValue,
+                          styles.valueCell,
+                          isRepsFocused && {
+                            backgroundColor: tokens.color.bg.well,
+                            borderRadius: tokens.radius.sm,
+                            boxShadow: tokens.shadow.well,
                           },
                         ]}
                       >
-                        {weightValueText}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.cellMono,
+                            {
+                              color: valueInkColor,
+                              fontFamily: tokens.typography.family.monoBold,
+                              fontWeight: tokens.typography.weight.bold,
+                              fontSize: tokens.typography.size.cell,
+                            },
+                            isRepsFocused && activeCellErrorStyle,
+                          ]}
+                        >
+                          {repsValueText}
+                        </Text>
+                        {isRepsFocused && (
+                          <View
+                            style={[
+                              styles.laserRule,
+                              {
+                                backgroundColor: hasValidationError
+                                  ? tokens.color.semantic.danger
+                                  : tokens.color.accent.ember,
+                              },
+                            ]}
+                          />
+                        )}
+                      </Pressable>
 
-                    {/* Reps well */}
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit reps for set ${sIdx + 1}`}
-                      onPress={() => {
-                        haptics.lightTick();
-                        openKeypad({
-                          exerciseIndex: exIdx,
-                          setIndex: sIdx,
-                          field: 'reps',
-                          weightKg: setRow.weightKg,
-                          reps: setRow.reps,
-                          rir: setRow.rir ?? null,
-                          isBodyweight: Boolean(ex.bodyweight),
-                          unit,
-                        });
-                      }}
-                      style={[
-                        styles.inputWell,
-                        styles.colInput,
-                        {
-                          backgroundColor: tokens.color.bg.well,
-                          borderColor: isRepsFocused
-                            ? tokens.color.accent.ember
-                            : tokens.color.border.hairline,
-                          borderRadius: tokens.radius.xs,
-                        },
-                      ]}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.monoValue,
-                          {
-                            color: valueColor,
-                            fontFamily: tokens.typography.family.mono,
-                          },
-                        ]}
+                      {/* RIR (38 dp) */}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Edit RIR for set ${badge}`}
+                        onPress={() => {
+                          haptics.keyTap();
+                          openKeypad({
+                            exerciseIndex: exIdx,
+                            setIndex: sIdx,
+                            field: isRowFocused ? draft.field : 'reps',
+                            weightKg: setRow.weightKg,
+                            reps: setRow.reps,
+                            rir: setRow.rir ?? null,
+                            isBodyweight: Boolean(ex.bodyweight),
+                            unit,
+                          });
+                        }}
+                        style={styles.colRir}
                       >
-                        {repsValueText}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.rirCellText,
+                            {
+                              color:
+                                activeRir !== null && activeRir !== undefined
+                                  ? tokens.color.text.secondary
+                                  : tokens.color.text.muted,
+                              fontFamily: tokens.typography.family.mono,
+                            },
+                          ]}
+                        >
+                          {rirText}
+                        </Text>
+                      </Pressable>
 
-                    {/* Neutral unlogged check circle -> ember orange ONLY when logged */}
-                    <View style={styles.colCheck}>
+                      {/* DONE (48 dp tap zone): Unchecked 2px border.control ring (26dp) -> Filled Ember Check (24dp) */}
                       <Pressable
                         accessibilityRole="checkbox"
                         accessibilityState={{ checked: setRow.isCompleted }}
                         accessibilityLabel={
                           setRow.isCompleted
-                            ? `Unmark set ${sIdx + 1}`
-                            : `Log set ${sIdx + 1}`
+                            ? `Unmark set ${badge}`
+                            : `Log set ${badge}`
                         }
-                        hitSlop={6}
                         onPress={() => {
                           const canQuickLog =
                             setRow.isCompleted ||
-                            ((ex.bodyweight || (setRow.weightKg !== null && setRow.weightKg > 0)) &&
+                            ((ex.bodyweight ||
+                              (setRow.weightKg !== null && setRow.weightKg > 0)) &&
                               setRow.reps > 0);
                           if (!canQuickLog) {
+                            haptics.keyTap();
                             openKeypad({
                               exerciseIndex: exIdx,
                               setIndex: sIdx,
-                              field: 'weight',
+                              field: ex.bodyweight ? 'reps' : 'weight',
                               weightKg: setRow.weightKg,
                               reps: setRow.reps,
                               rir: setRow.rir ?? null,
@@ -629,33 +1171,32 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                             });
                             return;
                           }
-                          haptics.logSet();
+                          haptics.confirm();
                           void toggleSetCompleted(exIdx, sIdx);
                         }}
-                        style={[
-                          styles.checkCircle,
-                          {
-                            backgroundColor: setRow.isCompleted
-                              ? tokens.color.control.logSetBg
-                              : tokens.color.bg.well,
-                            borderColor: setRow.isCompleted
-                              ? tokens.color.control.logSetBg
-                              : tokens.color.border.strong,
-                          },
-                        ]}
+                        style={styles.colDone}
                       >
-                        <Text
-                          style={[
-                            styles.checkMark,
-                            {
-                              color: setRow.isCompleted
-                                ? tokens.color.control.logSetInk
-                                : tokens.color.text.muted,
-                            },
-                          ]}
-                        >
-                          ✓
-                        </Text>
+                        {setRow.isCompleted ? (
+                          <View
+                            style={[
+                              styles.doneFilledCircle,
+                              { backgroundColor: tokens.color.accent.emberFill },
+                            ]}
+                          >
+                            <CheckIcon
+                              size={15}
+                              color={tokens.color.accent.onEmber}
+                              strokeWidth={2.5}
+                            />
+                          </View>
+                        ) : (
+                          <View
+                            style={[
+                              styles.doneUncheckedRing,
+                              { borderColor: tokens.color.border.control },
+                            ]}
+                          />
+                        )}
                       </Pressable>
                     </View>
                   </View>
@@ -663,7 +1204,22 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
               );
             })}
 
-            {/* Add set footer inside exercise card */}
+            {/* Fixed-height validation slot (0 px bounce when invalid weight/reps entered) */}
+            <View style={styles.validationSlot}>
+              {hasActiveKeypadFocus && draft?.validationBanner && (
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.validationText,
+                    { color: tokens.color.semantic.danger },
+                  ]}
+                >
+                  {draft.validationBanner}
+                </Text>
+              )}
+            </View>
+
+            {/* Full-Width Borderless + Add set Row (48 dp height) */}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Add set to ${ex.name}`}
@@ -671,13 +1227,19 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                 haptics.lightTick();
                 void addSetToExercise(exIdx);
               }}
-              style={[
-                styles.addSetRow,
-                { borderTopColor: tokens.color.border.hairline },
-              ]}
+              style={styles.addSetRow}
             >
-              <Text style={[styles.addSetText, { color: tokens.color.text.secondary }]}>
-                + Add set
+              <PlusIcon size={15} color={tokens.color.text.muted} />
+              <Text
+                style={[
+                  styles.addSetText,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                  },
+                ]}
+              >
+                Add set
               </Text>
             </Pressable>
           </Animated.View>
@@ -710,9 +1272,14 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
   }, [swapPickerIndex, activeSession, profile?.customExercises]);
 
   return (
-    <SafeAreaView
-      edges={['top']}
-      style={[styles.screen, { backgroundColor: tokens.color.bg.canvas }]}
+    <View
+      style={[
+        styles.screen,
+        {
+          backgroundColor: tokens.color.bg.canvas,
+          paddingTop: topInset,
+        },
+      ]}
     >
       <ScreenStateFrame
         status={
@@ -732,95 +1299,144 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
       >
         {activeSession && (
           <View style={styles.flexOne}>
-            {/* Sticky Single-Line Tabular Header */}
+            {/* Uncluttered 60dp Active-Session Header + 2dp Ember Progress Hairline */}
             <View
               style={[
                 styles.stickyHeader,
-                {
-                  backgroundColor: tokens.color.bg.canvas,
-                  borderBottomColor: tokens.color.border.hairline,
-                },
+                { backgroundColor: tokens.color.bg.canvas },
               ]}
             >
-              <View style={styles.headerTopRow}>
+              <View style={styles.headerRow}>
+                {/* Start: Back Chevron (48×48 dp) */}
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Back to Today"
-                  hitSlop={8}
+                  accessibilityLabel="Back"
                   onPress={() => {
+                    haptics.lightTick();
                     closeKeypad();
                     navigation.goBack();
                   }}
-                  style={[
-                    styles.backBtn,
-                    {
-                      backgroundColor: tokens.color.bg.card,
-                      borderColor: tokens.color.border.hairline,
-                      borderRadius: tokens.radius.sm,
-                    },
-                  ]}
+                  style={styles.backBtn48}
                 >
-                  <Text style={[styles.backChevron, { color: tokens.color.text.primary }]}>
-                    ‹
-                  </Text>
+                  <ChevronLeftIcon size={22} color={tokens.color.text.primary} />
                 </Pressable>
 
-                <View style={styles.sessionTitleCol}>
+                {/* Center: Two-line Session Title (17.5 sp Bold) + Mono Stats (12.5 sp) */}
+                <View style={styles.headerCenter}>
                   <Text
-                    numberOfLines={1}
+                    numberOfLines={2}
                     style={[
                       styles.sessionTitle,
                       {
                         color: tokens.color.text.primary,
-                        fontSize: tokens.typography.size.body,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.bold,
                       },
                     ]}
                   >
                     {activeSession.name}
                   </Text>
-                  <View style={styles.metricsLine}>
-                    <LiveSessionClock compact />
+                  <View style={styles.metricsWrap}>
+                    <LiveSessionClock compact fontSize={12.5} />
                     <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.85}
                       style={[
-                        styles.headerMetricsText,
+                        styles.headerMetricsMono,
                         {
                           color: tokens.color.text.secondary,
                           fontFamily: tokens.typography.family.mono,
+                          fontWeight: tokens.typography.weight.regular,
                         },
                       ]}
                     >
-                      · {headerMetrics.completedWorking}/{headerMetrics.totalWorking} · {headerMetrics.tonnageCompact}
+                      {`· ${headerMetrics.completedWorking}/${headerMetrics.totalWorking} · ${headerMetrics.tonnageCompact}`}
                     </Text>
                   </View>
                 </View>
 
-                {/* Guarded Pause/Resume button (separate from tiny clock) + Finish */}
+                {/* End: Icon-only Pause/Play (40×40, 48dp hitSlop) + Explicit text Finish (bg.surface2, NEVER Ember) */}
                 <View style={styles.headerActions}>
-                  <Button
-                    label={activeSession.isPaused ? 'Resume' : 'Pause'}
-                    tier="secondary"
-                    compact
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      activeSession.isPaused ? 'Resume session timer' : 'Pause session timer'
+                    }
+                    hitSlop={HIT_SLOP_48}
                     onPress={() => {
+                      haptics.lightTick();
                       if (activeSession.isPaused) {
                         void resumeSession();
                       } else {
                         void pauseSession();
                       }
                     }}
-                  />
-                  <Button
-                    label="Finish"
-                    tier={draft ? 'secondary' : 'primary'}
-                    compact
+                    style={[
+                      styles.pauseBtn,
+                      {
+                        backgroundColor: activeSession.isPaused
+                          ? tokens.color.accent.emberTint
+                          : tokens.color.bg.surface2,
+                        borderRadius: tokens.radius.md,
+                        boxShadow: tokens.shadow.surface,
+                      },
+                    ]}
+                  >
+                    {activeSession.isPaused ? (
+                      <PlayIcon size={18} color={tokens.color.accent.ember} />
+                    ) : (
+                      <PauseIcon size={18} color={tokens.color.text.primary} />
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Finish workout"
+                    hitSlop={HIT_SLOP_48}
                     onPress={() => {
+                      haptics.lightTick();
                       closeKeypad();
                       setFinishSheetVisible(true);
                     }}
-                  />
+                    style={[
+                      styles.finishBtn,
+                      {
+                        backgroundColor: tokens.color.bg.surface2,
+                        borderRadius: tokens.radius.md,
+                        boxShadow: tokens.shadow.surface,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.finishBtnText,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.heading,
+                          fontWeight: tokens.typography.weight.bold,
+                        },
+                      ]}
+                    >
+                      Finish
+                    </Text>
+                  </Pressable>
                 </View>
+              </View>
+
+              {/* Full-Width 2dp Session Progress Hairline */}
+              <View
+                style={[
+                  styles.headerProgressTrack,
+                  { backgroundColor: tokens.color.border.hairline },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.headerProgressFill,
+                    {
+                      width: `${headerMetrics.progressPct}%`,
+                      backgroundColor: tokens.color.accent.ember,
+                    },
+                  ]}
+                />
               </View>
             </View>
 
@@ -830,9 +1446,9 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                 style={[
                   styles.undoBanner,
                   {
-                    backgroundColor: tokens.color.bg.card,
-                    borderColor: tokens.color.border.strong,
+                    backgroundColor: tokens.color.bg.surface1,
                     borderRadius: tokens.radius.md,
+                    boxShadow: tokens.shadow.surface,
                   },
                 ]}
               >
@@ -850,7 +1466,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                     onPress={() => void undoDeleteSet()}
                   />
                   <Button
-                    label="✕"
+                    label="Dismiss"
                     tier="tertiary"
                     compact
                     onPress={clearUndoBanner}
@@ -859,13 +1475,18 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
               </View>
             )}
 
-            {/* FlashList v2 Virtualized Exercise Stream */}
+            {/* FlashList v2 Virtualized Borderless Exercise Ledger */}
             <View style={styles.flexOne}>
               <FlashList
+                ref={listRef}
                 data={activeSession.exercises}
                 keyExtractor={(item) => item.id}
-                renderItem={renderExerciseCard}
-                contentContainerStyle={styles.listContent}
+                renderItem={renderExerciseSection}
+                extraData={{ draft, exerciseStickyNotes, collapsedMap }}
+                contentContainerStyle={[
+                  styles.listContent,
+                  { paddingBottom: draft ? 48 : 96 + insets.bottom },
+                ]}
                 keyboardShouldPersistTaps="handled"
                 ListFooterComponent={
                   <View style={styles.listFooter}>
@@ -883,17 +1504,30 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
               />
             </View>
 
-            {/* Anchored Compact Rest Timer Pill + Custom Lifting Keypad */}
+            {/* Docked Rest Pill (only when keypad is closed) OR 282dp Machined CustomKeypad */}
             <View style={styles.bottomDock}>
-              <LiveRestTimerPill />
+              {!draft && <LiveRestTimerPill />}
               <CustomKeypad
                 draft={draft}
                 unit={unit}
                 stepValue={stepValue}
-                isSetAlreadyLogged={Boolean(focusedSetRow?.isCompleted)}
+                isSetAlreadyLogged={Boolean(focusedContext.setRow?.isCompleted)}
+                isBarbell={focusedContext.isBarbell}
+                prevWeightKg={focusedContext.prevWeightKg}
+                prevReps={focusedContext.prevReps}
+                setBadgeLabel={focusedContext.setBadgeLabel}
                 onDigit={pressDigit}
                 onBackspace={pressBackspace}
-                onStep={(dir) => pressStep(dir, stepValue)}
+                onStep={(dir, overrideStep) =>
+                  pressStep(dir, overrideStep ?? stepValue)
+                }
+                onCopyPrev={() =>
+                  copyPrevToKeypad(
+                    focusedContext.prevWeightKg,
+                    focusedContext.prevReps,
+                    unit
+                  )
+                }
                 onSwitchField={switchField}
                 onSelectRir={selectRir}
                 onLogSet={() => void handleKeypadLogSet()}
@@ -906,9 +1540,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
               visible={Boolean(setOptionsTarget && targetSetForOptions)}
               title="Set options"
               subtitle={
-                setOptionsTarget
-                  ? `Set ${setOptionsTarget.setIndex + 1}`
-                  : undefined
+                setOptionsTarget ? `Set ${setOptionsTarget.setIndex + 1}` : undefined
               }
               onClose={() => setSetOptionsTarget(null)}
               footer={
@@ -964,12 +1596,12 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                           styles.optionRow,
                           {
                             backgroundColor: selected
-                              ? tokens.color.control.selectedBg
+                              ? tokens.color.bg.surface2
                               : tokens.color.bg.well,
-                            borderColor: selected
-                              ? tokens.color.control.selectedBorder
-                              : tokens.color.border.hairline,
                             borderRadius: tokens.radius.md,
+                            boxShadow: selected
+                              ? tokens.shadow.surface
+                              : tokens.shadow.well,
                           },
                         ]}
                       >
@@ -977,17 +1609,18 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                           style={[
                             styles.optionBadge,
                             {
-                              backgroundColor: tokens.color.bg.card,
-                              borderColor: tokens.color.border.hairline,
+                              backgroundColor: tokens.color.bg.canvas,
                               borderRadius: tokens.radius.xs,
                             },
                           ]}
                         >
                           <Text
                             style={[
-                              styles.monoCell,
+                              styles.setIndexText,
                               {
-                                color: tokens.color.text.primary,
+                                color: selected
+                                  ? tokens.color.accent.ember
+                                  : tokens.color.text.primary,
                                 fontFamily: tokens.typography.family.mono,
                               },
                             ]}
@@ -1116,7 +1749,6 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                       styles.optionRow,
                       {
                         backgroundColor: tokens.color.bg.well,
-                        borderColor: tokens.color.border.hairline,
                         borderRadius: tokens.radius.md,
                       },
                     ]}
@@ -1131,7 +1763,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                       <Text
                         style={[styles.optionHint, { color: tokens.color.text.secondary }]}
                       >
-                        {cand.equipment} · {cand.reps} reps
+                        {`${cand.equipment} · ${cand.reps} reps`}
                       </Text>
                     </View>
                   </Pressable>
@@ -1148,7 +1780,8 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
             >
               <View style={styles.optionList}>
                 {EXERCISE_CATALOG.slice(0, 24).map((ex) => {
-                  const resolved = getExerciseById(ex.id, profile?.customExercises ?? []) ?? ex;
+                  const resolved =
+                    getExerciseById(ex.id, profile?.customExercises ?? []) ?? ex;
                   return (
                     <Pressable
                       key={resolved.id}
@@ -1162,7 +1795,6 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                         styles.optionRow,
                         {
                           backgroundColor: tokens.color.bg.well,
-                          borderColor: tokens.color.border.hairline,
                           borderRadius: tokens.radius.md,
                         },
                       ]}
@@ -1170,14 +1802,20 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                       <View style={styles.optionTextCol}>
                         <Text
                           numberOfLines={2}
-                          style={[styles.optionTitle, { color: tokens.color.text.primary }]}
+                          style={[
+                            styles.optionTitle,
+                            { color: tokens.color.text.primary },
+                          ]}
                         >
                           {resolved.name}
                         </Text>
                         <Text
-                          style={[styles.optionHint, { color: tokens.color.text.secondary }]}
+                          style={[
+                            styles.optionHint,
+                            { color: tokens.color.text.secondary },
+                          ]}
                         >
-                          {resolved.primaryMuscle} · {resolved.equipment}
+                          {`${resolved.equipment} · ${resolved.reps} reps`}
                         </Text>
                       </View>
                     </Pressable>
@@ -1186,7 +1824,14 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
               </View>
             </SheetScaffold>
 
-            {/* Persistent Finish Workout -> Session Complete Sheet */}
+            {/* In-Workout Quick Lift History & Sticky Technique Note Peek */}
+            <QuickLiftHistorySheet
+              visible={Boolean(historyPeekExercise)}
+              exercise={historyPeekExercise}
+              onClose={() => setHistoryPeekExercise(null)}
+            />
+
+            {/* Continuous Finish -> Session Complete -> Share Sheet */}
             <FinishWorkoutChainSheet
               visible={finishSheetVisible}
               onCancel={() => setFinishSheetVisible(false)}
@@ -1202,7 +1847,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
           </View>
         )}
       </ScreenStateFrame>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1214,58 +1859,79 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   stickyHeader: {
-    borderBottomWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    width: '100%',
   },
-  headerTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backChevron: {
-    fontSize: 24,
-    lineHeight: 26,
-    fontWeight: '600',
-  },
-  sessionTitleCol: {
-    flex: 1,
-    gap: 2,
-    minWidth: 0,
-  },
-  sessionTitle: {
-    fontWeight: '700',
-  },
-  metricsLine: {
+  headerRow: {
+    minHeight: 60,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  headerMetricsText: {
-    fontSize: 12,
-    fontWeight: '600',
+  backBtn48: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerCenter: {
+    flex: 1,
+    gap: 2,
+  },
+  sessionTitle: {
+    fontSize: 17.5,
+    lineHeight: 22,
+    letterSpacing: -0.25,
+    includeFontPadding: false,
+  },
+  metricsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  headerMetricsMono: {
+    fontSize: 12.5,
+    lineHeight: 16,
     fontVariant: ['tabular-nums'],
-    flexShrink: 1,
+    includeFontPadding: false,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
+    paddingEnd: 8,
+  },
+  pauseBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  finishBtn: {
+    height: 40,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  finishBtnText: {
+    fontSize: 14,
+    includeFontPadding: false,
+  },
+  headerProgressTrack: {
+    height: 2.5,
+    width: '100%',
+    overflow: 'hidden',
+  },
+  headerProgressFill: {
+    height: '100%',
   },
   undoBanner: {
-    marginHorizontal: 12,
-    marginTop: 8,
-    paddingStart: 12,
-    paddingEnd: 4,
-    paddingVertical: 4,
-    borderWidth: 1,
+    marginHorizontal: 16,
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1274,177 +1940,311 @@ const styles = StyleSheet.create({
   undoText: {
     flex: 1,
     fontSize: 13,
-    fontWeight: '500',
   },
   undoActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
   },
   listContent: {
-    padding: 12,
-    paddingBottom: 24,
+    paddingTop: 12,
   },
-  exerciseCard: {
-    borderWidth: 1,
-    marginBottom: 12,
+  forgedDeck: {
+    position: 'relative',
+    marginHorizontal: 12,
+    marginBottom: 14,
+    paddingTop: 12,
+    paddingBottom: 6,
     overflow: 'hidden',
   },
+  forgedDeckCollapsed: {
+    paddingTop: 4,
+    paddingBottom: 4,
+  },
+  supersetBracket: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 3,
+    zIndex: 3,
+  },
   exerciseHeader: {
+    paddingStart: 14,
+    paddingEnd: 4,
+    paddingBottom: 8,
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 14,
-    gap: 10,
+    gap: 6,
+  },
+  exerciseHeaderCollapsed: {
+    minHeight: 52,
+    paddingBottom: 0,
   },
   exerciseTitlePress: {
     flex: 1,
-    gap: 4,
+    gap: 2,
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  supersetTag: {
+    fontSize: 9.5,
+    letterSpacing: 1.1,
+    includeFontPadding: false,
   },
-  exerciseName: {
-    fontWeight: '700',
-    lineHeight: 22,
-  },
-  exerciseMetaRow: {
+  titleLineRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  exerciseMeta: {
-    fontSize: 12,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
+  prMicroBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
   },
-  headerRight: {
+  prMicroText: {
+    fontSize: 10,
+    letterSpacing: 0.6,
+    includeFontPadding: false,
+  },
+  exerciseName: {
+    flexShrink: 1,
+    letterSpacing: -0.2,
+    includeFontPadding: false,
+  },
+  collapsedSummary: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  exerciseHeaderRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 2,
   },
-  progressionBadge: {
-    minWidth: 66,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  progressionText: {
-    fontSize: 11,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  menuBtn: {
-    width: 36,
-    height: 36,
-    borderWidth: 1,
+  targetToggleBtn: {
+    minHeight: 36,
+    paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  menuDots: {
-    fontSize: 18,
-    fontWeight: '700',
+  headerIconBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  targetMono: {
+    fontSize: 12.5,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  moreBtn48: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  intelStrip: {
+    marginHorizontal: 12,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  intelText: {
+    flex: 1,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  applyChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  applyChipText: {
+    fontSize: 11.5,
+    letterSpacing: 0.3,
+    includeFontPadding: false,
+  },
+  stickyNotePreview: {
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+  },
+  stickyNoteText: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    includeFontPadding: false,
   },
   colHeaderRow: {
+    paddingHorizontal: 14,
+    paddingBottom: 6,
+    minHeight: 22,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderTopWidth: 1,
-    gap: 8,
   },
-  colHeader: {
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 0.6,
+  colHeadText: {
+    fontSize: 10.5,
+    lineHeight: 14,
+    letterSpacing: 0.9,
     textAlign: 'center',
+    includeFontPadding: false,
   },
   colSet: {
-    width: 36,
+    width: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  setTypeBadgeBox: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   colPrev: {
-    flex: 1.2,
-    minWidth: 68,
+    width: 74,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
   },
-  colInput: {
+  colPrevHeader: {
+    width: 74,
+    textAlign: 'left',
+  },
+  colValue: {
     flex: 1,
-    minWidth: 64,
-  },
-  colCheck: {
-    width: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  setRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    minHeight: 54,
-    borderTopWidth: 1,
-    gap: 8,
-  },
-  setBadgeBtn: {
-    height: 38,
-    borderWidth: 1,
+  colRir: {
+    width: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  monoCell: {
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  prevText: {
-    fontSize: 12,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
+  colDoneHeader: {
+    width: 46,
     textAlign: 'center',
   },
-  inputWell: {
-    height: 40,
-    borderWidth: 1,
+  colDone: {
+    width: 46,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
   },
-  monoValue: {
-    fontSize: 15,
-    fontWeight: '700',
+  setRowOuter: {
+    position: 'relative',
+    minHeight: 54,
+    justifyContent: 'center',
+  },
+  insetRowHairline: {
+    position: 'absolute',
+    top: 0,
+    left: 14,
+    right: 14,
+    height: 0.75,
+  },
+  datumRail: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    zIndex: 2,
+  },
+  setRowInner: {
+    paddingHorizontal: 14,
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  setIndexText: {
+    fontSize: 12.5,
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
-  checkCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1.5,
+  prevCell: {
+    minHeight: 40,
+    paddingEnd: 4,
+    gap: 1,
+  },
+  prevMono: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  prevDeltaMono: {
+    fontSize: 10.5,
+    lineHeight: 13,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  valueCell: {
+    height: 40,
+    marginHorizontal: 3,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  cellMono: {
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  laserRule: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 2.5,
+  },
+  rirCellText: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  doneUncheckedRing: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+  },
+  doneFilledCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkMark: {
-    fontSize: 16,
-    fontWeight: '700',
+  validationSlot: {
+    height: 18,
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+  },
+  validationText: {
+    fontSize: 12,
+    fontWeight: '500',
+    includeFontPadding: false,
   },
   addSetRow: {
-    minHeight: 46,
-    borderTopWidth: 1,
+    height: 48,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 8,
   },
   addSetText: {
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '500',
+    includeFontPadding: false,
   },
   listFooter: {
-    paddingTop: 4,
+    paddingHorizontal: 16,
+    paddingTop: 16,
     paddingBottom: 24,
   },
   bottomDock: {
     width: '100%',
-  },
-  sheetFooterStack: {
-    gap: 8,
   },
   optionList: {
     gap: 8,
@@ -1452,15 +2252,13 @@ const styles = StyleSheet.create({
   optionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderWidth: 1,
-    minHeight: 54,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     gap: 12,
   },
   optionBadge: {
-    width: 34,
-    height: 34,
-    borderWidth: 1,
+    width: 30,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1471,9 +2269,13 @@ const styles = StyleSheet.create({
   optionTitle: {
     fontSize: 15,
     fontWeight: '600',
+    includeFontPadding: false,
   },
   optionHint: {
     fontSize: 12,
     lineHeight: 16,
+  },
+  sheetFooterStack: {
+    gap: 8,
   },
 });

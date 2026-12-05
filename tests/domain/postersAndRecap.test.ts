@@ -100,9 +100,9 @@ describe('Stage 6 Poster & Recap Layout Engine', () => {
       aspect: '4:5',
       frameMode: 'framed',
     });
-    expect(feedModel.rows).toHaveLength(5);
-    expect(feedModel.overflowCount).toBe(3);
-    expect(feedModel.overflowLabel).toBe('+3 more');
+    expect(feedModel.rows).toHaveLength(6);
+    expect(feedModel.overflowCount).toBe(2);
+    expect(feedModel.overflowLabel).toBe('+2 more');
     // Canonical top 3 muscles (Back = 6 sets, Chest/Quads/Shoulders = 3 sets -> tonnage breaks tie!)
     expect(feedModel.topMuscles[0]).toBe('Back');
     expect(feedModel.topMuscles).toHaveLength(3);
@@ -125,9 +125,44 @@ describe('Stage 6 Poster & Recap Layout Engine', () => {
       frameMode: 'full',
       hasBackgroundPhoto: true,
     });
-    expect(selfieStoryModel.rows).toHaveLength(4);
-    expect(selfieStoryModel.overflowCount).toBe(4);
-    expect(selfieStoryModel.overflowLabel).toBe('+4 more');
+    expect(selfieStoryModel.rows).toHaveLength(3);
+    expect(selfieStoryModel.overflowCount).toBe(5);
+    expect(selfieStoryModel.overflowLabel).toBe('+5 more');
+  });
+
+  it('selects heaviest barbell lift for Live Plate Strip and respects custom bar/plate inventory', () => {
+    const workout = makeWorkout('w_barbell', '2026-11-18', 'Strength Lower', [
+      makeExercise(1, 'Leg Press', 'quads', 220, 10, 3), // machine: heavier, must be ignored
+      makeExercise(2, 'Barbell Back Squat', 'quads', 120, 5, 3, true), // heaviest barbell
+      makeExercise(3, 'Incline Bench Press', 'chest', 85, 8, 3),
+    ]);
+
+    const defaultModel = buildWorkoutPosterModel({
+      workout,
+      unit: 'kg',
+      aspect: '4:5',
+      frameMode: 'full',
+    });
+    expect(defaultModel.heaviestBarbellLift?.exerciseName).toBe('Barbell Back Squat');
+    expect(defaultModel.heaviestBarbellLift?.weightKg).toBe(120);
+    // 120 kg with 20 kg bar -> 50 kg/side -> 20 + 20 + 10
+    expect(
+      defaultModel.heaviestBarbellLift?.plateSolution.sleeveDisks.map((d) => d.weightKg)
+    ).toEqual([20, 20, 10]);
+
+    const customBarModel = buildWorkoutPosterModel({
+      workout,
+      unit: 'kg',
+      aspect: '4:5',
+      frameMode: 'full',
+      barWeightKg: 15,
+      availablePlatesKg: [25, 20, 15, 10, 5, 2.5],
+    });
+    // 120 kg with 15 kg bar -> 52.5 kg/side -> 25 + 25 + 2.5
+    expect(customBarModel.heaviestBarbellLift?.plateSolution.barWeightKg).toBe(15);
+    expect(
+      customBarModel.heaviestBarbellLift?.plateSolution.sleeveDisks.map((d) => d.weightKg)
+    ).toEqual([25, 25, 2.5]);
   });
 
   it('builds adaptive Weekly Recap for 1-3 session weeks with 7-day Mon-Sun bars', () => {

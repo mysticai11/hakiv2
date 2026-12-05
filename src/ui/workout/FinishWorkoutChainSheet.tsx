@@ -1,15 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   computeWorkoutVolumeKg,
-  getTopMuscles,
   getWorkingSetsCount,
+  isWorkingSet,
 } from '../../domain/analytics';
 import {
   formatDateShort,
   formatDuration,
-  formatMuscleLabel,
-  formatSetCount,
+  formatSetSummary,
   formatTonnage,
 } from '../../domain/formatters';
 import { computeSessionDurationMinutes } from '../../domain/timers';
@@ -25,8 +24,11 @@ import {
 } from '../../state/activeSessionStore';
 import { usePreferencesStore } from '../../state/preferencesStore';
 import { useTheme } from '../../theme/ThemeProvider';
+import { VernierRuler } from '../controls/VernierRuler';
+import { CheckIcon, PlusIcon } from '../icons/HakiIcons';
+import { CustomKeypad } from '../keypad/CustomKeypad';
+import type { KeypadDraftState } from '../keypad/keypadLogic';
 import { SharePosterContent } from '../posters/SharePosterSheet';
-import { Button } from '../primitives/Button';
 import { SheetScaffold } from '../primitives/SheetScaffold';
 
 export interface FinishWorkoutChainSheetProps {
@@ -36,15 +38,19 @@ export interface FinishWorkoutChainSheetProps {
   readonly onDiscardComplete: () => void;
 }
 
-type SheetPhase = 'review' | 'confirm_discard' | 'complete' | 'share';
+type SheetStage = 'review' | 'saved';
 
 /**
- * Persistent Modal Transition Chain (`Finish Workout -> Session Complete -> Share`):
- * - Keeps all 3 steps inside a SINGLE mounted `SheetScaffold`/`TrueSheet` instance
- *   so 0 frames of `Today` ever flash between Finish, Session Complete, and Share!
- * - Implements `+5` snapping (`1 -> 5 -> 10 -> 15`), clamped `-5` floor at `1`, direct
- *   numeric duration entry, actionable `Short session` copy (`< 10 min`), and explicit
- *   crimson `Discard workout` confirmation.
+ * Continuous 2-Stage Finish Chain (`Review & Lock -> Session Saved & Share`):
+ * - Stays inside a SINGLE mounted `SheetScaffold`/`TrueSheet` instance so 0 frames of `Today`
+ *   ever flash between saving and sharing.
+ * - Stage 1: Borderless 3-column summary (`SETS | KG | MIN`), `48 dp` hardware `VernierRuler`
+ *   duration scrubber (`1 min` step, `activeOffsetX` locked) + flanking `−5m`/`+5m` steppers +
+ *   tap numeric readout to toggle inline `CustomKeypad` (never clips bottom action bar),
+ *   quiet `< 10 min` emberTint caption strip, collapsed `+ Add session note`, and dual
+ *   `30% Discard (2-tap confirm) / 70% Save Session (Ember)` footer.
+ * - Stage 2: In-place morph to `✓ Session Saved` + PR rows + embedded `SharePosterContent`
+ *   with live `220 dp` preview, `4:5 | 9:16` switcher, Dark/Light poster theme, and Share/Save/Done.
  */
 export function FinishWorkoutChainSheet({
   visible,
@@ -55,67 +61,149 @@ export function FinishWorkoutChainSheet({
   const tokens = useTheme();
   const unit = usePreferencesStore((s) => s.unit);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
-  const customExercises = useActiveSessionStore((s) => s.profile?.customExercises ?? []);
   const finishWorkout = useActiveSessionStore((s) => s.finishWorkout);
   const discardWorkout = useActiveSessionStore((s) => s.discardWorkout);
   const clearCompletedSummary = useActiveSessionStore((s) => s.clearCompletedSummary);
 
-  const [phase, setPhase] = useState<SheetPhase>('review');
+  const [stage, setStage] = useState<SheetStage>('review');
   const [durationMinutes, setDurationMinutes] = useState<number>(1);
-  const [durationInputText, setDurationInputText] = useState<string>('1');
+  const [keypadOpen, setKeypadOpen] = useState<boolean>(false);
+  const [durationBuffer, setDurationBuffer] = useState<string>('1');
+  const [durationOverwrite, setDurationOverwrite] = useState<boolean>(true);
+  const [notesExpanded, setNotesExpanded] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
+  const [discardArmed, setDiscardArmed] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [completedSummary, setCompletedSummary] = useState<CompletedWorkoutSummary | null>(null);
+  const discardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (visible && activeSession) {
       const computed = Math.max(1, computeSessionDurationMinutes(activeSession, Date.now()));
-      setPhase('review');
+      setStage('review');
       setDurationMinutes(computed);
-      setDurationInputText(String(computed));
+      setDurationBuffer(String(computed));
+      setDurationOverwrite(true);
+      setKeypadOpen(false);
       setNotes(activeSession.notes ?? '');
+      setNotesExpanded(Boolean(activeSession.notes && activeSession.notes.trim().length > 0));
+      setDiscardArmed(false);
       setCompletedSummary(null);
+      setSaveError(null);
       setSaving(false);
     }
+    return () => {
+      if (discardTimerRef.current) {
+        clearTimeout(discardTimerRef.current);
+        discardTimerRef.current = null;
+      }
+    };
   }, [visible, activeSession]);
 
-  if (!visible) return null;
-
   const setDuration = (mins: number): void => {
-    const clamped = Math.max(1, Math.min(480, Math.floor(mins)));
+    const clamped = Math.max(1, Math.min(240, Math.round(mins)));
     setDurationMinutes(clamped);
-    setDurationInputText(String(clamped));
+    setDurationBuffer(String(clamped));
   };
 
-  const handleDirectDurationChange = (text: string): void => {
-    const digits = text.replace(/[^0-9]/g, '').slice(0, 3);
-    setDurationInputText(digits);
-    const parsed = Number(digits);
+  const handleKeypadDigit = (key: string): void => {
+    if (key === '.') return;
+    const nextBuf = durationOverwrite ? key : (durationBuffer + key).slice(0, 3);
+    setDurationOverwrite(false);
+    setDurationBuffer(nextBuf);
+    const parsed = Number(nextBuf);
     if (Number.isFinite(parsed) && parsed >= 1) {
-      setDurationMinutes(Math.min(480, parsed));
+      setDurationMinutes(Math.min(240, Math.floor(parsed)));
     }
   };
+
+  const handleKeypadBackspace = (clearAll?: boolean): void => {
+    if (clearAll) {
+      setDurationBuffer('');
+      setDurationOverwrite(false);
+      return;
+    }
+    const nextBuf = durationOverwrite ? '' : durationBuffer.slice(0, -1);
+    setDurationOverwrite(false);
+    setDurationBuffer(nextBuf);
+    const parsed = Number(nextBuf);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      setDurationMinutes(Math.min(240, Math.floor(parsed)));
+    }
+  };
+
+  const handleKeypadStep = (direction: 1 | -1): void => {
+    const next = direction === 1 ? snapDurationPlus5(durationMinutes) : snapDurationMinus5(durationMinutes);
+    setDuration(next);
+    setDurationOverwrite(true);
+  };
+
+  const durationKeypadDraft = useMemo<KeypadDraftState>(
+    () => ({
+      exerciseIndex: 0,
+      setIndex: 0,
+      field: 'reps',
+      weightText: '',
+      repsText: durationBuffer,
+      freshWeight: false,
+      freshReps: durationOverwrite,
+      isBodyweight: true,
+      rir: null,
+      validationBanner: null,
+    }),
+    [durationBuffer, durationOverwrite]
+  );
+
+  if (!visible) return null;
 
   const handleSave = async (): Promise<void> => {
     if (saving || !activeSession) return;
     setSaving(true);
-    const result = await finishWorkout({
-      overrideDurationMinutes: durationMinutes,
-      notes: notes.trim() || undefined,
-    });
-    setSaving(false);
-    if (result) {
-      if (result.prCount > 0) {
-        haptics.personalRecord();
+    setSaveError(null);
+    setDiscardArmed(false);
+    setKeypadOpen(false);
+    try {
+      const result = await finishWorkout({
+        overrideDurationMinutes: durationMinutes,
+        notes: notes.trim() || undefined,
+      });
+      if (result) {
+        if (result.prCount > 0) {
+          haptics.prPulse();
+        } else {
+          haptics.workoutSaved();
+        }
+        setCompletedSummary(result);
+        setStage('saved');
       } else {
-        haptics.workoutSaved();
+        haptics.destructiveConfirm();
+        setSaveError('Could not save workout. Please try again.');
       }
-      setCompletedSummary(result);
-      setPhase('complete');
+    } catch (err) {
+      haptics.destructiveConfirm();
+      setSaveError(
+        err instanceof Error ? err.message : 'Could not save workout. Please try again.'
+      );
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleConfirmDiscard = async (): Promise<void> => {
+  const handleDiscardPress = async (): Promise<void> => {
+    if (!discardArmed) {
+      haptics.lightTick();
+      setDiscardArmed(true);
+      if (discardTimerRef.current) clearTimeout(discardTimerRef.current);
+      discardTimerRef.current = setTimeout(() => {
+        setDiscardArmed(false);
+      }, 3500);
+      return;
+    }
+    if (discardTimerRef.current) {
+      clearTimeout(discardTimerRef.current);
+      discardTimerRef.current = null;
+    }
     haptics.destructiveConfirm();
     await discardWorkout();
     onDiscardComplete();
@@ -127,22 +215,13 @@ export function FinishWorkoutChainSheet({
   };
 
   const handleRequestClose = (): void => {
-    if (phase === 'share') {
-      setPhase('complete');
-      return;
-    }
-    if (phase === 'complete') {
+    if (stage === 'saved') {
       handleDone();
-      return;
-    }
-    if (phase === 'confirm_discard') {
-      setPhase('review');
       return;
     }
     onCancel();
   };
 
-  // Compute live review stats when in review/confirm_discard
   const previewRecord = activeSession
     ? {
         id: activeSession.id,
@@ -153,88 +232,112 @@ export function FinishWorkoutChainSheet({
       }
     : null;
   const previewWorkingSets = previewRecord ? getWorkingSetsCount(previewRecord) : 0;
-  const previewTonnage = previewRecord ? formatTonnage(computeWorkoutVolumeKg(previewRecord), unit) : null;
+  const previewTonnage = previewRecord
+    ? formatTonnage(computeWorkoutVolumeKg(previewRecord), unit)
+    : null;
   const shortSession = isShortSessionDuration(durationMinutes);
 
-  const title =
-    phase === 'share'
-      ? 'Share workout poster'
-      : phase === 'complete'
-        ? 'Session complete'
-        : phase === 'confirm_discard'
-          ? 'Discard workout?'
-          : 'Finish workout';
+  const savedPrRows = completedSummary
+    ? completedSummary.workout.exercises.flatMap((ex) =>
+        ex.sets
+          .filter((s) => isWorkingSet(s) && s.isPR)
+          .map((s) => ({
+            id: `${ex.id}_${s.id}`,
+            name: ex.name,
+            summary: formatSetSummary(
+              { weightKg: s.weightKg, reps: s.reps },
+              Boolean(ex.bodyweight),
+              unit
+            ),
+          }))
+      )
+    : [];
 
-  const subtitle =
-    phase === 'share'
-      ? '1080px Skia PNG export'
-      : phase === 'complete' && completedSummary
-        ? `${completedSummary.workout.name} · ${formatDateShort(completedSummary.workout.dateKey)}`
-        : activeSession
-          ? `${activeSession.name} · ${formatDateShort(activeSession.dateKey)}`
-          : undefined;
+  const sheetTitle = stage === 'saved' ? 'Session Saved' : 'Finish Session';
+  const sheetSubtitle =
+    stage === 'saved' && completedSummary
+      ? `${completedSummary.workout.name} · ${formatDateShort(completedSummary.workout.dateKey)}`
+      : activeSession
+        ? `${activeSession.name} · ${formatDateShort(activeSession.dateKey)}`
+        : undefined;
 
   const renderFooter = (): React.ReactNode => {
-    if (phase === 'share') {
-      return (
-        <View style={styles.footerStack}>
-          <Button label="Done" tier="secondary" fullWidth onPress={handleDone} />
-        </View>
-      );
-    }
-
-    if (phase === 'complete') {
-      return (
-        <View style={styles.footerStack}>
-          <Button label="Done" tier="primary" fullWidth onPress={handleDone} />
-          <Button
-            label="Share summary poster"
-            tier="secondary"
-            fullWidth
-            onPress={() => {
-              haptics.lightTick();
-              setPhase('share');
-            }}
-          />
-        </View>
-      );
-    }
-
-    if (phase === 'confirm_discard') {
-      return (
-        <View style={styles.footerStack}>
-          <Button
-            label="Discard session permanently"
-            tier="destructive"
-            fullWidth
-            onPress={() => void handleConfirmDiscard()}
-          />
-          <Button
-            label="Keep workout"
-            tier="secondary"
-            fullWidth
-            onPress={() => setPhase('review')}
-          />
-        </View>
-      );
+    if (stage === 'saved') {
+      // Stage 2 footer is rendered cleanly inside SharePosterContent (Share + Save + Done)
+      return null;
     }
 
     return (
-      <View style={styles.footerStack}>
-        <Button
-          label={saving ? 'Saving…' : 'Save workout'}
-          tier="primary"
-          fullWidth
+      <View style={styles.dualFooterRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            discardArmed ? 'Confirm discard session permanently' : 'Discard workout'
+          }
+          disabled={saving}
+          onPress={() => void handleDiscardPress()}
+          style={({ pressed }) => [
+            styles.discardBtn,
+            {
+              backgroundColor: discardArmed
+                ? tokens.color.semantic.danger
+                : pressed
+                  ? tokens.color.bg.surface2
+                  : tokens.color.bg.well,
+              borderRadius: tokens.radius.md,
+              boxShadow: discardArmed ? tokens.shadow.surface : tokens.shadow.well,
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.discardBtnText,
+              {
+                color: discardArmed
+                  ? tokens.color.accent.onEmber
+                  : tokens.color.semantic.danger,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
+            {discardArmed ? 'Confirm?' : 'Discard'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Save workout session"
           disabled={saving}
           onPress={() => void handleSave()}
-        />
-        <Button
-          label="Discard workout"
-          tier="destructive"
-          fullWidth
-          disabled={saving}
-          onPress={() => setPhase('confirm_discard')}
-        />
+          style={({ pressed }) => [
+            styles.saveBtn,
+            {
+              backgroundColor: saving
+                ? tokens.color.bg.surface2
+                : pressed
+                  ? tokens.color.accent.ember
+                  : tokens.color.accent.emberFill,
+              borderRadius: tokens.radius.md,
+              boxShadow: tokens.shadow.surface,
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.saveBtnText,
+              {
+                color: saving ? tokens.color.text.muted : tokens.color.accent.onEmber,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.bold,
+              },
+            ]}
+          >
+            {saving ? 'Saving…' : 'Save Session'}
+          </Text>
+        </Pressable>
       </View>
     );
   };
@@ -242,285 +345,481 @@ export function FinishWorkoutChainSheet({
   return (
     <SheetScaffold
       visible={visible}
-      title={title}
-      subtitle={subtitle}
+      title={sheetTitle}
+      subtitle={sheetSubtitle}
       persistentBackdrop
       onClose={handleRequestClose}
       footer={renderFooter()}
     >
-      {phase === 'review' && (
+      {stage === 'review' && (
         <View style={styles.bodyStack}>
+          {saveError && (
+            <View
+              accessibilityRole="alert"
+              style={[
+                styles.captionStrip,
+                {
+                  backgroundColor: tokens.color.semantic.dangerSoft,
+                  borderRadius: tokens.radius.sm,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.captionBar,
+                  { backgroundColor: tokens.color.semantic.danger },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.captionCopy,
+                  {
+                    color: tokens.color.semantic.danger,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.medium,
+                  },
+                ]}
+              >
+                {saveError}
+              </Text>
+            </View>
+          )}
+
+          {/* Borderless 3-Column Summary (SETS | KG/LB | MIN) */}
           <View
             style={[
               styles.summaryStrip,
               {
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
                 borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.well,
               },
             ]}
           >
             <View style={styles.summaryCell}>
-              <Text style={[styles.cellLabel, { color: tokens.color.text.muted }]}>
-                Working sets
+              <Text
+                style={[
+                  styles.cellLabel,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                SETS
               </Text>
               <Text
                 style={[
                   styles.cellValue,
                   {
                     color: tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.mono,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
-                {formatSetCount(previewWorkingSets)}
+                {previewWorkingSets}
               </Text>
             </View>
+
             <View
               style={[styles.cellDivider, { backgroundColor: tokens.color.border.hairline }]}
             />
+
             <View style={styles.summaryCell}>
-              <Text style={[styles.cellLabel, { color: tokens.color.text.muted }]}>
-                Tonnage
+              <Text
+                style={[
+                  styles.cellLabel,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                {unit.toUpperCase()}
               </Text>
               <Text
                 style={[
                   styles.cellValue,
                   {
                     color: tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.mono,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
-                {previewTonnage?.compact ?? '0'}
+                {previewTonnage?.value ?? '0'}
+              </Text>
+            </View>
+
+            <View
+              style={[styles.cellDivider, { backgroundColor: tokens.color.border.hairline }]}
+            />
+
+            <View style={styles.summaryCell}>
+              <Text
+                style={[
+                  styles.cellLabel,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                MIN
+              </Text>
+              <Text
+                style={[
+                  styles.cellValue,
+                  {
+                    color: tokens.color.accent.ember,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {durationMinutes}
               </Text>
             </View>
           </View>
 
-          <View style={styles.fieldGroup}>
-            <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
-              Duration (minutes)
-            </Text>
-            <View style={styles.durationRow}>
-              <Button
-                label="−5"
-                tier="secondary"
-                compact
+          {/* Hardware Duration Dial + Steppers + Tappable Numeric Readout */}
+          <View style={styles.durationSection}>
+            <View style={styles.durationHeaderRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Subtract 5 minutes"
                 disabled={durationMinutes <= 1}
-                onPress={() => setDuration(snapDurationMinus5(durationMinutes))}
-              />
-              <TextInput
-                accessibilityLabel="Session duration in minutes"
-                keyboardType="number-pad"
-                value={durationInputText}
-                onChangeText={handleDirectDurationChange}
-                onBlur={() => setDurationInputText(String(durationMinutes))}
-                style={[
-                  styles.durationInput,
+                onPress={() => {
+                  haptics.clockTick();
+                  setDuration(snapDurationMinus5(durationMinutes));
+                }}
+                style={({ pressed }) => [
+                  styles.stepBtn,
                   {
-                    backgroundColor: tokens.color.bg.well,
-                    borderColor: tokens.color.border.strong,
-                    color: tokens.color.text.primary,
+                    backgroundColor: pressed
+                      ? tokens.color.bg.well
+                      : tokens.color.bg.surface2,
                     borderRadius: tokens.radius.sm,
-                    fontFamily: tokens.typography.family.mono,
+                    opacity: durationMinutes <= 1 ? 0.45 : 1,
                   },
                 ]}
-              />
-              <Button
-                label="+5"
-                tier="secondary"
-                compact
-                onPress={() => setDuration(snapDurationPlus5(durationMinutes))}
-              />
-            </View>
+              >
+                <Text
+                  style={[
+                    styles.stepBtnText,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.monoBold,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  −5m
+                </Text>
+              </Pressable>
 
-            {shortSession && (
-              <View
-                style={[
-                  styles.callout,
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Edit duration with keypad"
+                onPress={() => {
+                  haptics.lightTick();
+                  setDurationBuffer(String(durationMinutes));
+                  setDurationOverwrite(true);
+                  setKeypadOpen((prev) => !prev);
+                }}
+                style={({ pressed }) => [
+                  styles.durationReadoutBtn,
                   {
-                    backgroundColor: tokens.color.bg.well,
-                    borderColor: tokens.color.border.accent,
+                    backgroundColor: keypadOpen
+                      ? tokens.color.bg.surface2
+                      : pressed
+                        ? tokens.color.bg.well
+                        : 'transparent',
                     borderRadius: tokens.radius.sm,
                   },
                 ]}
               >
-                <Text style={[styles.calloutTitle, { color: tokens.color.accent.paused }]}>
-                  Short session
+                <Text
+                  style={[
+                    styles.durationReadoutNum,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.monoBold,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {formatDuration(durationMinutes)}
                 </Text>
-                <Text style={[styles.calloutCopy, { color: tokens.color.text.secondary }]}>
-                  Under 10 min logged. Tap +5 or type the actual time before saving so monthly totals stay accurate.
+                <Text
+                  style={[
+                    styles.durationHint,
+                    {
+                      color: keypadOpen
+                        ? tokens.color.accent.ember
+                        : tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
+                  {keypadOpen ? 'KEYPAD ACTIVE' : 'SLIDE OR TAP'}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add 5 minutes"
+                onPress={() => {
+                  haptics.clockTick();
+                  setDuration(snapDurationPlus5(durationMinutes));
+                }}
+                style={({ pressed }) => [
+                  styles.stepBtn,
+                  {
+                    backgroundColor: pressed
+                      ? tokens.color.bg.well
+                      : tokens.color.bg.surface2,
+                    borderRadius: tokens.radius.sm,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.stepBtnText,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.monoBold,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  +5m
+                </Text>
+              </Pressable>
+            </View>
+
+            <VernierRuler
+              value={durationMinutes}
+              min={1}
+              max={240}
+              step={1}
+              majorEvery={5}
+              pxPerStep={12}
+              height={48}
+              accessibilityLabel="Session duration vernier dial in minutes"
+              onChange={(nextVal) => {
+                setDuration(nextVal);
+                setDurationOverwrite(true);
+              }}
+            />
+
+            {keypadOpen && (
+              <View
+                style={[
+                  styles.inlineKeypadWrap,
+                  { borderRadius: tokens.radius.md },
+                ]}
+              >
+                <CustomKeypad
+                  draft={durationKeypadDraft}
+                  unit={unit}
+                  stepValue={5}
+                  isSetAlreadyLogged={false}
+                  hideRirBar
+                  confirmLabel="SET"
+                  setBadgeLabel="MIN"
+                  onDigit={handleKeypadDigit}
+                  onBackspace={handleKeypadBackspace}
+                  onStep={handleKeypadStep}
+                  onSwitchField={() => undefined}
+                  onSelectRir={() => undefined}
+                  onLogSet={() => {
+                    haptics.lightTick();
+                    setKeypadOpen(false);
+                  }}
+                  onDismiss={() => setKeypadOpen(false)}
+                />
+              </View>
+            )}
+
+            {/* Quiet non-blocking < 10 min caption strip (no orange alert box) */}
+            {shortSession && (
+              <View
+                style={[
+                  styles.captionStrip,
+                  {
+                    backgroundColor: tokens.color.accent.emberTint,
+                    borderRadius: tokens.radius.sm,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.captionBar,
+                    { backgroundColor: tokens.color.accent.ember },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.captionCopy,
+                    {
+                      color: tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.body,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
+                  Short session under 10 min — slide the dial if you trained longer.
                 </Text>
               </View>
             )}
           </View>
 
-          <View style={styles.fieldGroup}>
-            <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
-              Session notes (optional)
-            </Text>
+          {/* Collapsed 1-Line Optional Note */}
+          {!notesExpanded ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add session note"
+              onPress={() => {
+                haptics.lightTick();
+                setNotesExpanded(true);
+              }}
+              style={({ pressed }) => [
+                styles.collapsedNoteRow,
+                {
+                  backgroundColor: pressed ? tokens.color.bg.surface2 : 'transparent',
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: tokens.color.border.hairline,
+                },
+              ]}
+            >
+              <PlusIcon size={15} color={tokens.color.text.muted} />
+              <Text
+                style={[
+                  styles.collapsedNoteText,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.medium,
+                  },
+                ]}
+              >
+                Add session note
+              </Text>
+            </Pressable>
+          ) : (
             <TextInput
               accessibilityLabel="Session notes"
-              placeholder="Energy, grip, bar speed…"
+              placeholder="Bar speed, grip, energy…"
               placeholderTextColor={tokens.color.text.muted}
               multiline
-              numberOfLines={3}
+              numberOfLines={2}
               value={notes}
               onChangeText={setNotes}
               style={[
                 styles.notesInput,
                 {
                   backgroundColor: tokens.color.bg.well,
-                  borderColor: tokens.color.border.hairline,
                   color: tokens.color.text.primary,
                   borderRadius: tokens.radius.sm,
+                  boxShadow: tokens.shadow.well,
+                  fontFamily: tokens.typography.family.body,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             />
-          </View>
-        </View>
-      )}
-
-      {phase === 'confirm_discard' && (
-        <View
-          style={[
-            styles.callout,
-            {
-              backgroundColor: tokens.color.control.destructiveBg,
-              borderColor: tokens.color.control.destructiveBorder,
-              borderRadius: tokens.radius.md,
-            },
-          ]}
-        >
-          <Text style={[styles.calloutTitle, { color: tokens.color.control.destructiveInk }]}>
-            All sets in this session will be lost
-          </Text>
-          <Text style={[styles.calloutCopy, { color: tokens.color.text.secondary }]}>
-            {formatSetCount(previewWorkingSets, 'working')} currently logged will not be saved to History.
-          </Text>
-        </View>
-      )}
-
-      {phase === 'complete' && completedSummary && (
-        <View style={styles.bodyStack}>
-          {completedSummary.prCount > 0 && (
-            <View
-              style={[
-                styles.prBanner,
-                {
-                  backgroundColor: tokens.color.accent.emberSoft,
-                  borderColor: tokens.color.border.accent,
-                  borderRadius: tokens.radius.md,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.prBannerText,
-                  {
-                    color: tokens.color.accent.ember,
-                    fontFamily: tokens.typography.family.mono,
-                  },
-                ]}
-              >
-                {completedSummary.prCount === 1
-                  ? '1 NEW ESTIMATED 1RM PR'
-                  : `${completedSummary.prCount} NEW ESTIMATED 1RM PRS`}
-              </Text>
-            </View>
           )}
+        </View>
+      )}
 
+      {stage === 'saved' && completedSummary && (
+        <View style={styles.bodyStack}>
+          {/* Ember Confirmation & PRs Strip */}
           <View
             style={[
-              styles.summaryStrip,
+              styles.savedBanner,
               {
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
                 borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.well,
               },
             ]}
           >
-            <View style={styles.summaryCell}>
-              <Text style={[styles.cellLabel, { color: tokens.color.text.muted }]}>Duration</Text>
+            <View style={styles.savedStatusRow}>
+              <View
+                style={[
+                  styles.savedCheckBadge,
+                  { backgroundColor: tokens.color.accent.emberTint },
+                ]}
+              >
+                <CheckIcon size={15} color={tokens.color.accent.ember} strokeWidth={2.4} />
+              </View>
               <Text
                 style={[
-                  styles.cellValue,
+                  styles.savedStatusText,
                   {
-                    color: tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.mono,
+                    color: tokens.color.accent.ember,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
-                {formatDuration(completedSummary.workout.durationMinutes)}
+                {completedSummary.prCount > 0
+                  ? completedSummary.prCount === 1
+                    ? 'SAVED · 1 NEW 1RM PR'
+                    : `SAVED · ${completedSummary.prCount} NEW 1RM PRS`
+                  : 'WORKOUT SAVED TO HISTORY'}
               </Text>
             </View>
-            <View
-              style={[styles.cellDivider, { backgroundColor: tokens.color.border.hairline }]}
-            />
-            <View style={styles.summaryCell}>
-              <Text style={[styles.cellLabel, { color: tokens.color.text.muted }]}>Sets</Text>
-              <Text
-                style={[
-                  styles.cellValue,
-                  {
-                    color: tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.mono,
-                  },
-                ]}
-              >
-                {getWorkingSetsCount(completedSummary.workout)}
-              </Text>
-            </View>
-            <View
-              style={[styles.cellDivider, { backgroundColor: tokens.color.border.hairline }]}
-            />
-            <View style={styles.summaryCell}>
-              <Text style={[styles.cellLabel, { color: tokens.color.text.muted }]}>Tonnage</Text>
-              <Text
-                style={[
-                  styles.cellValue,
-                  {
-                    color: tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.mono,
-                  },
-                ]}
-              >
-                {formatTonnage(computeWorkoutVolumeKg(completedSummary.workout), unit).compact}
-              </Text>
-            </View>
-          </View>
 
-          {getTopMuscles(completedSummary.workout, 3, customExercises).length > 0 && (
-            <View style={styles.muscleRow}>
-              <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
-                Primary muscles trained
-              </Text>
-              <View style={styles.muscleTags}>
-                {getTopMuscles(completedSummary.workout, 3, customExercises).map((m) => (
-                  <View
-                    key={m}
-                    style={[
-                      styles.muscleTag,
-                      {
-                        backgroundColor: tokens.color.control.secondaryBg,
-                        borderColor: tokens.color.control.secondaryBorder,
-                        borderRadius: tokens.radius.sm,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.muscleTagText, { color: tokens.color.text.primary }]}>
-                      {formatMuscleLabel(m)}
+            {savedPrRows.length > 0 && (
+              <View
+                style={[
+                  styles.prList,
+                  { borderTopColor: tokens.color.border.hairline },
+                ]}
+              >
+                {savedPrRows.slice(0, 3).map((pr) => (
+                  <View key={pr.id} style={styles.prRow}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.prName,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.heading,
+                          fontWeight: tokens.typography.weight.semibold,
+                        },
+                      ]}
+                    >
+                      {pr.name}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.prVal,
+                        {
+                          color: tokens.color.accent.ember,
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
+                        },
+                      ]}
+                    >
+                      {pr.summary}
                     </Text>
                   </View>
                 ))}
               </View>
-            </View>
-          )}
-        </View>
-      )}
+            )}
+          </View>
 
-      {phase === 'share' && completedSummary && (
-        <SharePosterContent workout={completedSummary.workout} onDone={handleDone} />
+          {/* Direct Embedded Share Studio (Live 220 dp Preview + 4:5/9:16 + Dark/Light + Share/Save/Done) */}
+          <SharePosterContent workout={completedSummary.workout} onDone={handleDone} />
+        </View>
       )}
     </SheetScaffold>
   );
@@ -528,105 +827,164 @@ export function FinishWorkoutChainSheet({
 
 const styles = StyleSheet.create({
   bodyStack: {
-    gap: 16,
+    gap: 14,
   },
-  footerStack: {
-    gap: 8,
-  },
-  summaryStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    paddingVertical: 14,
-    paddingHorizontal: 10,
-  },
-  summaryCell: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 4,
-  },
-  cellDivider: {
-    width: 1,
-    height: 30,
-  },
-  cellLabel: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  cellValue: {
-    fontSize: 16,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  fieldGroup: {
-    gap: 8,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  durationRow: {
+  dualFooterRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
-  durationInput: {
+  discardBtn: {
+    flex: 3,
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  discardBtnText: {
+    fontSize: 14,
+  },
+  saveBtn: {
+    flex: 7,
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  saveBtnText: {
+    fontSize: 15,
+    letterSpacing: 0.2,
+  },
+  summaryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+  },
+  summaryCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 3,
+  },
+  cellDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 28,
+  },
+  cellLabel: {
+    fontSize: 10,
+    letterSpacing: 0.9,
+  },
+  cellValue: {
+    fontSize: 18,
+    fontVariant: ['tabular-nums'],
+  },
+  durationSection: {
+    gap: 10,
+  },
+  durationHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  stepBtn: {
+    width: 58,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepBtnText: {
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+  },
+  durationReadoutBtn: {
     flex: 1,
     minHeight: 48,
-    borderWidth: 1,
-    textAlign: 'center',
-    fontSize: 18,
-    fontWeight: '700',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+    gap: 1,
+  },
+  durationReadoutNum: {
+    fontSize: 22,
     fontVariant: ['tabular-nums'],
-    paddingHorizontal: 12,
+  },
+  durationHint: {
+    fontSize: 10,
+    letterSpacing: 0.8,
+  },
+  inlineKeypadWrap: {
+    overflow: 'hidden',
+  },
+  captionStrip: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    overflow: 'hidden',
+  },
+  captionBar: {
+    width: 2,
+  },
+  captionCopy: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 11,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  collapsedNoteRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 4,
+  },
+  collapsedNoteText: {
+    fontSize: 14,
   },
   notesInput: {
-    minHeight: 80,
-    borderWidth: 1,
+    minHeight: 68,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
     textAlignVertical: 'top',
   },
-  callout: {
-    borderWidth: 1,
+  savedBanner: {
     padding: 12,
-    gap: 4,
+    gap: 10,
   },
-  calloutTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  calloutCopy: {
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  prBanner: {
-    borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-  },
-  prBannerText: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-  },
-  muscleRow: {
-    gap: 8,
-  },
-  muscleTags: {
+  savedStatusRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 8,
   },
-  muscleTag: {
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+  savedCheckBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  muscleTagText: {
+  savedStatusText: {
+    fontSize: 11,
+    letterSpacing: 0.9,
+  },
+  prList: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+    gap: 6,
+  },
+  prRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  prName: {
+    flex: 1,
     fontSize: 13,
-    fontWeight: '600',
+  },
+  prVal: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
 });

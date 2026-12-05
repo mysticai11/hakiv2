@@ -82,9 +82,9 @@ export function HardwareToggle({
       ]}
     >
       <Animated.View
-        pointerEvents="none"
         style={[
           styles.ledDot,
+          styles.pointerNone,
           { backgroundColor: tokens.color.accent.ember },
           ledStyle,
         ]}
@@ -122,5 +122,8 @@ const styles = StyleSheet.create({
     width: THUMB_SIZE,
     height: THUMB_SIZE,
     borderRadius: THUMB_SIZE / 2,
+  },
+  pointerNone: {
+    pointerEvents: 'none',
   },
 });

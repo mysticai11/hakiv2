@@ -8,6 +8,7 @@ import {
 import type { WeightUnit } from '../../domain/types';
 import { haptics } from '../../native/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
+import { ChevronRightIcon } from '../icons/HakiIcons';
 
 export interface RecentPRItem {
   readonly id: string;
@@ -28,7 +29,7 @@ export interface RecentPRsCardProps {
 }
 
 /**
- * Self-Comparison Recent PRs Card (replaces legacy cross-exercise Best Lifts):
+ * Borderless 2026 Self-Comparison Recent PRs Ledger:
  * - Zero `#1–#6` cross-exercise rank badges.
  * - Unwrapped 1–2 line exercise names.
  * - Tapping any row opens `ExerciseAnalyticsSheet` for that lift.
@@ -46,11 +47,9 @@ export function RecentPRsCard({
       style={[
         styles.card,
         {
-          backgroundColor: tokens.color.bg.card,
-          borderColor: tokens.color.border.hairline,
+          backgroundColor: tokens.color.bg.surface1,
           borderRadius: tokens.radius.card,
-          borderCurve: 'continuous',
-          boxShadow: tokens.shadow.card,
+          boxShadow: tokens.shadow.surface,
         },
       ]}
     >
@@ -62,6 +61,7 @@ export function RecentPRsCard({
               color: tokens.color.text.primary,
               fontSize: tokens.typography.size.body,
               fontFamily: tokens.typography.family.heading,
+              fontWeight: tokens.typography.weight.bold,
             },
           ]}
         >
@@ -71,21 +71,41 @@ export function RecentPRsCard({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="View all personal records"
-            hitSlop={10}
+            hitSlop={8}
             onPress={() => {
               haptics.lightTick();
               onViewAll();
             }}
+            style={styles.linkBtn}
           >
-            <Text style={[styles.linkText, { color: tokens.color.text.secondary }]}>
-              All PRs ›
+            <Text
+              style={[
+                styles.linkText,
+                {
+                  color: tokens.color.text.secondary,
+                  fontFamily: tokens.typography.family.body,
+                  fontWeight: tokens.typography.weight.medium,
+                },
+              ]}
+            >
+              All PRs
             </Text>
+            <ChevronRightIcon size={14} color={tokens.color.text.secondary} />
           </Pressable>
         )}
       </View>
 
       {items.length === 0 ? (
-        <Text style={[styles.emptyCopy, { color: tokens.color.text.secondary }]}>
+        <Text
+          style={[
+            styles.emptyCopy,
+            {
+              color: tokens.color.text.secondary,
+              fontFamily: tokens.typography.family.body,
+              fontWeight: tokens.typography.weight.regular,
+            },
+          ]}
+        >
           New estimated 1RM milestones (1–10 reps) appear here as you progress across sessions.
         </Text>
       ) : (
@@ -99,10 +119,13 @@ export function RecentPRsCard({
                 haptics.lightTick();
                 onSelectExercise(item.exerciseId, item.exerciseName);
               }}
-              style={[
+              style={({ pressed }) => [
                 styles.row,
+                {
+                  backgroundColor: pressed ? tokens.color.bg.surface2 : 'transparent',
+                },
                 idx > 0 && {
-                  borderTopWidth: 1,
+                  borderTopWidth: StyleSheet.hairlineWidth,
                   borderTopColor: tokens.color.border.hairline,
                 },
               ]}
@@ -110,7 +133,14 @@ export function RecentPRsCard({
               <View style={styles.leftCol}>
                 <Text
                   numberOfLines={2}
-                  style={[styles.exName, { color: tokens.color.text.primary }]}
+                  style={[
+                    styles.exName,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.semibold,
+                    },
+                  ]}
                 >
                   {item.exerciseName}
                 </Text>
@@ -120,6 +150,7 @@ export function RecentPRsCard({
                     {
                       color: tokens.color.text.muted,
                       fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
                     },
                   ]}
                 >
@@ -134,6 +165,7 @@ export function RecentPRsCard({
                     {
                       color: tokens.color.accent.ember,
                       fontFamily: tokens.typography.family.monoBold,
+                      fontWeight: tokens.typography.weight.bold,
                     },
                   ]}
                 >
@@ -150,10 +182,11 @@ export function RecentPRsCard({
                       {
                         color: tokens.color.text.secondary,
                         fontFamily: tokens.typography.family.mono,
+                        fontWeight: tokens.typography.weight.regular,
                       },
                     ]}
                   >
-                    Est. 1RM {formatE1RM(item.e1rmKg, unit)}
+                    {`Est. 1RM ${formatE1RM(item.e1rmKg, unit)}`}
                   </Text>
                 )}
               </View>
@@ -167,7 +200,6 @@ export function RecentPRsCard({
 
 const styles = StyleSheet.create({
   card: {
-    borderWidth: 1,
     padding: 16,
     gap: 10,
   },
@@ -178,25 +210,31 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: {
-    fontWeight: '600',
+    letterSpacing: -0.2,
+  },
+  linkBtn: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 4,
   },
   linkText: {
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: 13,
   },
   emptyCopy: {
     fontSize: 13,
-    lineHeight: 18,
+    lineHeight: 19,
   },
   list: {
-    gap: 2,
+    gap: 0,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 10,
-    minHeight: 52,
+    paddingVertical: 11,
+    minHeight: 54,
     gap: 12,
   },
   leftCol: {
@@ -205,7 +243,6 @@ const styles = StyleSheet.create({
   },
   exName: {
     fontSize: 15,
-    fontWeight: '600',
     lineHeight: 20,
   },
   rightCol: {
@@ -214,12 +251,10 @@ const styles = StyleSheet.create({
   },
   setMono: {
     fontSize: 14,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   metaMono: {
     fontSize: 12,
-    fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
 });

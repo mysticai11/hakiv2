@@ -10,10 +10,13 @@ import {
   formatDateShort,
   formatE1RM,
   formatLoadWithUnit,
+  formatMuscleLabel,
   formatSetSummary,
 } from '../../domain/formatters';
+import { computeExerciseRepMaxTable } from '../../domain/progression';
 import type { ExerciseDefinition, WeightUnit, WorkoutRecord } from '../../domain/types';
 import { WeeklyVolumeChart, type ChartDataPoint } from '../../graphics/charts/WeeklyVolumeChart';
+import { useActiveSessionStore } from '../../state/activeSessionStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { SheetScaffold } from '../primitives/SheetScaffold';
 
@@ -28,10 +31,10 @@ export interface ExerciseAnalyticsSheetProps {
 }
 
 /**
- * Exercise Analytics Sheet:
+ * Borderless 2026 Exercise Analytics Sheet:
  * - Verified `5RM / 8RM` display (`load × reps` with explicit `Best 5+ reps` / `Best 8+ reps` labels).
- * - Strict `<= 10`-rep `Est. 1RM` guardrail (never distorted by high-rep isolation sets).
- * - Gesture-scrubbed Est. 1RM trend chart with `<ChartLowData />` (`minRequired={2}` — zero single-entry dot collision).
+ * - Strict `<= 10`-rep `Est. 1RM` guardrail.
+ * - Precision borderless Est. 1RM chart + hairline-separated recent sessions ledger.
  */
 export function ExerciseAnalyticsSheet({
   visible,
@@ -43,6 +46,8 @@ export function ExerciseAnalyticsSheet({
   onClose,
 }: ExerciseAnalyticsSheetProps): React.JSX.Element {
   const tokens = useTheme();
+  const stickyNotes = useActiveSessionStore((s) => s.exerciseStickyNotes);
+  const stickyNote = exerciseId ? stickyNotes[exerciseId]?.trim() ?? '' : '';
 
   const resolvedExercise = useMemo(
     () => (exerciseId ? getExerciseById(exerciseId, customExercises) : null),
@@ -65,6 +70,18 @@ export function ExerciseAnalyticsSheet({
     [workouts, exerciseId, customExercises]
   );
 
+  const repMaxRows = useMemo(() => {
+    if (!exerciseId) return [];
+    const rm = computeExerciseRepMaxTable(workouts, exerciseId, customExercises);
+    return [
+      { repTarget: 1 as const, weightKg: rm.rm1Kg },
+      { repTarget: 3 as const, weightKg: rm.rm3Kg },
+      { repTarget: 5 as const, weightKg: rm.rm5Kg },
+      { repTarget: 8 as const, weightKg: rm.rm8Kg },
+      { repTarget: 10 as const, weightKg: rm.rm10Kg },
+    ];
+  }, [workouts, exerciseId, customExercises]);
+
   const chartPoints: readonly ChartDataPoint[] = useMemo(
     () =>
       history
@@ -86,26 +103,35 @@ export function ExerciseAnalyticsSheet({
       title={title}
       subtitle={
         resolvedExercise
-          ? `${resolvedExercise.primaryMuscle} · ${resolvedExercise.equipment}`
+          ? `${formatMuscleLabel(resolvedExercise.primaryMuscle)} · ${resolvedExercise.equipment.toUpperCase()}`
           : undefined
       }
       onClose={onClose}
     >
       <View style={styles.stack}>
-        {/* Verified PR Summary Grid (Explicit 5+ / 8+ rep labels + <=10r Est. 1RM) */}
+        {/* Borderless Recessed 2×2 PR Summary Grid */}
         <View style={styles.prGrid}>
           <View
             style={[
               styles.prTile,
               {
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
                 borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.well,
               },
             ]}
           >
-            <Text style={[styles.tileLabel, { color: tokens.color.text.muted }]}>
-              Est. 1RM (≤10 reps)
+            <Text
+              style={[
+                styles.tileLabel,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              EST. 1RM (≤10R)
             </Text>
             <Text
               style={[
@@ -113,6 +139,7 @@ export function ExerciseAnalyticsSheet({
                 {
                   color: tokens.color.accent.ember,
                   fontFamily: tokens.typography.family.monoBold,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -124,6 +151,7 @@ export function ExerciseAnalyticsSheet({
                 {
                   color: tokens.color.text.secondary,
                   fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             >
@@ -142,13 +170,22 @@ export function ExerciseAnalyticsSheet({
               styles.prTile,
               {
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
                 borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.well,
               },
             ]}
           >
-            <Text style={[styles.tileLabel, { color: tokens.color.text.muted }]}>
-              Heaviest set
+            <Text
+              style={[
+                styles.tileLabel,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              HEAVIEST SET
             </Text>
             <Text
               style={[
@@ -156,6 +193,7 @@ export function ExerciseAnalyticsSheet({
                 {
                   color: tokens.color.text.primary,
                   fontFamily: tokens.typography.family.monoBold,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -171,6 +209,7 @@ export function ExerciseAnalyticsSheet({
                 {
                   color: tokens.color.text.secondary,
                   fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             >
@@ -189,13 +228,22 @@ export function ExerciseAnalyticsSheet({
               styles.prTile,
               {
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
                 borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.well,
               },
             ]}
           >
-            <Text style={[styles.tileLabel, { color: tokens.color.text.muted }]}>
-              Best 5+ reps (5RM)
+            <Text
+              style={[
+                styles.tileLabel,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              BEST 5+ REPS
             </Text>
             <Text
               style={[
@@ -203,6 +251,7 @@ export function ExerciseAnalyticsSheet({
                 {
                   color: tokens.color.text.primary,
                   fontFamily: tokens.typography.family.monoBold,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -224,13 +273,22 @@ export function ExerciseAnalyticsSheet({
               styles.prTile,
               {
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
                 borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.well,
               },
             ]}
           >
-            <Text style={[styles.tileLabel, { color: tokens.color.text.muted }]}>
-              Best 8+ reps (8RM)
+            <Text
+              style={[
+                styles.tileLabel,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              BEST 8+ REPS
             </Text>
             <Text
               style={[
@@ -238,6 +296,7 @@ export function ExerciseAnalyticsSheet({
                 {
                   color: tokens.color.text.primary,
                   fontFamily: tokens.typography.family.monoBold,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -255,7 +314,93 @@ export function ExerciseAnalyticsSheet({
           </View>
         </View>
 
-        {/* Trend Chart with ChartLowData (< 2 entries) */}
+        {stickyNote.length > 0 && (
+          <View
+            style={[
+              styles.stickyNoteWell,
+              {
+                backgroundColor: tokens.color.bg.well,
+                borderRadius: tokens.radius.md,
+                boxShadow: tokens.shadow.well,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.tileLabel,
+                {
+                  color: tokens.color.accent.ember,
+                  fontFamily: tokens.typography.family.monoBold,
+                  fontWeight: tokens.typography.weight.bold,
+                },
+              ]}
+            >
+              TECHNIQUE NOTE
+            </Text>
+            <Text
+              style={[
+                styles.stickyNoteText,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.body,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              {stickyNote}
+            </Text>
+          </View>
+        )}
+
+        {repMaxRows.some((r) => r.weightKg !== null) && (
+          <View style={styles.repMaxStrip}>
+            {repMaxRows.map((rm) => (
+              <View
+                key={rm.repTarget}
+                style={[
+                  styles.repMaxCell,
+                  {
+                    backgroundColor: tokens.color.bg.well,
+                    borderRadius: tokens.radius.sm,
+                    boxShadow: tokens.shadow.well,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.tileLabel,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
+                  {`${rm.repTarget}RM`}
+                </Text>
+                <Text
+                  style={[
+                    styles.repMaxNum,
+                    {
+                      color:
+                        rm.weightKg !== null
+                          ? tokens.color.text.primary
+                          : tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.monoBold,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {rm.weightKg !== null
+                    ? formatLoadWithUnit(rm.weightKg, unit)
+                    : EMPTY_METRIC}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* Precision Est. 1RM Trend Chart */}
         <WeeklyVolumeChart
           title="Estimated 1RM trend"
           points={chartPoints}
@@ -265,7 +410,7 @@ export function ExerciseAnalyticsSheet({
           height={156}
         />
 
-        {/* Recent Sessions List */}
+        {/* Hairline-Separated Recent Sessions Ledger */}
         <View style={styles.historyBlock}>
           <Text
             style={[
@@ -273,58 +418,71 @@ export function ExerciseAnalyticsSheet({
               {
                 color: tokens.color.text.secondary,
                 fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.bold,
               },
             ]}
           >
-            Recent sessions ({history.length})
+            {`Recent sessions (${history.length})`}
           </Text>
-          {history
-            .slice()
-            .reverse()
-            .slice(0, 8)
-            .map((pt) => (
-              <View
-                key={`${pt.workoutId}_${pt.dateKey}`}
-                style={[
-                  styles.historyRow,
-                  {
-                    backgroundColor: tokens.color.bg.well,
-                    borderColor: tokens.color.border.hairline,
-                    borderRadius: tokens.radius.sm,
-                  },
-                ]}
-              >
-                <View style={styles.historyTop}>
-                  <Text style={[styles.historyDate, { color: tokens.color.text.primary }]}>
-                    {formatDateShort(pt.dateKey)}
-                  </Text>
+          <View style={styles.historyList}>
+            {history
+              .slice()
+              .reverse()
+              .slice(0, 8)
+              .map((pt, idx) => (
+                <View
+                  key={`${pt.workoutId}_${pt.dateKey}`}
+                  style={[
+                    styles.historyRow,
+                    idx > 0 && {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: tokens.color.border.hairline,
+                    },
+                  ]}
+                >
+                  <View style={styles.historyTop}>
+                    <Text
+                      style={[
+                        styles.historyDate,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.heading,
+                          fontWeight: tokens.typography.weight.semibold,
+                        },
+                      ]}
+                    >
+                      {formatDateShort(pt.dateKey)}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.tileSub,
+                        {
+                          color: tokens.color.text.secondary,
+                          fontFamily: tokens.typography.family.mono,
+                          fontWeight: tokens.typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {`Top ${formatSetSummary({ weightKg: pt.topWeightKg, reps: pt.topReps }, isBW, unit)}`}
+                    </Text>
+                  </View>
                   <Text
                     style={[
                       styles.tileSub,
                       {
-                        color: tokens.color.text.secondary,
+                        color: tokens.color.text.muted,
                         fontFamily: tokens.typography.family.mono,
+                        fontWeight: tokens.typography.weight.regular,
                       },
                     ]}
                   >
-                    Top: {formatSetSummary({ weightKg: pt.topWeightKg, reps: pt.topReps }, isBW, unit)}
+                    {pt.sets
+                      .map((s) => formatSetSummary(s, isBW, unit))
+                      .join(' · ')}
                   </Text>
                 </View>
-                <Text
-                  style={[
-                    styles.tileSub,
-                    {
-                      color: tokens.color.text.muted,
-                      fontFamily: tokens.typography.family.mono,
-                    },
-                  ]}
-                >
-                  {pt.sets
-                    .map((s) => formatSetSummary(s, isBW, unit))
-                    .join('  ·  ')}
-                </Text>
-              </View>
-            ))}
+              ))}
+          </View>
         </View>
       </View>
     </SheetScaffold>
@@ -343,17 +501,15 @@ const styles = StyleSheet.create({
   },
   prTile: {
     width: '48.5%',
-    borderWidth: 1,
     padding: 12,
     gap: 4,
   },
   tileLabel: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 10,
+    letterSpacing: 0.8,
   },
   tileValue: {
     fontSize: 16,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   tileSub: {
@@ -361,15 +517,16 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   historyBlock: {
-    gap: 8,
+    gap: 6,
+  },
+  historyList: {
+    gap: 0,
   },
   sectionLabel: {
     fontSize: 13,
-    fontWeight: '600',
   },
   historyRow: {
-    borderWidth: 1,
-    padding: 12,
+    paddingVertical: 11,
     gap: 4,
   },
   historyTop: {
@@ -380,6 +537,30 @@ const styles = StyleSheet.create({
   },
   historyDate: {
     fontSize: 14,
-    fontWeight: '600',
+  },
+  stickyNoteWell: {
+    padding: 12,
+    gap: 4,
+  },
+  stickyNoteText: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  repMaxStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  repMaxCell: {
+    flexGrow: 1,
+    minWidth: 62,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    alignItems: 'center',
+    gap: 2,
+  },
+  repMaxNum: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
 });

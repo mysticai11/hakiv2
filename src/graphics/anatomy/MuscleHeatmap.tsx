@@ -1,479 +1,884 @@
-import React, { useState } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { CANONICAL_MUSCLE_ORDER } from '../../domain/exercises/catalog';
-import { formatMuscleLabel, formatSetCount } from '../../domain/formatters';
-import type { CanonicalMuscleId, MuscleTargetMap } from '../../domain/types';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
+import Svg, { G, Path as SvgPath } from 'react-native-svg';
+import type { RegionRecoveryState, RecoveryStatus } from '../../domain/fatigue';
+import { formatRecoveryHours, formatSetCount } from '../../domain/formatters';
+import type {
+  CanonicalMuscleId,
+  ExerciseDefinition,
+  MuscleTargetMap,
+  WorkoutRecord,
+} from '../../domain/types';
+import { haptics } from '../../native/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
-import { SegmentedControl } from '../../ui/primitives/SegmentedControl';
+import type { HakiTokens } from '../../theme/tokens';
+import { ForgedSurface } from '../../ui/primitives/ForgedSurface';
+import { isSkiaGpuAvailable } from '../skiaGuard';
+import {
+  ANATOMY_ATLAS_GUIDES,
+  ANATOMY_REGIONS,
+  ANATOMY_SILHOUETTE_PATHS,
+  ANATOMY_VIEWBOX_HEIGHT,
+  ANATOMY_VIEWBOX_WIDTH,
+  BACK_ANATOMY_REGIONS,
+  buildAnatomy14Telemetry,
+  FRONT_ANATOMY_REGIONS,
+  getAnatomyHeatColor,
+  getPrimaryAnatomyRegionForMuscle,
+  hitTestAnatomyRegion,
+  type AnatomyRegionId,
+  type AnatomyRegionTelemetry,
+  type AnatomySide,
+} from './anatomyVectors';
+
+export type AnatomyAtlasMode = 'volume' | 'recovery';
 
 export interface MuscleHeatmapProps {
   readonly muscleSets: Readonly<Partial<Record<CanonicalMuscleId, number>>>;
   readonly targets?: MuscleTargetMap | null;
+  readonly workouts?: readonly WorkoutRecord[];
+  readonly customExercises?: readonly ExerciseDefinition[];
+  readonly anchorDateKey?: string;
+  readonly windowLabel?: string;
   readonly title?: string;
   readonly subtitle?: string;
   readonly compact?: boolean;
+  /** Optional canonical muscle to auto-focus & auto-flip Front/Back (e.g., from Today 2×2 tile tap). */
+  readonly focusedMuscle?: CanonicalMuscleId | null;
+  /** Initial atlas mode (`volume` vs `recovery`). */
+  readonly initialMode?: AnatomyAtlasMode;
+  /** Live 14-region muscular recovery telemetry from `computeAnatomy14Recovery`. */
+  readonly recoveryMap?: Readonly<Record<AnatomyRegionId, RegionRecoveryState>> | null;
 }
 
-type AnatomySide = 'front' | 'back';
+const FLIP_HIT_SLOP = { top: 6, bottom: 6, left: 6, right: 6 } as const;
+
+function getRecoveryFillColor(status: RecoveryStatus, tokens: HakiTokens): string {
+  switch (status) {
+    case 'fatigued':
+      return tokens.color.recovery.fatiguedFill;
+    case 'recovering':
+      return tokens.color.recovery.recoveringFill;
+    case 'fresh':
+      return tokens.color.recovery.freshFill;
+  }
+}
+
+interface AnatomyFigureProps {
+  readonly side: AnatomySide;
+  readonly width: number;
+  readonly height: number;
+  readonly mode: AnatomyAtlasMode;
+  readonly telemetry: Readonly<Record<AnatomyRegionId, AnatomyRegionTelemetry>>;
+  readonly recoveryMap?: Readonly<Record<AnatomyRegionId, RegionRecoveryState>> | null;
+  readonly selectedRegion: AnatomyRegionId | null;
+  readonly onSelectRegion: (id: AnatomyRegionId | null) => void;
+}
+
+function AnatomyFigure({
+  side,
+  width,
+  height,
+  mode,
+  telemetry,
+  recoveryMap,
+  selectedRegion,
+  onSelectRegion,
+}: AnatomyFigureProps): React.JSX.Element {
+  const tokens = useTheme();
+  const regions = side === 'front' ? FRONT_ANATOMY_REGIONS : BACK_ANATOMY_REGIONS;
+  const silhouettes = ANATOMY_SILHOUETTE_PATHS[side];
+  const guides = ANATOMY_ATLAS_GUIDES[side];
+  const useSkia = isSkiaGpuAvailable();
+
+  const resolveRegionFill = (regionId: AnatomyRegionId): string => {
+    if (mode === 'recovery' && recoveryMap) {
+      return getRecoveryFillColor(recoveryMap[regionId]?.status ?? 'fresh', tokens);
+    }
+    return getAnatomyHeatColor(telemetry[regionId].heatLevel, tokens);
+  };
+
+  const handlePress = (e: GestureResponderEvent): void => {
+    const { locationX, locationY } = e.nativeEvent;
+    const vx = (locationX / Math.max(1, width)) * ANATOMY_VIEWBOX_WIDTH;
+    const vy = (locationY / Math.max(1, height)) * ANATOMY_VIEWBOX_HEIGHT;
+
+    let hit: AnatomyRegionId | null = null;
+
+    if (useSkia) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { Skia } = require('@shopify/react-native-skia') as typeof import('@shopify/react-native-skia');
+        for (const region of regions) {
+          for (const d of region.paths) {
+            const p = Skia.Path.MakeFromSVGString(d);
+            if (p) {
+              const inside = p.contains(vx, vy);
+              p.dispose?.();
+              if (inside) {
+                hit = region.id;
+                break;
+              }
+            }
+          }
+          if (hit) break;
+        }
+      } catch {
+        // Fall through to deterministic box tolerance hit-test
+      }
+    }
+
+    if (!hit) {
+      hit = hitTestAnatomyRegion(side, vx, vy, 12);
+    }
+
+    haptics.clockTick();
+    if (!hit) {
+      onSelectRegion(null);
+      return;
+    }
+    onSelectRegion(selectedRegion === hit ? null : hit);
+  };
+
+  const renderSkiaCanvas = (): React.JSX.Element | null => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const skiaMod = require('@shopify/react-native-skia') as typeof import('@shopify/react-native-skia');
+      const { Canvas, Group, Path: SkiaPath, Skia } = skiaMod;
+      const scaleX = width / ANATOMY_VIEWBOX_WIDTH;
+      const scaleY = height / ANATOMY_VIEWBOX_HEIGHT;
+
+      return (
+        <Canvas style={{ width, height }}>
+          <Group transform={[{ scaleX }, { scaleY }]}>
+            {/* Outer human silhouette fill + 1.25 dp contour */}
+            {silhouettes.map((d, idx) => {
+              const skPath = Skia.Path.MakeFromSVGString(d);
+              if (!skPath) return null;
+              return (
+                <Group key={`sil_${idx}`}>
+                  <SkiaPath path={skPath} color={tokens.color.heat.level0} style="fill" />
+                  <SkiaPath
+                    path={skPath}
+                    color={tokens.color.chart.anatomyOutline}
+                    style="stroke"
+                    strokeWidth={1.25}
+                  />
+                </Group>
+              );
+            })}
+
+            {/* Subtle atlas landmark guides */}
+            {guides.map((d, idx) => {
+              const skPath = Skia.Path.MakeFromSVGString(d);
+              if (!skPath) return null;
+              return (
+                <SkiaPath
+                  key={`guide_${idx}`}
+                  path={skPath}
+                  color={tokens.color.chart.anatomyOutline}
+                  style="stroke"
+                  strokeWidth={0.5}
+                  opacity={0.45}
+                />
+              );
+            })}
+
+            {/* Interactive muscle groups */}
+            {regions.map((region) => {
+              const fill = resolveRegionFill(region.id);
+              const isSelected = selectedRegion === region.id;
+              const isDimmed = selectedRegion !== null && !isSelected;
+
+              return (
+                <Group key={region.id} opacity={isDimmed ? 0.48 : 1}>
+                  {region.paths.map((d, pIdx) => {
+                    const skPath = Skia.Path.MakeFromSVGString(d);
+                    if (!skPath) return null;
+                    return (
+                      <Group key={`${region.id}_${pIdx}`}>
+                        <SkiaPath path={skPath} color={fill} style="fill" />
+                        <SkiaPath
+                          path={skPath}
+                          color={
+                            isSelected
+                              ? tokens.color.accent.ember
+                              : tokens.color.chart.anatomyOutline
+                          }
+                          style="stroke"
+                          strokeWidth={isSelected ? 1.75 : 0.75}
+                        />
+                      </Group>
+                    );
+                  })}
+                  {region.detailPaths.map((d, dIdx) => {
+                    const skPath = Skia.Path.MakeFromSVGString(d);
+                    if (!skPath) return null;
+                    return (
+                      <SkiaPath
+                        key={`${region.id}_det_${dIdx}`}
+                        path={skPath}
+                        color={tokens.color.text.primary}
+                        style="stroke"
+                        strokeWidth={0.5}
+                        opacity={0.14}
+                      />
+                    );
+                  })}
+                </Group>
+              );
+            })}
+          </Group>
+        </Canvas>
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  const skiaNode = useSkia ? renderSkiaCanvas() : null;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${side === 'front' ? 'Front' : 'Back'} anatomical muscle diagram`}
+      onPress={handlePress}
+      style={[styles.figureTouchable, { width, height }]}
+    >
+      {skiaNode ?? (
+        <Svg
+          width={width}
+          height={height}
+          viewBox={`0 0 ${ANATOMY_VIEWBOX_WIDTH} ${ANATOMY_VIEWBOX_HEIGHT}`}
+        >
+          {/* Outer human silhouette */}
+          {silhouettes.map((d, idx) => (
+            <SvgPath
+              key={`sil_${idx}`}
+              d={d}
+              fill={tokens.color.heat.level0}
+              stroke={tokens.color.chart.anatomyOutline}
+              strokeWidth={1.25}
+              strokeLinejoin="round"
+            />
+          ))}
+
+          {/* Subtle anatomical guides */}
+          {guides.map((d, idx) => (
+            <SvgPath
+              key={`guide_${idx}`}
+              d={d}
+              fill="none"
+              stroke={tokens.color.chart.anatomyOutline}
+              strokeWidth={0.5}
+              opacity={0.45}
+            />
+          ))}
+
+          {/* Interactive 14-group muscles */}
+          {regions.map((region) => {
+            const fill = resolveRegionFill(region.id);
+            const isSelected = selectedRegion === region.id;
+            const isDimmed = selectedRegion !== null && !isSelected;
+
+            return (
+              <G key={region.id} opacity={isDimmed ? 0.48 : 1}>
+                {region.paths.map((d, pIdx) => (
+                  <SvgPath
+                    key={`${region.id}_${pIdx}`}
+                    d={d}
+                    fill={fill}
+                    stroke={
+                      isSelected
+                        ? tokens.color.accent.ember
+                        : tokens.color.chart.anatomyOutline
+                    }
+                    strokeWidth={isSelected ? 1.75 : 0.75}
+                    strokeLinejoin="round"
+                  />
+                ))}
+                {region.detailPaths.map((d, dIdx) => (
+                  <SvgPath
+                    key={`${region.id}_det_${dIdx}`}
+                    d={d}
+                    fill="none"
+                    stroke={tokens.color.text.primary}
+                    strokeWidth={0.5}
+                    opacity={0.14}
+                  />
+                ))}
+              </G>
+            );
+          })}
+        </Svg>
+      )}
+    </Pressable>
+  );
+}
 
 /**
- * Single Canonical Front/Back Anatomical Muscle Heatmap + 2-Column Progress Grid:
- * - Target-linked color ramp ONLY where weekly targets are defined (> 0); neutral activity tint otherwise.
- * - Proper singular/plural `"1 set"` via `formatSetCount`.
- * - Responsive 2-column (or 3-column on >= 600dp foldables/tablets) grid with zero clipped chips.
- * - Full Dark & Light theme parity.
+ * HAKI 2026 Iron Ledger 14-Group Sculpted Anatomy Atlas:
+ * - Mounted inside a showcase `<ForgedSurface>` (`24 dp` radius, matte mineral grain, zero border).
+ * - Integrated top telemetry header (`CHEST · FRONT` over `6 / 8 sets · Today`, `0 px` layout shift)
+ *   paired with a compact corner `Front / Back` flip control (`48 dp` effective hit zone).
+ * - Auto-selects and auto-flips Front/Back when navigated from a `Today` 2×2 muscle tile.
+ * - 5-step warm copper heat ramp (`0% → 100%`) at card bottom.
  */
 export function MuscleHeatmap({
   muscleSets,
   targets,
-  title = 'Muscle distribution',
-  subtitle = 'Completed working sets',
+  workouts,
+  customExercises,
+  anchorDateKey,
+  windowLabel = '30D',
   compact = false,
+  focusedMuscle = null,
+  initialMode = 'volume',
+  recoveryMap = null,
 }: MuscleHeatmapProps): React.JSX.Element {
   const tokens = useTheme();
   const { width } = useWindowDimensions();
   const [side, setSide] = useState<AnatomySide>('front');
+  const [atlasMode, setAtlasMode] = useState<AnatomyAtlasMode>(initialMode);
+  const [selectedRegion, setSelectedRegion] = useState<AnatomyRegionId | null>(null);
 
-  const isWide = width >= 600;
+  useEffect(() => {
+    setAtlasMode(initialMode);
+  }, [initialMode]);
 
-  const getFillForMuscle = (muscle: CanonicalMuscleId): string => {
-    const sets = muscleSets[muscle] ?? 0;
-    if (sets <= 0) return tokens.color.chart.anatomyBase;
+  useEffect(() => {
+    if (!focusedMuscle) return;
+    const mapped = getPrimaryAnatomyRegionForMuscle(focusedMuscle);
+    setSide(mapped.side);
+    setSelectedRegion(mapped.regionId);
+  }, [focusedMuscle]);
 
-    const target = targets?.[muscle] ?? 0;
-    if (target > 0) {
-      const ratio = sets / target;
-      if (ratio >= 1) return tokens.color.chart.heatTarget;
-      if (ratio >= 0.65) return tokens.color.chart.heatHigh;
-      if (ratio >= 0.35) return tokens.color.chart.heatMid;
-      return tokens.color.chart.heatLow;
+  const sideBySide = width >= 440;
+  const hasRecoveryData = Boolean(recoveryMap);
+  const effectiveMode: AnatomyAtlasMode =
+    atlasMode === 'recovery' && hasRecoveryData ? 'recovery' : 'volume';
+
+  const telemetry = useMemo(
+    () =>
+      buildAnatomy14Telemetry({
+        muscleSets,
+        targets,
+        workouts,
+        customExercises,
+        anchorDateKey,
+      }),
+    [muscleSets, targets, workouts, customExercises, anchorDateKey]
+  );
+
+  const totalWorkingSets = useMemo(
+    () =>
+      Object.values(muscleSets).reduce((sum, n) => sum + (Number.isFinite(n) ? Number(n) : 0), 0),
+    [muscleSets]
+  );
+
+  const avgFreshnessPct = useMemo(() => {
+    if (!recoveryMap) return 100;
+    const vals = Object.values(recoveryMap);
+    if (vals.length === 0) return 100;
+    const sum = vals.reduce((acc, r) => acc + r.freshnessPct, 0);
+    return Math.round(sum / vals.length);
+  }, [recoveryMap]);
+
+  const selectedInfo = selectedRegion ? telemetry[selectedRegion] : null;
+  const selectedRecovery = selectedRegion && recoveryMap ? recoveryMap[selectedRegion] : null;
+  const selectedSpec = selectedRegion
+    ? ANATOMY_REGIONS.find((r) => r.id === selectedRegion) ?? null
+    : null;
+
+  const topKicker =
+    effectiveMode === 'recovery'
+      ? selectedSpec
+        ? `${selectedSpec.shortLabel} · RECOVERY`
+        : 'MUSCLE RECOVERY · 14 ZONES'
+      : selectedSpec
+        ? `${selectedSpec.shortLabel} · ${selectedSpec.side.toUpperCase()}`
+        : `MUSCLE ATLAS · ${windowLabel}`;
+
+  const topHeadline = useMemo(() => {
+    if (effectiveMode === 'recovery') {
+      if (!selectedRecovery) {
+        return `${avgFreshnessPct}% avg fresh · Tap muscle`;
+      }
+      return `${selectedRecovery.freshnessPct}% fresh · ${formatRecoveryHours(selectedRecovery.hoursRemaining)}`;
     }
+    if (!selectedInfo) {
+      return `${formatSetCount(totalWorkingSets)} · Tap muscle`;
+    }
+    const setsPart =
+      selectedInfo.target > 0
+        ? `${selectedInfo.sets} / ${selectedInfo.target} sets`
+        : formatSetCount(selectedInfo.sets);
+    const recencyPart =
+      selectedInfo.lastTrainedDaysAgo !== null
+        ? selectedInfo.lastTrainedDaysAgo === 0
+          ? ' · Today'
+          : ` · ${selectedInfo.lastTrainedDaysAgo}d ago`
+        : '';
+    return `${setsPart}${recencyPart}`;
+  }, [effectiveMode, selectedRecovery, avgFreshnessPct, selectedInfo, totalWorkingSets]);
 
-    // No explicit weekly target configured -> clean volume-based stepped ramp
-    if (sets >= 10) return tokens.color.chart.heatHigh;
-    if (sets >= 5) return tokens.color.chart.heatMid;
-    return tokens.color.chart.heatLow;
-  };
-
-  const rows = CANONICAL_MUSCLE_ORDER.map((id) => ({
-    id,
-    label: formatMuscleLabel(id),
-    done: muscleSets[id] ?? 0,
-    target: targets?.[id] ?? 0,
-  })).filter((r) => r.done > 0 || r.target > 0);
+  const figureWidth = compact ? 128 : sideBySide ? 152 : 188;
+  const figureHeight = Math.round((figureWidth * ANATOMY_VIEWBOX_HEIGHT) / ANATOMY_VIEWBOX_WIDTH);
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: tokens.color.bg.card,
-          borderColor: tokens.color.border.hairline,
-          borderRadius: tokens.radius.card,
-          borderCurve: 'continuous',
-          boxShadow: tokens.shadow.card,
-        },
-      ]}
+    <ForgedSurface
+      variant="surface1"
+      showcase
+      radius={tokens.radius.hero}
+      style={styles.forgedCard}
     >
-      <View style={styles.headerRow}>
-        <View style={styles.headerText}>
+      {/* Integrated Top Telemetry Header + Vol/Rec Toggle + Corner Front/Back Flip */}
+      <View style={styles.topHeaderRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            selectedRegion ? 'Clear selected muscle focus' : 'Tap any muscle group to inspect'
+          }
+          onPress={() => {
+            if (selectedRegion) {
+              haptics.lightTick();
+              setSelectedRegion(null);
+            }
+          }}
+          style={styles.headerTextCol}
+        >
           <Text
+            numberOfLines={1}
             style={[
-              styles.title,
+              styles.kickerText,
               {
-                color: tokens.color.text.primary,
-                fontSize: tokens.typography.size.body,
-                fontFamily: tokens.typography.family.heading,
+                color: selectedRegion ? tokens.color.accent.ember : tokens.color.text.muted,
+                fontFamily: tokens.typography.family.monoBold,
+                fontWeight: tokens.typography.weight.bold,
               },
             ]}
           >
-            {title}
+            {topKicker}
           </Text>
-          <Text style={[styles.subtitle, { color: tokens.color.text.secondary }]}>
-            {subtitle}
-          </Text>
-        </View>
-        <View style={styles.sideToggle}>
-          <SegmentedControl<AnatomySide>
-            compact
-            value={side}
-            onChange={setSide}
-            options={[
-              { value: 'front', label: 'Front' },
-              { value: 'back', label: 'Back' },
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.headlineValue,
+              {
+                color: tokens.color.text.primary,
+                fontFamily: tokens.typography.family.monoBold,
+                fontWeight: tokens.typography.weight.bold,
+              },
             ]}
-          />
-        </View>
-      </View>
+          >
+            {topHeadline}
+          </Text>
+        </Pressable>
 
-      {/* Canonical Anatomical Silhouette */}
-      <View
-        style={[
-          styles.figureWell,
-          {
-            backgroundColor: tokens.color.bg.well,
-            borderColor: tokens.color.border.hairline,
-            borderRadius: tokens.radius.md,
-          },
-        ]}
-      >
-        <Svg width={compact ? 140 : 172} height={compact ? 190 : 228} viewBox="0 0 180 240">
-          {/* Head & Neck */}
-          <Circle
-            cx="90"
-            cy="22"
-            r="14"
-            fill={tokens.color.chart.anatomyBase}
-            stroke={tokens.color.chart.anatomyOutline}
-            strokeWidth={1.5}
-          />
-          <Rect
-            x="83"
-            y="36"
-            width="14"
-            height="10"
-            rx="4"
-            fill={tokens.color.chart.anatomyBase}
-          />
-
-          {side === 'front' ? (
-            <>
-              {/* Shoulders (Front Delts) */}
-              <Path
-                d="M 48 52 Q 58 44 68 50 L 64 72 Q 52 72 46 64 Z"
-                fill={getFillForMuscle('shoulders')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              <Path
-                d="M 132 52 Q 122 44 112 50 L 116 72 Q 128 72 134 64 Z"
-                fill={getFillForMuscle('shoulders')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Chest (Pecs) */}
-              <Path
-                d="M 66 50 L 89 50 L 89 78 Q 74 82 64 72 Z"
-                fill={getFillForMuscle('chest')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              <Path
-                d="M 114 50 L 91 50 L 91 78 Q 106 82 116 72 Z"
-                fill={getFillForMuscle('chest')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Biceps */}
-              <Rect
-                x="44"
-                y="70"
-                width="14"
-                height="34"
-                rx="7"
-                fill={getFillForMuscle('biceps')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              <Rect
-                x="122"
-                y="70"
-                width="14"
-                height="34"
-                rx="7"
-                fill={getFillForMuscle('biceps')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Forearms */}
-              <Rect x="42" y="106" width="12" height="30" rx="6" fill={tokens.color.chart.anatomyBase} />
-              <Rect x="126" y="106" width="12" height="30" rx="6" fill={tokens.color.chart.anatomyBase} />
-              {/* Core */}
-              <Rect
-                x="69"
-                y="82"
-                width="42"
-                height="44"
-                rx="8"
-                fill={getFillForMuscle('core')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Quads */}
-              <Path
-                d="M 65 130 L 88 130 L 85 182 Q 74 186 64 176 Z"
-                fill={getFillForMuscle('quads')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              <Path
-                d="M 92 130 L 115 130 L 116 176 Q 106 186 95 182 Z"
-                fill={getFillForMuscle('quads')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Calves (Front Shins) */}
-              <Rect
-                x="67"
-                y="186"
-                width="16"
-                height="42"
-                rx="7"
-                fill={getFillForMuscle('calves')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              <Rect
-                x="97"
-                y="186"
-                width="16"
-                height="42"
-                rx="7"
-                fill={getFillForMuscle('calves')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-            </>
-          ) : (
-            <>
-              {/* Rear Delts / Shoulders */}
-              <Path
-                d="M 48 52 Q 58 44 68 50 L 64 70 Q 52 70 46 64 Z"
-                fill={getFillForMuscle('shoulders')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              <Path
-                d="M 132 52 Q 122 44 112 50 L 116 70 Q 128 70 134 64 Z"
-                fill={getFillForMuscle('shoulders')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Upper & Mid Back / Lats */}
-              <Path
-                d="M 66 48 L 114 48 L 112 114 L 68 114 Z"
-                fill={getFillForMuscle('back')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Triceps */}
-              <Rect
-                x="44"
-                y="70"
-                width="14"
-                height="34"
-                rx="7"
-                fill={getFillForMuscle('triceps')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              <Rect
-                x="122"
-                y="70"
-                width="14"
-                height="34"
-                rx="7"
-                fill={getFillForMuscle('triceps')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Forearms */}
-              <Rect x="42" y="106" width="12" height="30" rx="6" fill={tokens.color.chart.anatomyBase} />
-              <Rect x="126" y="106" width="12" height="30" rx="6" fill={tokens.color.chart.anatomyBase} />
-              {/* Glutes */}
-              <Rect
-                x="65"
-                y="116"
-                width="50"
-                height="26"
-                rx="11"
-                fill={getFillForMuscle('glutes')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Hamstrings */}
-              <Rect
-                x="65"
-                y="144"
-                width="22"
-                height="40"
-                rx="8"
-                fill={getFillForMuscle('hamstrings')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              <Rect
-                x="93"
-                y="144"
-                width="22"
-                height="40"
-                rx="8"
-                fill={getFillForMuscle('hamstrings')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              {/* Calves */}
-              <Rect
-                x="67"
-                y="188"
-                width="16"
-                height="40"
-                rx="7"
-                fill={getFillForMuscle('calves')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-              <Rect
-                x="97"
-                y="188"
-                width="16"
-                height="40"
-                rx="7"
-                fill={getFillForMuscle('calves')}
-                stroke={tokens.color.chart.anatomyOutline}
-                strokeWidth={1.2}
-              />
-            </>
+        <View style={styles.headerControlsRow}>
+          {hasRecoveryData && (
+            <View
+              style={[
+                styles.modePill,
+                {
+                  backgroundColor: tokens.color.bg.well,
+                  borderRadius: tokens.radius.sm,
+                  boxShadow: tokens.shadow.well,
+                },
+              ]}
+            >
+              {(['volume', 'recovery'] as const).map((m) => {
+                const active = effectiveMode === m;
+                return (
+                  <Pressable
+                    key={m}
+                    accessibilityRole="button"
+                    accessibilityLabel={m === 'volume' ? 'Volume heat mode' : 'Muscle recovery mode'}
+                    accessibilityState={{ selected: active }}
+                    hitSlop={FLIP_HIT_SLOP}
+                    onPress={() => {
+                      haptics.lightTick();
+                      setAtlasMode(m);
+                    }}
+                    style={[
+                      styles.modePillBtn,
+                      active && {
+                        backgroundColor: tokens.color.bg.surface2,
+                        borderRadius: tokens.radius.xs,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.modePillText,
+                        {
+                          color: active ? tokens.color.accent.ember : tokens.color.text.muted,
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
+                        },
+                      ]}
+                    >
+                      {m === 'volume' ? 'Vol' : 'Rec'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           )}
-        </Svg>
-      </View>
 
-      {/* 2-Column (or 3-Column Wide) Progress Grid */}
-      {!compact && rows.length > 0 && (
-        <View style={styles.grid}>
-          {rows.map((row) => {
-            const hasTarget = row.target > 0;
-            const pct = hasTarget
-              ? Math.min(100, Math.round((row.done / row.target) * 100))
-              : Math.min(100, Math.round((row.done / 12) * 100));
-            return (
-              <View
-                key={row.id}
+          {!sideBySide ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Switch to ${side === 'front' ? 'Back' : 'Front'} view`}
+              hitSlop={FLIP_HIT_SLOP}
+              onPress={() => {
+                haptics.lightTick();
+                const next: AnatomySide = side === 'front' ? 'back' : 'front';
+                setSide(next);
+                if (selectedSpec && selectedSpec.side !== next) {
+                  setSelectedRegion(null);
+                }
+              }}
+              style={({ pressed }) => [
+                styles.flipBtn,
+                {
+                  backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
+                  borderRadius: tokens.radius.sm,
+                  boxShadow: tokens.shadow.surface,
+                },
+              ]}
+            >
+              <Text
                 style={[
-                  styles.gridCell,
+                  styles.flipBtnText,
                   {
-                    width: isWide ? '31.5%' : '48%',
-                    backgroundColor: tokens.color.bg.well,
-                    borderColor: tokens.color.border.hairline,
-                    borderRadius: tokens.radius.sm,
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
                   },
                 ]}
               >
-                <View style={styles.cellTop}>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.cellName, { color: tokens.color.text.primary }]}
-                  >
-                    {row.label}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.cellCount,
-                      {
-                        color:
-                          hasTarget && row.done >= row.target
-                            ? tokens.color.accent.ember
-                            : tokens.color.text.secondary,
-                        fontFamily: tokens.typography.family.mono,
-                      },
-                    ]}
-                  >
-                    {hasTarget ? `${row.done}/${row.target}` : formatSetCount(row.done)}
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.barTrack,
-                    { backgroundColor: tokens.color.bg.card, borderRadius: tokens.radius.full },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.barFill,
-                      {
-                        width: `${pct}%`,
-                        backgroundColor:
-                          hasTarget && row.done >= row.target
-                            ? tokens.color.accent.ember
-                            : tokens.color.chart.heatMid,
-                        borderRadius: tokens.radius.full,
-                      },
-                    ]}
-                  />
-                </View>
-              </View>
-            );
-          })}
+                {side === 'front' ? 'Front ⇄' : 'Back ⇄'}
+              </Text>
+            </Pressable>
+          ) : selectedRegion ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Reset selected muscle"
+              hitSlop={FLIP_HIT_SLOP}
+              onPress={() => {
+                haptics.lightTick();
+                setSelectedRegion(null);
+              }}
+              style={({ pressed }) => [
+                styles.flipBtn,
+                {
+                  backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
+                  borderRadius: tokens.radius.sm,
+                  boxShadow: tokens.shadow.surface,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.flipBtnText,
+                  {
+                    color: tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
+                Reset
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
+      {/* Recessed Diagram Well */}
+      <View
+        style={[
+          styles.diagramBed,
+          {
+            backgroundColor: tokens.color.bg.well,
+            borderRadius: tokens.radius.card,
+            boxShadow: tokens.shadow.well,
+          },
+        ]}
+      >
+        {sideBySide ? (
+          <View style={styles.dualRow}>
+            <View style={styles.dualCol}>
+              <Text
+                style={[
+                  styles.sideCaption,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                FRONT
+              </Text>
+              <AnatomyFigure
+                side="front"
+                width={figureWidth}
+                height={figureHeight}
+                mode={effectiveMode}
+                telemetry={telemetry}
+                recoveryMap={recoveryMap}
+                selectedRegion={selectedRegion}
+                onSelectRegion={setSelectedRegion}
+              />
+            </View>
+            <View style={styles.dualCol}>
+              <Text
+                style={[
+                  styles.sideCaption,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                BACK
+              </Text>
+              <AnatomyFigure
+                side="back"
+                width={figureWidth}
+                height={figureHeight}
+                mode={effectiveMode}
+                telemetry={telemetry}
+                recoveryMap={recoveryMap}
+                selectedRegion={selectedRegion}
+                onSelectRegion={setSelectedRegion}
+              />
+            </View>
+          </View>
+        ) : (
+          <AnatomyFigure
+            side={side}
+            width={figureWidth}
+            height={figureHeight}
+            mode={effectiveMode}
+            telemetry={telemetry}
+            recoveryMap={recoveryMap}
+            selectedRegion={selectedRegion}
+            onSelectRegion={setSelectedRegion}
+          />
+        )}
+      </View>
+
+      {/* Bottom Legend Bar (5-Step Volume Heat OR 3-State Recovery) */}
+      {effectiveMode === 'recovery' ? (
+        <View
+          style={styles.recoveryLegendRow}
+          accessibilityLabel="Muscle recovery legend: Fresh, Recovering, Fatigued"
+        >
+          {(
+            [
+              { label: 'Fresh', color: tokens.color.recovery.freshFill, textColor: tokens.color.recovery.freshText },
+              { label: 'Recovering', color: tokens.color.recovery.recoveringFill, textColor: tokens.color.recovery.recoveringText },
+              { label: 'Fatigued', color: tokens.color.recovery.fatiguedFill, textColor: tokens.color.recovery.fatiguedText },
+            ] as const
+          ).map((item) => (
+            <View key={item.label} style={styles.recoveryLegendItem}>
+              <View style={[styles.recoverySwatch, { backgroundColor: item.color }]} />
+              <Text
+                style={[
+                  styles.legendLabel,
+                  {
+                    color: item.textColor,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {item.label}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : (
+        <View
+          style={styles.legendRow}
+          accessibilityLabel="Muscle volume intensity legend from 0 percent to 100 percent"
+        >
+          <Text
+            style={[
+              styles.legendLabel,
+              {
+                color: tokens.color.text.muted,
+                fontFamily: tokens.typography.family.mono,
+                fontWeight: tokens.typography.weight.regular,
+              },
+            ]}
+          >
+            0%
+          </Text>
+          <View style={styles.scaleTrack}>
+            {([0, 1, 2, 3, 4] as const).map((lvl) => (
+              <View
+                key={lvl}
+                style={[
+                  styles.scaleSegment,
+                  {
+                    backgroundColor: getAnatomyHeatColor(lvl, tokens),
+                  },
+                ]}
+              />
+            ))}
+          </View>
+          <Text
+            style={[
+              styles.legendLabel,
+              {
+                color: tokens.color.accent.ember,
+                fontFamily: tokens.typography.family.monoBold,
+                fontWeight: tokens.typography.weight.bold,
+              },
+            ]}
+          >
+            100%
+          </Text>
         </View>
       )}
-    </View>
+    </ForgedSurface>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderWidth: 1,
+  forgedCard: {
     padding: 16,
-    gap: 12,
+    gap: 14,
   },
-  headerRow: {
+  topHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 12,
+    minHeight: 44,
   },
-  headerText: {
+  headerTextCol: {
     flex: 1,
-    gap: 2,
+    gap: 3,
   },
-  title: {
-    fontWeight: '600',
+  kickerText: {
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 1.0,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
-  subtitle: {
-    fontSize: 12,
+  headlineValue: {
+    fontSize: 20,
+    lineHeight: 24,
+    letterSpacing: -0.3,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
-  sideToggle: {
-    width: 132,
-  },
-  figureWell: {
-    borderWidth: 1,
-    paddingVertical: 12,
+  flipBtn: {
+    height: 36,
+    paddingHorizontal: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 8,
+  flipBtnText: {
+    fontSize: 12.5,
+    includeFontPadding: false,
   },
-  gridCell: {
-    borderWidth: 1,
-    padding: 10,
-    gap: 6,
+  diagramBed: {
+    paddingVertical: 14,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  cellTop: {
+  dualRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'space-evenly',
+    gap: 8,
+  },
+  dualCol: {
+    alignItems: 'center',
     gap: 6,
   },
-  cellName: {
-    fontSize: 13,
-    fontWeight: '600',
-    flexShrink: 1,
+  sideCaption: {
+    fontSize: 10,
+    letterSpacing: 1.0,
+    includeFontPadding: false,
   },
-  cellCount: {
-    fontSize: 12,
-    fontWeight: '600',
+  figureTouchable: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  legendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 2,
+  },
+  legendLabel: {
+    fontSize: 10.5,
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
-  barTrack: {
-    height: 4,
-    overflow: 'hidden',
+  scaleTrack: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 4,
   },
-  barFill: {
-    height: 4,
+  scaleSegment: {
+    flex: 1,
+    height: 6,
+    borderRadius: 3,
+  },
+  headerControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  modePill: {
+    flexDirection: 'row',
+    padding: 3,
+    gap: 2,
+  },
+  modePillBtn: {
+    height: 30,
+    paddingHorizontal: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modePillText: {
+    fontSize: 11,
+    letterSpacing: 0.4,
+    includeFontPadding: false,
+  },
+  recoveryLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingHorizontal: 4,
+  },
+  recoveryLegendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  recoverySwatch: {
+    width: 10,
+    height: 10,
+    borderRadius: 3,
   },
 });

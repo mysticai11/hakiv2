@@ -1,58 +1,80 @@
 import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import type { CompositeScreenProps } from '@react-navigation/native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getExerciseById } from '../../src/domain/exercises/catalog';
-import { formatSetCount } from '../../src/domain/formatters';
+import { computeExercisePRRecords } from '../../src/domain/analytics';
+import { EXERCISE_CATALOG } from '../../src/domain/exercises/catalog';
+import { getLocalDateKey, getScheduledProgramDay } from '../../src/domain/program';
 import type { ProgramDay } from '../../src/domain/types';
-import type { MainTabParamList, RootStackParamList } from '../../src/navigation/types';
+import { haptics } from '../../src/native/haptics';
+import type { RootStackParamList } from '../../src/navigation/types';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
+import {
+  CalendarIcon,
+  ChevronRightIcon,
+  LayersIcon,
+  TrophyIcon,
+} from '../../src/ui/icons/HakiIcons';
 import { Button } from '../../src/ui/primitives/Button';
 import { ScreenStateFrame } from '../../src/ui/primitives/ChartLowData';
+import { ForgedSurface } from '../../src/ui/primitives/ForgedSurface';
 
-type Props = CompositeScreenProps<
-  BottomTabScreenProps<MainTabParamList, 'Train'>,
-  NativeStackScreenProps<RootStackParamList>
->;
-
-function getTodayDateKey(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-export function TrainScreen({ navigation }: Props): React.JSX.Element {
+/**
+ * HAKI 2026 Train Screen (`DESIGN_SYSTEM_2026.md` §5.3):
+ * - Zero duplicate Resume/Continue CTAs: when a session is active, show a single
+ *   `Resume <Workout>` primary CTA in the top Hero module, and on the matching template row
+ *   below show ONLY a quiet `ACTIVE` hairline badge (no duplicate Continue button).
+ * - Zero truncated utility pills: full-width `52 dp` borderless hairline-separated utility list
+ *   (`Weekly Split`, `Exercise Library`, `Personal Records`) with left monoline icons, live counts, and chevrons.
+ * - Zero leaked dev gallery buttons.
+ */
+export function TrainScreen(): React.JSX.Element {
   const tokens = useTheme();
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+
   const status = useActiveSessionStore((s) => s.status);
   const errorMessage = useActiveSessionStore((s) => s.errorMessage);
   const profile = useActiveSessionStore((s) => s.profile);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
-  const hydrate = useActiveSessionStore((s) => s.hydrate);
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
-  const startEmptySession = useActiveSessionStore((s) => s.startEmptySession);
 
-  const todayKey = useMemo(() => getTodayDateKey(), []);
+  const todayKey = useMemo(() => getLocalDateKey(), []);
   const program = profile?.program ?? null;
-  const days = program?.days ?? [];
+  const days = useMemo(() => program?.days ?? [], [program?.days]);
+
+  const nextScheduledDay = useMemo(
+    () => getScheduledProgramDay(program, todayKey) ?? days[0] ?? null,
+    [program, todayKey, days]
+  );
+
+  const exerciseCount = useMemo(
+    () => EXERCISE_CATALOG.length + (profile?.customExercises.length ?? 0),
+    [profile?.customExercises.length]
+  );
+
+  const prCount = useMemo(() => {
+    const workouts = profile?.workouts ?? [];
+    const customExercises = profile?.customExercises ?? [];
+    const uniqueIds = new Set<string>();
+    for (const w of workouts) {
+      for (const ex of w.exercises) {
+        if (ex.exerciseId) uniqueIds.add(ex.exerciseId);
+      }
+    }
+    let count = 0;
+    for (const id of uniqueIds) {
+      const rec = computeExercisePRRecords(workouts, id, customExercises);
+      if (rec.heaviest || rec.bestE1rm || rec.bestRepsBW) count += 1;
+    }
+    return count;
+  }, [profile?.workouts, profile?.customExercises]);
 
   const handleStartDay = async (day: ProgramDay): Promise<void> => {
-    if (activeSession && activeSession.programDayId === day.id) {
-      navigation.navigate('WorkoutLogger', { id: activeSession.id });
-      return;
-    }
-    const created = await startProgramDaySession(day, todayKey);
-    navigation.navigate('WorkoutLogger', { id: created.id });
-  };
-
-  const handleStartEmpty = async (): Promise<void> => {
-    const created = await startEmptySession('Custom Workout', todayKey);
-    navigation.navigate('WorkoutLogger', { id: created.id });
+    const session = await startProgramDaySession(day, todayKey);
+    navigation.navigate('WorkoutLogger', { id: session.id });
   };
 
   return (
@@ -61,63 +83,77 @@ export function TrainScreen({ navigation }: Props): React.JSX.Element {
       style={[styles.screen, { backgroundColor: tokens.color.bg.canvas }]}
     >
       <ScreenStateFrame
-        status={
-          status === 'loading'
-            ? 'loading'
-            : status === 'error'
-              ? 'error'
-              : !profile
-                ? 'empty'
-                : 'content'
-        }
+        status={status === 'loading' ? 'loading' : status === 'error' ? 'error' : 'content'}
         errorMessage={errorMessage ?? undefined}
-        onRetry={() => void hydrate()}
       >
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.header}>
+          {/* Screen Header */}
+          <View style={styles.headerBlock}>
             <Text
+              numberOfLines={1}
               style={[
-                styles.title,
+                styles.microCaps,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.heading,
+                },
+              ]}
+            >
+              {(program?.name ?? 'STRENGTH PROGRAM').toUpperCase()}
+            </Text>
+            <Text
+              accessibilityRole="header"
+              style={[
+                styles.screenTitle,
                 {
                   color: tokens.color.text.primary,
-                  fontSize: tokens.typography.size.h1,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.bold,
+                  fontSize: tokens.typography.size.screenTitle,
+                  lineHeight: tokens.typography.lineHeight.screenTitle,
                 },
               ]}
             >
               Train
             </Text>
-            <Text style={[styles.subtitle, { color: tokens.color.text.secondary }]}>
-              {program?.name ?? 'Program workouts'}
-            </Text>
           </View>
 
+          {/* Single Active-Session Hero Module (sole Resume CTA when active) */}
           {activeSession && (
-            <View
-              style={[
-                styles.card,
-                {
-                  backgroundColor: tokens.color.bg.card,
-                  borderColor: tokens.color.border.accent,
-                  borderRadius: tokens.radius.card,
-                },
-              ]}
+            <ForgedSurface
+              variant="surface1"
+              showcase
+              radius={tokens.radius.hero}
+              style={styles.heroCard}
             >
-              <View style={styles.rowBetween}>
-                <Text style={[styles.kicker, { color: tokens.color.accent.ember }]}>
-                  In progress
+              <View style={styles.heroMetaRow}>
+                <Text
+                  style={[
+                    styles.microCaps,
+                    {
+                      color: tokens.color.accent.ember,
+                      fontFamily: tokens.typography.family.monoBold,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {activeSession.isPaused ? 'SESSION PAUSED' : 'SESSION IN PROGRESS'}
                 </Text>
-                <LiveSessionClock />
+                <LiveSessionClock compact fontSize={12} />
               </View>
               <Text
                 numberOfLines={2}
                 style={[
-                  styles.dayTitle,
+                  styles.heroTitle,
                   {
                     color: tokens.color.text.primary,
-                    fontSize: tokens.typography.size.h3,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
+                    fontSize: tokens.typography.size.heroTitle,
+                    lineHeight: tokens.typography.lineHeight.heroTitle,
                   },
                 ]}
               >
@@ -127,145 +163,275 @@ export function TrainScreen({ navigation }: Props): React.JSX.Element {
                 label={`Resume ${activeSession.name}`}
                 tier="primary"
                 fullWidth
-                onPress={() =>
-                  navigation.navigate('WorkoutLogger', { id: activeSession.id })
-                }
+                onPress={() => navigation.navigate('WorkoutLogger', { id: activeSession.id })}
               />
-            </View>
+            </ForgedSurface>
           )}
 
-          {days.map((day, idx) => {
-            const totalSets = day.lifts.reduce((sum, l) => sum + (l.sets || 3), 0);
-            const isPrimaryChoice = !activeSession && idx === 0;
-            const isCurrentActive = activeSession?.programDayId === day.id;
-
-            return (
-              <View
-                key={day.id}
+          {/* Borderless Hairline-Separated Workout Templates */}
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeader}>
+              <Text
                 style={[
-                  styles.card,
+                  styles.microCaps,
                   {
-                    backgroundColor: tokens.color.bg.card,
-                    borderColor: tokens.color.border.hairline,
-                    borderRadius: tokens.radius.card,
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.heading,
                   },
                 ]}
               >
-                <View style={styles.rowBetween}>
-                  <Text
-                    numberOfLines={2}
-                    style={[
-                      styles.dayTitle,
-                      {
-                        color: tokens.color.text.primary,
-                        fontSize: tokens.typography.size.h3,
-                      },
-                    ]}
-                  >
-                    {day.title}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.metaMono,
-                      {
-                        color: tokens.color.text.muted,
-                        fontFamily: tokens.typography.family.mono,
-                      },
-                    ]}
-                  >
-                    {day.lifts.length} lifts · {formatSetCount(totalSets)}
-                  </Text>
-                </View>
-
-                <View style={styles.liftList}>
-                  {day.lifts.map((lift) => {
-                    const cat = getExerciseById(
-                      lift.exerciseId,
-                      profile?.customExercises ?? []
-                    );
-                    return (
-                      <View key={lift.exerciseId} style={styles.liftRow}>
-                        <Text
-                          numberOfLines={2}
-                          style={[
-                            styles.liftName,
-                            { color: tokens.color.text.secondary },
-                          ]}
-                        >
-                          {cat?.name ?? lift.exerciseId}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.liftScheme,
-                            {
-                              color: tokens.color.text.muted,
-                              fontFamily: tokens.typography.family.mono,
-                            },
-                          ]}
-                        >
-                          {lift.sets}×{lift.repMin}–{lift.repMax}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
-
-                <Button
-                  label={isCurrentActive ? `Continue ${day.title}` : `Start ${day.title}`}
-                  tier={isPrimaryChoice ? 'primary' : 'secondary'}
-                  fullWidth
-                  onPress={() => void handleStartDay(day)}
-                />
-              </View>
-            );
-          })}
-
-          <View style={styles.extraActions}>
-            <Button
-              label="Start empty workout"
-              tier="secondary"
-              fullWidth
-              onPress={() => void handleStartEmpty()}
-            />
-
-            <View style={styles.quickLinksRow}>
-              <View style={styles.quickLinkSlot}>
-                <Button
-                  label="Weekly split"
-                  tier="secondary"
-                  compact
-                  fullWidth
-                  onPress={() => navigation.navigate('SplitManager')}
-                />
-              </View>
-              <View style={styles.quickLinkSlot}>
-                <Button
-                  label="Exercises"
-                  tier="secondary"
-                  compact
-                  fullWidth
-                  onPress={() => navigation.navigate('ExerciseLibrary')}
-                />
-              </View>
-              <View style={styles.quickLinkSlot}>
-                <Button
-                  label="PRs"
-                  tier="secondary"
-                  compact
-                  fullWidth
-                  onPress={() => navigation.navigate('PRsList')}
-                />
-              </View>
+                SPLIT TEMPLATES
+              </Text>
+              <Text
+                style={[
+                  styles.countMono,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                  },
+                ]}
+              >
+                {`${days.length} days`}
+              </Text>
             </View>
 
-            {__DEV__ && (
-              <Button
-                label="Open dev component gallery"
-                tier="tertiary"
-                fullWidth
-                onPress={() => navigation.navigate('ComponentGallery')}
-              />
-            )}
+            {days.map((day, idx) => {
+              const isActiveMatch =
+                Boolean(activeSession) &&
+                (activeSession?.programDayId === day.id ||
+                  activeSession?.name === day.title);
+              const isNext = !activeSession && nextScheduledDay?.id === day.id;
+              const totalSets = day.lifts.reduce((acc, lift) => acc + lift.sets, 0);
+
+              return (
+                <Pressable
+                  key={day.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    isActiveMatch
+                      ? `Open active ${day.title}`
+                      : `Start ${day.title}`
+                  }
+                  onPress={() => {
+                    if (isActiveMatch && activeSession) {
+                      haptics.lightTick();
+                      navigation.navigate('WorkoutLogger', { id: activeSession.id });
+                      return;
+                    }
+                    if (!activeSession) {
+                      void handleStartDay(day);
+                    }
+                  }}
+                  style={[
+                    styles.templateRow,
+                    idx > 0 && {
+                      borderTopWidth: tokens.touch.hairlineWidth,
+                      borderTopColor: tokens.color.border.hairline,
+                    },
+                  ]}
+                >
+                  <View style={styles.templateInfo}>
+                    <View style={styles.templateTitleRow}>
+                      <Text
+                        numberOfLines={2}
+                        style={[
+                          styles.templateTitle,
+                          {
+                            color: tokens.color.text.primary,
+                            fontFamily: tokens.typography.family.heading,
+                          },
+                        ]}
+                      >
+                        {day.title}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.templateMeta,
+                        {
+                          color: tokens.color.text.secondary,
+                          fontFamily: tokens.typography.family.mono,
+                        },
+                      ]}
+                    >
+                      {`${day.lifts.length} lifts · ${totalSets} sets`}
+                      {isNext ? ' · Next up' : ''}
+                    </Text>
+                  </View>
+
+                  {isActiveMatch ? (
+                    <View
+                      style={[
+                        styles.activeHairlineBadge,
+                        { borderColor: tokens.color.border.hairline },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.activeDot,
+                          { backgroundColor: tokens.color.accent.ember },
+                        ]}
+                      />
+                      <Text
+                        style={[
+                          styles.activeBadgeText,
+                          {
+                            color: tokens.color.text.secondary,
+                            fontFamily: tokens.typography.family.mono,
+                          },
+                        ]}
+                      >
+                        ACTIVE
+                      </Text>
+                    </View>
+                  ) : !activeSession ? (
+                    <Button
+                      label="Start"
+                      tier={isNext ? 'primary' : 'secondary'}
+                      compact
+                      onPress={() => void handleStartDay(day)}
+                    />
+                  ) : (
+                    <ChevronRightIcon size={18} color={tokens.color.text.muted} />
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Borderless Full-Width 52dp Utility List (Zero Truncated Pills) */}
+          <View style={styles.sectionBlock}>
+            <Text
+              style={[
+                styles.microCaps,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.heading,
+                },
+              ]}
+            >
+              TRAINING TOOLS
+            </Text>
+
+            <View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Weekly Split"
+                onPress={() => {
+                  haptics.lightTick();
+                  navigation.navigate('SplitManager');
+                }}
+                style={[
+                  styles.utilityRow,
+                  { borderTopColor: tokens.color.border.hairline },
+                ]}
+              >
+                <CalendarIcon size={20} color={tokens.color.text.secondary} />
+                <Text
+                  style={[
+                    styles.utilityLabel,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.body,
+                    },
+                  ]}
+                >
+                  Weekly Split
+                </Text>
+                <Text
+                  style={[
+                    styles.utilityCount,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.mono,
+                    },
+                  ]}
+                >
+                  {`${days.length}d`}
+                </Text>
+                <ChevronRightIcon size={16} color={tokens.color.text.muted} />
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Exercise Library"
+                onPress={() => {
+                  haptics.lightTick();
+                  navigation.navigate('ExerciseLibrary');
+                }}
+                style={[
+                  styles.utilityRow,
+                  { borderTopColor: tokens.color.border.hairline },
+                ]}
+              >
+                <LayersIcon size={20} color={tokens.color.text.secondary} />
+                <Text
+                  style={[
+                    styles.utilityLabel,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.body,
+                    },
+                  ]}
+                >
+                  Exercise Library
+                </Text>
+                <Text
+                  style={[
+                    styles.utilityCount,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.mono,
+                    },
+                  ]}
+                >
+                  {String(exerciseCount)}
+                </Text>
+                <ChevronRightIcon size={16} color={tokens.color.text.muted} />
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Personal Records"
+                onPress={() => {
+                  haptics.lightTick();
+                  navigation.navigate('PRsList');
+                }}
+                style={[
+                  styles.utilityRow,
+                  styles.utilityRowLast,
+                  {
+                    borderTopColor: tokens.color.border.hairline,
+                    borderBottomColor: tokens.color.border.hairline,
+                  },
+                ]}
+              >
+                <TrophyIcon size={20} color={tokens.color.text.secondary} />
+                <Text
+                  style={[
+                    styles.utilityLabel,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.body,
+                    },
+                  ]}
+                >
+                  Personal Records
+                </Text>
+                <Text
+                  style={[
+                    styles.utilityCount,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.mono,
+                    },
+                  ]}
+                >
+                  {String(prCount)}
+                </Text>
+                <ChevronRightIcon size={16} color={tokens.color.text.muted} />
+              </Pressable>
+            </View>
           </View>
         </ScrollView>
       </ScreenStateFrame>
@@ -277,73 +443,116 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
   },
-  content: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 28,
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 40,
+    gap: 28,
   },
-  header: {
-    gap: 4,
+  headerBlock: {
+    gap: 2,
   },
-  title: {
-    fontWeight: '700',
-    letterSpacing: -0.4,
+  microCaps: {
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 0.9,
+    includeFontPadding: false,
   },
-  subtitle: {
-    fontSize: 14,
+  screenTitle: {
+    letterSpacing: -0.5,
+    includeFontPadding: false,
   },
-  card: {
-    borderWidth: 1,
-    padding: 16,
+  heroCard: {
+    padding: 18,
     gap: 12,
   },
-  rowBetween: {
+  heroMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
   },
-  kicker: {
-    fontSize: 13,
-    fontWeight: '600',
+  heroTitle: {
+    letterSpacing: -0.3,
+    includeFontPadding: false,
   },
-  dayTitle: {
-    fontWeight: '700',
-    flex: 1,
-  },
-  metaMono: {
-    fontSize: 12,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  liftList: {
-    gap: 6,
-  },
-  liftRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
+  sectionBlock: {
     gap: 10,
   },
-  liftName: {
-    flex: 1,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  liftScheme: {
-    fontSize: 12,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  extraActions: {
-    gap: 8,
-    paddingTop: 4,
-  },
-  quickLinksRow: {
+  sectionHeader: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  countMono: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  templateRow: {
+    minHeight: 68,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    gap: 12,
+  },
+  templateInfo: {
+    flex: 1,
+    gap: 4,
+  },
+  templateTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
-  quickLinkSlot: {
+  templateTitle: {
+    fontSize: 17,
+    lineHeight: 22,
+    includeFontPadding: false,
+  },
+  templateMeta: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  activeHairlineBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 0.75,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  activeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  activeBadgeText: {
+    fontSize: 11,
+    letterSpacing: 0.6,
+    includeFontPadding: false,
+  },
+  utilityRow: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    borderTopWidth: 0.75,
+    paddingVertical: 12,
+  },
+  utilityRowLast: {
+    borderBottomWidth: 0.75,
+  },
+  utilityLabel: {
     flex: 1,
+    fontSize: 15,
+    includeFontPadding: false,
+  },
+  utilityCount: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
 });

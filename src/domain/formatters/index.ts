@@ -276,3 +276,67 @@ export function formatMuscleLabel(muscleId: MuscleId): string {
 export function formatMuscleList(muscles: readonly MuscleId[]): string[] {
   return muscles.map((m) => formatMuscleLabel(m));
 }
+
+export function formatLoadDelta(
+  deltaKg: number | null | undefined,
+  unit: WeightUnit = 'kg'
+): string {
+  if (deltaKg === null || deltaKg === undefined || !Number.isFinite(deltaKg) || deltaKg === 0) {
+    return EMPTY_METRIC;
+  }
+  const sign = deltaKg > 0 ? '+' : '−';
+  return `${sign}${formatLoadNumber(Math.abs(deltaKg), unit)} ${unit}`;
+}
+
+export function formatRepDelta(deltaReps: number): string {
+  const n = Math.round(Number.isFinite(deltaReps) ? deltaReps : 0);
+  if (n === 0) return EMPTY_METRIC;
+  const sign = n > 0 ? '+' : '−';
+  const abs = Math.abs(n);
+  return `${sign}${abs} ${abs === 1 ? 'rep' : 'reps'}`;
+}
+
+export function formatPrescriptionSummary(params: {
+  readonly status: 'progress_load' | 'progress_reps' | 'hold' | 'deload' | 'baseline';
+  readonly targetKg: number | null;
+  readonly targetReps: number;
+  readonly targetRir: number;
+  readonly isBodyweight: boolean;
+  readonly deltaLabel: string;
+  readonly isPlateau: boolean;
+  readonly unit: WeightUnit;
+}): string {
+  const { status, targetKg, targetReps, targetRir, isBodyweight, deltaLabel, isPlateau, unit } = params;
+
+  if (status === 'baseline') {
+    return 'BASELINE · Log working sets to unlock target';
+  }
+
+  const loadStr = isBodyweight
+    ? targetKg && targetKg > 0
+      ? `BW+${formatLoadNumber(targetKg, unit)} ${unit}`
+      : 'BW'
+    : targetKg && targetKg > 0
+      ? `${formatLoadNumber(targetKg, unit)} ${unit}`
+      : EMPTY_METRIC;
+
+  if (status === 'deload') {
+    return `DELOAD · ${loadStr} × ${targetReps} (${deltaLabel})`;
+  }
+
+  if (status === 'hold') {
+    if (isPlateau) {
+      return `PLATEAU · Hold ${loadStr} × ${targetReps} @ RIR ${targetRir}`;
+    }
+    return `HOLD · ${loadStr} × ${targetReps} @ RIR ${targetRir}`;
+  }
+
+  return `TARGET: ${loadStr} × ${targetReps} @ RIR ${targetRir} (${deltaLabel})`;
+}
+
+export function formatRecoveryHours(hoursRemaining: number): string {
+  const h = Math.max(0, Math.round(Number.isFinite(hoursRemaining) ? hoursRemaining : 0));
+  if (h <= 0) return 'Ready now';
+  return `~${h}h left`;
+}
+

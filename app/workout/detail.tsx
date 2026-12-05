@@ -9,7 +9,6 @@ import {
 } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   computeWorkoutVolumeKg,
@@ -34,18 +33,19 @@ import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { useKeypadStore } from '../../src/state/keypadStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
+import { ChevronLeftIcon } from '../../src/ui/icons/HakiIcons';
 import { CustomKeypad } from '../../src/ui/keypad/CustomKeypad';
 import { SharePosterSheet } from '../../src/ui/posters/SharePosterSheet';
 import { Button } from '../../src/ui/primitives/Button';
+import { PlatformKeyboardStickyView } from '../../src/ui/primitives/KeyboardShell';
 import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
 
 /**
- * Workout Detail Screen (Stage 5 M5.1):
- * - Read-only by default (date/time editing tucked behind `Edit` mode).
- * - Unified sentence-case tokens (`Working sets`, `Duration`, `Tonnage`).
- * - Hides empty `INFO` column whenever no set has RIR or notes.
- * - Isolates `Delete` behind explicit destructive confirmation away from `Repeat`.
- * - Shares `CustomKeypad` for exact load/rep edits and `KeyboardStickyView` for session notes.
+ * Borderless 2026 Workout Detail Screen:
+ * - Read-only by default (date/time/sets editing tucked behind `Edit` mode).
+ * - Recessed 3-column summary well, unboxed muscle metadata, borderless `bg.surface1`
+ *   exercise ledger panels with hairline set dividers (zero `borderCurve: 'continuous'`).
+ * - Web-safe `KeyboardStickyView` guard so preview never throws.
  */
 export function WorkoutDetailScreen(): React.JSX.Element {
   const tokens = useTheme();
@@ -96,7 +96,16 @@ export function WorkoutDetailScreen(): React.JSX.Element {
     return (
       <SafeAreaView style={[styles.safe, { backgroundColor: tokens.color.bg.canvas }]}>
         <View style={styles.emptyBox}>
-          <Text style={[styles.title, { color: tokens.color.text.primary }]}>
+          <Text
+            style={[
+              styles.title,
+              {
+                color: tokens.color.text.primary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.bold,
+              },
+            ]}
+          >
             Workout not found
           </Text>
           <Button label="Back to History" tier="secondary" onPress={() => navigation.goBack()} />
@@ -112,7 +121,7 @@ export function WorkoutDetailScreen(): React.JSX.Element {
   const hasAnyInfo = current.exercises.some(
     (ex) =>
       Boolean(ex.notes?.trim()) ||
-      ex.sets.some((s) => s.rir !== null && s.rir !== undefined)
+      ex.sets.some((s) => (s.rir !== null && s.rir !== undefined) || Boolean(s.isPR))
   );
 
   const handleEnterEdit = (): void => {
@@ -200,28 +209,64 @@ export function WorkoutDetailScreen(): React.JSX.Element {
     closeKeypad();
   };
 
+  const notesEditorNode = (
+    <TextInput
+      accessibilityLabel="Session notes"
+      multiline
+      numberOfLines={3}
+      placeholder="Add notes…"
+      placeholderTextColor={tokens.color.text.muted}
+      value={current.notes ?? ''}
+      onChangeText={(txt) =>
+        setDraft((prev) => (prev ? { ...prev, notes: txt } : prev))
+      }
+      style={[
+        styles.notesInput,
+        {
+          color: tokens.color.text.primary,
+          backgroundColor: tokens.color.bg.well,
+          borderRadius: tokens.radius.sm,
+          boxShadow: tokens.shadow.well,
+          fontFamily: tokens.typography.family.body,
+          fontWeight: tokens.typography.weight.regular,
+        },
+      ]}
+    />
+  );
+
   return (
     <SafeAreaView
       style={[styles.safe, { backgroundColor: tokens.color.bg.canvas }]}
       edges={['top', 'bottom']}
     >
-      {/* Top Bar */}
+      {/* Borderless Top Bar */}
       <View style={[styles.topBar, { borderBottomColor: tokens.color.border.hairline }]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Back"
-          hitSlop={10}
+          accessibilityLabel={isEditing ? 'Cancel editing' : 'Back'}
+          hitSlop={4}
           onPress={() => {
             if (isEditing) {
               handleCancelEdit();
             } else {
+              haptics.lightTick();
               navigation.goBack();
             }
           }}
           style={styles.backBtn}
         >
-          <Text style={[styles.backText, { color: tokens.color.text.primary }]}>
-            {isEditing ? 'Cancel' : '‹ Back'}
+          {!isEditing && <ChevronLeftIcon size={20} color={tokens.color.text.primary} />}
+          <Text
+            style={[
+              styles.backText,
+              {
+                color: tokens.color.text.primary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
+            {isEditing ? 'Cancel' : 'Back'}
           </Text>
         </Pressable>
 
@@ -251,7 +296,7 @@ export function WorkoutDetailScreen(): React.JSX.Element {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Title & Date (Date/Duration editable only behind Edit) */}
+        {/* Title & Date */}
         <View style={styles.heroBlock}>
           {isEditing ? (
             <TextInput
@@ -265,9 +310,10 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                 {
                   color: tokens.color.text.primary,
                   backgroundColor: tokens.color.bg.well,
-                  borderColor: tokens.color.border.strong,
                   borderRadius: tokens.radius.sm,
+                  boxShadow: tokens.shadow.well,
                   fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             />
@@ -278,8 +324,9 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                 styles.title,
                 {
                   color: tokens.color.text.primary,
-                  fontSize: tokens.typography.size.h1,
+                  fontSize: tokens.typography.size.h2,
                   fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -290,8 +337,17 @@ export function WorkoutDetailScreen(): React.JSX.Element {
           {isEditing ? (
             <View style={styles.editMetaRow}>
               <View style={styles.editMetaField}>
-                <Text style={[styles.fieldLabel, { color: tokens.color.text.muted }]}>
-                  Date (YYYY-MM-DD)
+                <Text
+                  style={[
+                    styles.fieldLabel,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
+                  DATE (YYYY-MM-DD)
                 </Text>
                 <TextInput
                   accessibilityLabel="Workout date"
@@ -304,16 +360,26 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                     {
                       color: tokens.color.text.primary,
                       backgroundColor: tokens.color.bg.well,
-                      borderColor: tokens.color.border.hairline,
                       borderRadius: tokens.radius.sm,
+                      boxShadow: tokens.shadow.well,
                       fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
                     },
                   ]}
                 />
               </View>
               <View style={styles.editMetaField}>
-                <Text style={[styles.fieldLabel, { color: tokens.color.text.muted }]}>
-                  Duration (min)
+                <Text
+                  style={[
+                    styles.fieldLabel,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
+                  DURATION (MIN)
                 </Text>
                 <TextInput
                   accessibilityLabel="Duration minutes"
@@ -323,7 +389,10 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                     const num = Number(txt.replace(/[^0-9]/g, ''));
                     setDraft((prev) =>
                       prev
-                        ? { ...prev, durationMinutes: Number.isFinite(num) ? Math.min(480, num) : 0 }
+                        ? {
+                            ...prev,
+                            durationMinutes: Number.isFinite(num) ? Math.min(480, num) : 0,
+                          }
                         : prev
                     );
                   }}
@@ -332,9 +401,10 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                     {
                       color: tokens.color.text.primary,
                       backgroundColor: tokens.color.bg.well,
-                      borderColor: tokens.color.border.hairline,
                       borderRadius: tokens.radius.sm,
+                      boxShadow: tokens.shadow.well,
                       fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
                     },
                   ]}
                 />
@@ -347,29 +417,40 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                 {
                   color: tokens.color.text.secondary,
                   fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             >
-              {formatDateShort(current.dateKey)}
+              {topMuscles.length > 0
+                ? `${formatDateShort(current.dateKey)} · ${topMuscles.map(formatMuscleLabel).join(' · ')}`
+                : formatDateShort(current.dateKey)}
             </Text>
           )}
         </View>
 
-        {/* Summary Strip */}
+        {/* Borderless Recessed Summary Strip */}
         <View
           style={[
             styles.summaryStrip,
             {
-              backgroundColor: tokens.color.bg.card,
-              borderColor: tokens.color.border.hairline,
+              backgroundColor: tokens.color.bg.well,
               borderRadius: tokens.radius.card,
-              borderCurve: 'continuous',
+              boxShadow: tokens.shadow.well,
             },
           ]}
         >
           <View style={styles.summaryCell}>
-            <Text style={[styles.summaryLabel, { color: tokens.color.text.muted }]}>
-              Working sets
+            <Text
+              style={[
+                styles.summaryLabel,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              WORKING SETS
             </Text>
             <Text
               style={[
@@ -377,6 +458,7 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                 {
                   color: tokens.color.text.primary,
                   fontFamily: tokens.typography.family.monoBold,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -385,13 +467,25 @@ export function WorkoutDetailScreen(): React.JSX.Element {
           </View>
           <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
           <View style={styles.summaryCell}>
-            <Text style={[styles.summaryLabel, { color: tokens.color.text.muted }]}>Duration</Text>
+            <Text
+              style={[
+                styles.summaryLabel,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              DURATION
+            </Text>
             <Text
               style={[
                 styles.summaryValue,
                 {
                   color: tokens.color.text.primary,
                   fontFamily: tokens.typography.family.monoBold,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -400,13 +494,25 @@ export function WorkoutDetailScreen(): React.JSX.Element {
           </View>
           <View style={[styles.divider, { backgroundColor: tokens.color.border.hairline }]} />
           <View style={styles.summaryCell}>
-            <Text style={[styles.summaryLabel, { color: tokens.color.text.muted }]}>Tonnage</Text>
+            <Text
+              style={[
+                styles.summaryLabel,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              TONNAGE
+            </Text>
             <Text
               style={[
                 styles.summaryValue,
                 {
                   color: tokens.color.text.primary,
                   fontFamily: tokens.typography.family.monoBold,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
@@ -415,86 +521,61 @@ export function WorkoutDetailScreen(): React.JSX.Element {
           </View>
         </View>
 
-        {/* Top Muscles */}
-        {topMuscles.length > 0 && (
-          <View style={styles.muscleRow}>
-            {topMuscles.map((m) => (
-              <View
-                key={m}
-                style={[
-                  styles.muscleChip,
-                  {
-                    backgroundColor: tokens.color.bg.card,
-                    borderColor: tokens.color.border.hairline,
-                    borderRadius: tokens.radius.sm,
-                  },
-                ]}
-              >
-                <Text style={[styles.muscleText, { color: tokens.color.text.secondary }]}>
-                  {formatMuscleLabel(m)}
-                </Text>
-              </View>
-            ))}
-          </View>
-        )}
-
-        {/* Session Notes (read-only if present, editable in Edit mode) */}
+        {/* Session Notes */}
         {(isEditing || Boolean(current.notes?.trim())) && (
           <View
             style={[
               styles.cardBox,
               {
-                backgroundColor: tokens.color.bg.card,
-                borderColor: tokens.color.border.hairline,
+                backgroundColor: tokens.color.bg.surface1,
                 borderRadius: tokens.radius.card,
+                boxShadow: tokens.shadow.surface,
               },
             ]}
           >
-            <Text style={[styles.fieldLabel, { color: tokens.color.text.muted }]}>
-              Session notes
+            <Text
+              style={[
+                styles.fieldLabel,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
+                },
+              ]}
+            >
+              SESSION NOTES
             </Text>
             {isEditing ? (
-              <KeyboardStickyView offset={{ closed: 0, opened: 12 }}>
-                <TextInput
-                  accessibilityLabel="Session notes"
-                  multiline
-                  numberOfLines={3}
-                  placeholder="Add notes…"
-                  placeholderTextColor={tokens.color.text.muted}
-                  value={current.notes ?? ''}
-                  onChangeText={(txt) =>
-                    setDraft((prev) => (prev ? { ...prev, notes: txt } : prev))
-                  }
-                  style={[
-                    styles.notesInput,
-                    {
-                      color: tokens.color.text.primary,
-                      backgroundColor: tokens.color.bg.well,
-                      borderColor: tokens.color.border.hairline,
-                      borderRadius: tokens.radius.sm,
-                    },
-                  ]}
-                />
-              </KeyboardStickyView>
+              <PlatformKeyboardStickyView offset={{ closed: 0, opened: 12 }}>
+                {notesEditorNode}
+              </PlatformKeyboardStickyView>
             ) : (
-              <Text style={[styles.notesRead, { color: tokens.color.text.primary }]}>
+              <Text
+                style={[
+                  styles.notesRead,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
                 {current.notes}
               </Text>
             )}
           </View>
         )}
 
-        {/* Exercise Breakdown */}
+        {/* Borderless Exercise Breakdown Panels */}
         {current.exercises.map((ex, exIdx) => (
           <View
             key={ex.id}
             style={[
               styles.cardBox,
               {
-                backgroundColor: tokens.color.bg.card,
-                borderColor: tokens.color.border.hairline,
+                backgroundColor: tokens.color.bg.surface1,
                 borderRadius: tokens.radius.card,
-                borderCurve: 'continuous',
+                boxShadow: tokens.shadow.surface,
               },
             ]}
           >
@@ -505,26 +586,72 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                 {
                   color: tokens.color.text.primary,
                   fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
               {ex.name}
             </Text>
 
-            {/* Table Header — hide INFO column when no set has RIR/notes */}
-            <View style={[styles.tableRow, { borderBottomColor: tokens.color.border.hairline }]}>
-              <Text style={[styles.colSet, styles.colHead, { color: tokens.color.text.muted }]}>
-                Set
+            <View
+              style={[
+                styles.tableRow,
+                styles.tableHeaderRow,
+                { borderBottomColor: tokens.color.border.hairline },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.colSet,
+                  styles.colHead,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                SET
               </Text>
-              <Text style={[styles.colLoad, styles.colHead, { color: tokens.color.text.muted }]}>
-                Load ({unit})
+              <Text
+                style={[
+                  styles.colLoad,
+                  styles.colHead,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                {unit.toUpperCase()}
               </Text>
-              <Text style={[styles.colReps, styles.colHead, { color: tokens.color.text.muted }]}>
-                Reps
+              <Text
+                style={[
+                  styles.colReps,
+                  styles.colHead,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                REPS
               </Text>
               {hasAnyInfo && (
-                <Text style={[styles.colInfo, styles.colHead, { color: tokens.color.text.muted }]}>
-                  Info
+                <Text
+                  style={[
+                    styles.colInfo,
+                    styles.colHead,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.mono,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
+                  INFO
                 </Text>
               )}
             </View>
@@ -569,6 +696,7 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                             ? tokens.color.text.muted
                             : tokens.color.text.secondary,
                         fontFamily: tokens.typography.family.mono,
+                        fontWeight: tokens.typography.weight.regular,
                       },
                     ]}
                   >
@@ -585,8 +713,8 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                         styles.editCell,
                         {
                           backgroundColor: tokens.color.bg.well,
-                          borderColor: tokens.color.border.strong,
                           borderRadius: tokens.radius.xs,
+                          boxShadow: tokens.shadow.well,
                         },
                       ]}
                     >
@@ -595,7 +723,8 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                           styles.monoVal,
                           {
                             color: tokens.color.text.primary,
-                            fontFamily: tokens.typography.family.mono,
+                            fontFamily: tokens.typography.family.monoBold,
+                            fontWeight: tokens.typography.weight.bold,
                           },
                         ]}
                       >
@@ -609,7 +738,8 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                         styles.monoVal,
                         {
                           color: tokens.color.text.primary,
-                          fontFamily: tokens.typography.family.mono,
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
                         },
                       ]}
                     >
@@ -627,8 +757,8 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                         styles.editCell,
                         {
                           backgroundColor: tokens.color.bg.well,
-                          borderColor: tokens.color.border.strong,
                           borderRadius: tokens.radius.xs,
+                          boxShadow: tokens.shadow.well,
                         },
                       ]}
                     >
@@ -637,7 +767,8 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                           styles.monoVal,
                           {
                             color: tokens.color.text.primary,
-                            fontFamily: tokens.typography.family.mono,
+                            fontFamily: tokens.typography.family.monoBold,
+                            fontWeight: tokens.typography.weight.bold,
                           },
                         ]}
                       >
@@ -651,7 +782,8 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                         styles.monoVal,
                         {
                           color: tokens.color.text.primary,
-                          fontFamily: tokens.typography.family.mono,
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
                         },
                       ]}
                     >
@@ -668,7 +800,12 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                           color: s.isPR
                             ? tokens.color.accent.ember
                             : tokens.color.text.secondary,
-                          fontFamily: tokens.typography.family.mono,
+                          fontFamily: s.isPR
+                            ? tokens.typography.family.monoBold
+                            : tokens.typography.family.mono,
+                          fontWeight: s.isPR
+                            ? tokens.typography.weight.bold
+                            : tokens.typography.weight.regular,
                         },
                       ]}
                     >
@@ -681,7 +818,7 @@ export function WorkoutDetailScreen(): React.JSX.Element {
           </View>
         ))}
 
-        {/* Primary Repeat Action (isolated from Destructive Delete below) */}
+        {/* Repeat & Isolated Destructive Delete */}
         {!isEditing && (
           <View style={styles.actionsSection}>
             <Button
@@ -703,7 +840,6 @@ export function WorkoutDetailScreen(): React.JSX.Element {
         )}
       </ScrollView>
 
-      {/* Shared CustomKeypad when editing sets */}
       <CustomKeypad
         draft={keypadDraft}
         unit={unit}
@@ -711,14 +847,13 @@ export function WorkoutDetailScreen(): React.JSX.Element {
         isSetAlreadyLogged
         onDigit={pressDigit}
         onBackspace={keypadBackspace}
-        onStep={(dir) => keypadStep(dir, weightStep)}
+        onStep={(dir, overrideStep) => keypadStep(dir, overrideStep ?? weightStep)}
         onSwitchField={switchKeypadField}
         onSelectRir={setKeypadRir}
         onLogSet={handleKeypadSaveSet}
         onDismiss={closeKeypad}
       />
 
-      {/* Explicit Destructive Confirmation Sheet */}
       <SheetScaffold
         visible={deleteConfirmVisible}
         title="Delete workout?"
@@ -741,12 +876,20 @@ export function WorkoutDetailScreen(): React.JSX.Element {
           </View>
         }
       >
-        <Text style={[styles.notesRead, { color: tokens.color.text.secondary }]}>
+        <Text
+          style={[
+            styles.notesRead,
+            {
+              color: tokens.color.text.secondary,
+              fontFamily: tokens.typography.family.body,
+              fontWeight: tokens.typography.weight.regular,
+            },
+          ]}
+        >
           Removing this session updates your monthly totals, weekly muscle counts, and exercise history permanently.
         </Text>
       </SheetScaffold>
 
-      {/* Offscreen Skia Share Poster Sheet */}
       <SharePosterSheet
         visible={shareVisible}
         workout={current}
@@ -767,18 +910,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: {
-    minHeight: 40,
-    justifyContent: 'center',
-    paddingEnd: 12,
+    minHeight: 48,
+    minWidth: 72,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   backText: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: 15,
   },
   topActions: {
     flexDirection: 'row',
@@ -794,17 +938,15 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   title: {
-    fontWeight: '700',
+    letterSpacing: -0.4,
   },
   titleInput: {
     fontSize: 20,
-    fontWeight: '700',
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
   dateLine: {
-    fontSize: 13,
+    fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
   editMetaRow: {
@@ -816,20 +958,18 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   fieldLabel: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 10,
+    letterSpacing: 0.9,
   },
   metaInput: {
-    minHeight: 44,
-    borderWidth: 1,
-    paddingHorizontal: 10,
+    minHeight: 46,
+    paddingHorizontal: 12,
     fontSize: 14,
     fontVariant: ['tabular-nums'],
   },
   summaryStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
     paddingVertical: 14,
     paddingHorizontal: 8,
   },
@@ -839,41 +979,24 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   divider: {
-    width: 1,
+    width: StyleSheet.hairlineWidth,
     height: 28,
   },
   summaryLabel: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 10,
+    letterSpacing: 0.8,
   },
   summaryValue: {
     fontSize: 15,
-    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
-  muscleRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  muscleChip: {
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  muscleText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
   cardBox: {
-    borderWidth: 1,
-    padding: 14,
-    gap: 10,
+    padding: 16,
+    gap: 8,
   },
   notesInput: {
     minHeight: 72,
-    borderWidth: 1,
-    padding: 10,
+    padding: 12,
     fontSize: 14,
     textAlignVertical: 'top',
   },
@@ -883,18 +1006,21 @@ const styles = StyleSheet.create({
   },
   exTitle: {
     fontSize: 16,
-    fontWeight: '700',
     lineHeight: 22,
+  },
+  tableHeaderRow: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingBottom: 6,
   },
   tableRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 9,
     gap: 8,
   },
   colHead: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 10,
+    letterSpacing: 0.8,
   },
   colSet: {
     width: 34,
@@ -911,15 +1037,13 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   editCell: {
-    borderWidth: 1,
-    minHeight: 38,
+    minHeight: 40,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 8,
   },
   monoVal: {
     fontSize: 14,
-    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   actionsSection: {
@@ -927,7 +1051,7 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   dangerZone: {
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 18,
   },
   sheetFooter: {

@@ -20,15 +20,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { registerOpenSheet, unregisterOpenSheet } from '../../navigation/sheetRegistry';
 import { useTheme } from '../../theme/ThemeProvider';
+import { XIcon } from '../icons/HakiIcons';
 import type { SheetScaffoldProps } from './SheetScaffold';
 
 const OFFSCREEN_Y = 560;
 const DISMISS_DISTANCE = 110;
 const DISMISS_VELOCITY = 850;
+const HIT_SLOP_48 = { top: 8, bottom: 8, left: 8, right: 8 } as const;
 
 /**
- * Web preview SheetScaffold (Metro resolves `.web.tsx` on web builds so `@lodev09/react-native-true-sheet`'s
- * native/Vaul web dialog peer dependency is never bundled into the web preview).
+ * Web preview SheetScaffold matching native 2026 TrueSheet visual tokens (`bg.surface1`,
+ * `24 dp` top corners, borderless Tier 2 shadow, monoline `XIcon`).
  */
 export function SheetScaffold({
   visible,
@@ -156,11 +158,9 @@ export function SheetScaffold({
           style={[
             styles.sheet,
             {
-              backgroundColor: tokens.color.bg.card,
-              borderColor: tokens.color.border.hairline,
+              backgroundColor: tokens.color.bg.surface1,
               borderTopLeftRadius: tokens.radius.sheet,
               borderTopRightRadius: tokens.radius.sheet,
-              borderCurve: 'continuous',
               boxShadow: tokens.shadow.sheet,
               paddingBottom: Math.max(insets.bottom, tokens.spacing.md),
             },
@@ -172,7 +172,7 @@ export function SheetScaffold({
               <View
                 style={[
                   styles.handleBar,
-                  { backgroundColor: tokens.color.border.strong },
+                  { backgroundColor: tokens.color.bg.well },
                 ]}
               />
               <View style={styles.headerRow}>
@@ -197,6 +197,7 @@ export function SheetScaffold({
                         {
                           color: tokens.color.text.secondary,
                           fontSize: tokens.typography.size.caption,
+                          fontFamily: tokens.typography.family.mono,
                         },
                       ]}
                     >
@@ -208,16 +209,16 @@ export function SheetScaffold({
                   accessibilityRole="button"
                   accessibilityLabel="Dismiss"
                   onPress={onClose}
-                  hitSlop={10}
+                  hitSlop={HIT_SLOP_48}
                   style={[
                     styles.closeBtn,
                     {
-                      backgroundColor: tokens.color.bg.well,
-                      borderColor: tokens.color.border.hairline,
+                      backgroundColor: tokens.color.bg.surface2,
+                      borderRadius: tokens.radius.md,
                     },
                   ]}
                 >
-                  <Text style={{ color: tokens.color.text.secondary, fontSize: 16 }}>✕</Text>
+                  <XIcon size={18} color={tokens.color.text.secondary} />
                 </Pressable>
               </View>
             </View>
@@ -239,7 +240,7 @@ export function SheetScaffold({
                 styles.footer,
                 {
                   borderTopColor: tokens.color.border.hairline,
-                  backgroundColor: tokens.color.bg.card,
+                  backgroundColor: tokens.color.bg.surface1,
                 },
               ]}
             >
@@ -259,22 +260,19 @@ const styles = StyleSheet.create({
   },
   sheet: {
     maxHeight: '88%',
-    borderTopWidth: 1,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
     overflow: 'hidden',
   },
   handleZone: {
     paddingTop: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 12,
+    paddingHorizontal: 20,
+    paddingBottom: 14,
   },
   handleBar: {
     width: 36,
     height: 4,
     borderRadius: 2,
     alignSelf: 'center',
-    marginBottom: 12,
+    marginBottom: 14,
   },
   headerRow: {
     flexDirection: 'row',
@@ -287,16 +285,15 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   title: {
-    fontWeight: '600',
+    includeFontPadding: false,
   },
   subtitle: {
-    fontWeight: '400',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   closeBtn: {
     width: 36,
     height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -305,12 +302,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   bodyContent: {
-    paddingHorizontal: 16,
-    gap: 12,
+    paddingHorizontal: 20,
+    gap: 14,
   },
   footer: {
-    borderTopWidth: 1,
-    paddingHorizontal: 16,
+    borderTopWidth: 0.75,
+    paddingHorizontal: 20,
     paddingTop: 12,
     gap: 8,
   },

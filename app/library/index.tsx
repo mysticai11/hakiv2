@@ -11,11 +11,12 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { computeExercisePRRecords } from '../../src/domain/analytics';
 import {
   CANONICAL_MUSCLE_ORDER,
   EXERCISE_CATALOG,
 } from '../../src/domain/exercises/catalog';
-import { formatMuscleLabel } from '../../src/domain/formatters';
+import { formatE1RM, formatMuscleLabel } from '../../src/domain/formatters';
 import type {
   CanonicalMuscleId,
   EquipmentType,
@@ -27,6 +28,11 @@ import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { ExerciseAnalyticsSheet } from '../../src/ui/analytics/ExerciseAnalyticsSheet';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  XIcon,
+} from '../../src/ui/icons/HakiIcons';
 import { Button } from '../../src/ui/primitives/Button';
 import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
 
@@ -39,10 +45,9 @@ const EQUIPMENT_OPTIONS: readonly EquipmentType[] = [
 ];
 
 /**
- * Exercise Library Screen (Stage 6 M6.3):
- * - High-speed `FlashList v2` across built-in + custom exercises.
- * - Unwrapped 1–2 line exercise names (zero truncated titles).
- * - Tap any exercise to inspect `ExerciseAnalyticsSheet`; create custom exercises inline.
+ * Borderless 2026 Exercise Library Screen:
+ * - Recessed search well + hairline-separated FlashList ledger (zero per-row card outlines).
+ * - Unwrapped 1–2 line exercise names + equipment metadata.
  */
 export function ExerciseLibraryScreen(): React.JSX.Element {
   const tokens = useTheme();
@@ -54,12 +59,12 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
 
   const [query, setQuery] = useState('');
   const [muscleFilter, setMuscleFilter] = useState<CanonicalMuscleId | 'all'>('all');
+  const [equipmentFilter, setEquipmentFilter] = useState<EquipmentType | 'all'>('all');
   const [analyticsTarget, setAnalyticsTarget] = useState<{
     readonly id: string;
     readonly name: string;
   } | null>(null);
 
-  // Create custom exercise modal
   const [createVisible, setCreateVisible] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customMuscle, setCustomMuscle] = useState<CanonicalMuscleId>('chest');
@@ -70,10 +75,30 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
     [profile?.customExercises]
   );
 
+  const bestE1rmByExercise = useMemo(() => {
+    const map = new Map<string, number>();
+    const workouts = profile?.workouts ?? [];
+    const custom = profile?.customExercises ?? [];
+    if (workouts.length === 0) return map;
+    const seen = new Set<string>();
+    for (const w of workouts) {
+      for (const ex of w.exercises) {
+        if (seen.has(ex.exerciseId)) continue;
+        seen.add(ex.exerciseId);
+        const rec = computeExercisePRRecords(workouts, ex.exerciseId, custom);
+        if (rec.bestE1rm) {
+          map.set(ex.exerciseId, rec.bestE1rm.e1rmKg);
+        }
+      }
+    }
+    return map;
+  }, [profile?.workouts, profile?.customExercises]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return allExercises.filter((ex) => {
       if (muscleFilter !== 'all' && ex.primaryMuscle !== muscleFilter) return false;
+      if (equipmentFilter !== 'all' && ex.equipment !== equipmentFilter) return false;
       if (!q) return true;
       return (
         ex.name.toLowerCase().includes(q) ||
@@ -81,7 +106,7 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
         ex.equipment.toLowerCase().includes(q)
       );
     });
-  }, [allExercises, query, muscleFilter]);
+  }, [allExercises, query, muscleFilter, equipmentFilter]);
 
   const handleCreateCustom = async (): Promise<void> => {
     const clean = customName.trim();
@@ -115,11 +140,26 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Back"
-          hitSlop={10}
-          onPress={() => navigation.goBack()}
+          hitSlop={4}
+          onPress={() => {
+            haptics.lightTick();
+            navigation.goBack();
+          }}
           style={styles.backBtn}
         >
-          <Text style={[styles.backText, { color: tokens.color.text.primary }]}>‹ Back</Text>
+          <ChevronLeftIcon size={20} color={tokens.color.text.primary} />
+          <Text
+            style={[
+              styles.backText,
+              {
+                color: tokens.color.text.primary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
+            Back
+          </Text>
         </Pressable>
         <Text
           accessibilityRole="header"
@@ -128,6 +168,7 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
             {
               color: tokens.color.text.primary,
               fontFamily: tokens.typography.family.heading,
+              fontWeight: tokens.typography.weight.bold,
             },
           ]}
         >
@@ -142,22 +183,46 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
       </View>
 
       <View style={styles.filterBlock}>
-        <TextInput
-          accessibilityLabel="Search exercises"
-          placeholder="Search exercises or equipment…"
-          placeholderTextColor={tokens.color.text.muted}
-          value={query}
-          onChangeText={setQuery}
+        <View
           style={[
-            styles.searchInput,
+            styles.searchWell,
             {
-              color: tokens.color.text.primary,
               backgroundColor: tokens.color.bg.well,
-              borderColor: tokens.color.border.hairline,
               borderRadius: tokens.radius.sm,
+              boxShadow: tokens.shadow.well,
             },
           ]}
-        />
+        >
+          <TextInput
+            accessibilityLabel="Search exercises"
+            placeholder="Search exercises or equipment…"
+            placeholderTextColor={tokens.color.text.muted}
+            value={query}
+            onChangeText={setQuery}
+            style={[
+              styles.searchInput,
+              {
+                color: tokens.color.text.primary,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
+              },
+            ]}
+          />
+          {query.length > 0 && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              hitSlop={6}
+              onPress={() => {
+                haptics.lightTick();
+                setQuery('');
+              }}
+              style={styles.clearBtn}
+            >
+              <XIcon size={16} color={tokens.color.text.muted} />
+            </Pressable>
+          )}
+        </View>
 
         <ScrollView
           horizontal
@@ -180,12 +245,10 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
                   styles.chip,
                   {
                     backgroundColor: selected
-                      ? tokens.color.control.selectedBg
-                      : tokens.color.control.secondaryBg,
-                    borderColor: selected
-                      ? tokens.color.control.selectedBorder
-                      : tokens.color.control.secondaryBorder,
+                      ? tokens.color.bg.surface2
+                      : tokens.color.bg.well,
                     borderRadius: tokens.radius.sm,
+                    boxShadow: selected ? tokens.shadow.surface : tokens.shadow.well,
                   },
                 ]}
               >
@@ -194,12 +257,68 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
                     styles.chipText,
                     {
                       color: selected
-                        ? tokens.color.control.selectedInk
-                        : tokens.color.control.secondaryInk,
+                        ? tokens.color.text.primary
+                        : tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: selected
+                        ? tokens.typography.weight.semibold
+                        : tokens.typography.weight.medium,
                     },
                   ]}
                 >
                   {m === 'all' ? 'All' : formatMuscleLabel(m)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+        >
+          {(['all', ...EQUIPMENT_OPTIONS] as const).map((eq) => {
+            const selected = equipmentFilter === eq;
+            const label =
+              eq === 'all' ? 'All gear' : eq.charAt(0).toUpperCase() + eq.slice(1);
+            return (
+              <Pressable
+                key={eq}
+                accessibilityRole="button"
+                accessibilityLabel={`Filter by equipment ${label}`}
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  haptics.lightTick();
+                  setEquipmentFilter(eq);
+                }}
+                style={[
+                  styles.equipChip,
+                  {
+                    backgroundColor: selected
+                      ? tokens.color.accent.emberTint
+                      : tokens.color.bg.well,
+                    borderRadius: tokens.radius.sm,
+                    boxShadow: selected ? undefined : tokens.shadow.well,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.equipChipText,
+                    {
+                      color: selected
+                        ? tokens.color.accent.ember
+                        : tokens.color.text.muted,
+                      fontFamily: selected
+                        ? tokens.typography.family.monoBold
+                        : tokens.typography.family.mono,
+                      fontWeight: selected
+                        ? tokens.typography.weight.bold
+                        : tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
+                  {label}
                 </Text>
               </Pressable>
             );
@@ -212,45 +331,83 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
           data={filtered}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`View analytics for ${item.name}`}
-              onPress={() => {
-                haptics.lightTick();
-                setAnalyticsTarget({ id: item.id, name: item.name });
-              }}
-              style={[
-                styles.rowCard,
-                {
-                  backgroundColor: tokens.color.bg.card,
-                  borderColor: tokens.color.border.hairline,
-                  borderRadius: tokens.radius.md,
-                },
-              ]}
-            >
-              <View style={styles.flexOne}>
-                <Text
-                  numberOfLines={2}
-                  style={[styles.exName, { color: tokens.color.text.primary }]}
-                >
-                  {item.name}
-                </Text>
-                <Text
-                  style={[
-                    styles.exMeta,
-                    {
-                      color: tokens.color.text.secondary,
-                      fontFamily: tokens.typography.family.mono,
-                    },
-                  ]}
-                >
-                  {`${formatMuscleLabel(item.primaryMuscle)} · ${item.equipment}${item.isCustom ? ' · Custom' : ''}`}
-                </Text>
-              </View>
-              <Text style={{ color: tokens.color.text.muted, fontSize: 16 }}>›</Text>
-            </Pressable>
-          )}
+          renderItem={({ item, index }) => {
+            const bestE1rmKg = bestE1rmByExercise.get(item.id);
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`View analytics for ${item.name}`}
+                onPress={() => {
+                  haptics.lightTick();
+                  setAnalyticsTarget({ id: item.id, name: item.name });
+                }}
+                style={({ pressed }) => [
+                  styles.rowItem,
+                  {
+                    backgroundColor: pressed ? tokens.color.bg.surface2 : 'transparent',
+                  },
+                  index > 0 && {
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: tokens.color.border.hairline,
+                  },
+                ]}
+              >
+                <View style={styles.flexOne}>
+                  <Text
+                    numberOfLines={2}
+                    style={[
+                      styles.exName,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.semibold,
+                      },
+                    ]}
+                  >
+                    {item.name}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.exMeta,
+                      {
+                        color: tokens.color.text.secondary,
+                        fontFamily: tokens.typography.family.mono,
+                        fontWeight: tokens.typography.weight.regular,
+                      },
+                    ]}
+                  >
+                    {`${formatMuscleLabel(item.primaryMuscle)} · ${item.equipment.toUpperCase()} · ${item.reps}${item.isCustom ? ' · CUSTOM' : ''}`}
+                  </Text>
+                </View>
+                {bestE1rmKg !== undefined && (
+                  <View
+                    style={[
+                      styles.e1rmBadge,
+                      {
+                        backgroundColor: tokens.color.bg.well,
+                        borderRadius: tokens.radius.xs,
+                        boxShadow: tokens.shadow.well,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.e1rmBadgeText,
+                        {
+                          color: tokens.color.accent.ember,
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
+                        },
+                      ]}
+                    >
+                      {formatE1RM(bestE1rmKg, unit)}
+                    </Text>
+                  </View>
+                )}
+                <ChevronRightIcon size={16} color={tokens.color.text.muted} />
+              </Pressable>
+            );
+          }}
         />
       </View>
 
@@ -280,7 +437,18 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
         }
       >
         <View style={styles.modalStack}>
-          <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>Name</Text>
+          <Text
+            style={[
+              styles.fieldLabel,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
+            Name
+          </Text>
           <TextInput
             accessibilityLabel="Custom exercise name"
             placeholder="e.g. Chest-Supported T-Bar Row"
@@ -288,17 +456,28 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
             value={customName}
             onChangeText={setCustomName}
             style={[
-              styles.searchInput,
+              styles.modalInput,
               {
                 color: tokens.color.text.primary,
                 backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.strong,
                 borderRadius: tokens.radius.sm,
+                boxShadow: tokens.shadow.well,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
               },
             ]}
           />
 
-          <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
+          <Text
+            style={[
+              styles.fieldLabel,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
             Primary muscle
           </Text>
           <View style={styles.wrapRow}>
@@ -309,21 +488,35 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
                   key={m}
                   accessibilityRole="button"
                   accessibilityLabel={`Select muscle ${m}`}
-                  onPress={() => setCustomMuscle(m)}
+                  onPress={() => {
+                    haptics.lightTick();
+                    setCustomMuscle(m);
+                  }}
                   style={[
                     styles.chip,
                     {
                       backgroundColor: selected
-                        ? tokens.color.control.selectedBg
-                        : tokens.color.control.secondaryBg,
-                      borderColor: selected
-                        ? tokens.color.control.selectedBorder
-                        : tokens.color.control.secondaryBorder,
+                        ? tokens.color.accent.emberTint
+                        : tokens.color.bg.well,
                       borderRadius: tokens.radius.sm,
+                      boxShadow: selected ? undefined : tokens.shadow.well,
                     },
                   ]}
                 >
-                  <Text style={[styles.chipText, { color: tokens.color.text.primary }]}>
+                  <Text
+                    style={[
+                      styles.chipText,
+                      {
+                        color: selected
+                          ? tokens.color.accent.ember
+                          : tokens.color.text.secondary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: selected
+                          ? tokens.typography.weight.semibold
+                          : tokens.typography.weight.medium,
+                      },
+                    ]}
+                  >
                     {formatMuscleLabel(m)}
                   </Text>
                 </Pressable>
@@ -331,7 +524,18 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
             })}
           </View>
 
-          <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>Equipment</Text>
+          <Text
+            style={[
+              styles.fieldLabel,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
+              },
+            ]}
+          >
+            Equipment
+          </Text>
           <View style={styles.wrapRow}>
             {EQUIPMENT_OPTIONS.map((eq) => {
               const selected = customEquipment === eq;
@@ -340,21 +544,37 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
                   key={eq}
                   accessibilityRole="button"
                   accessibilityLabel={`Select equipment ${eq}`}
-                  onPress={() => setCustomEquipment(eq)}
+                  onPress={() => {
+                    haptics.lightTick();
+                    setCustomEquipment(eq);
+                  }}
                   style={[
                     styles.chip,
                     {
                       backgroundColor: selected
-                        ? tokens.color.control.selectedBg
-                        : tokens.color.control.secondaryBg,
-                      borderColor: selected
-                        ? tokens.color.control.selectedBorder
-                        : tokens.color.control.secondaryBorder,
+                        ? tokens.color.accent.emberTint
+                        : tokens.color.bg.well,
                       borderRadius: tokens.radius.sm,
+                      boxShadow: selected ? undefined : tokens.shadow.well,
                     },
                   ]}
                 >
-                  <Text style={[styles.chipText, { color: tokens.color.text.primary }]}>{eq}</Text>
+                  <Text
+                    style={[
+                      styles.chipText,
+                      {
+                        color: selected
+                          ? tokens.color.accent.ember
+                          : tokens.color.text.secondary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: selected
+                          ? tokens.typography.weight.semibold
+                          : tokens.typography.weight.medium,
+                      },
+                    ]}
+                  >
+                    {eq}
+                  </Text>
                 </Pressable>
               );
             })}
@@ -376,21 +596,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backBtn: {
-    minHeight: 40,
-    justifyContent: 'center',
+    minHeight: 48,
+    minWidth: 72,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   backText: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: 15,
   },
   screenTitle: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 17,
   },
   filterBlock: {
     paddingHorizontal: 16,
@@ -398,10 +619,27 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     gap: 10,
   },
+  searchWell: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingStart: 14,
+    paddingEnd: 6,
+  },
   searchInput: {
-    minHeight: 46,
-    borderWidth: 1,
-    paddingHorizontal: 12,
+    flex: 1,
+    minHeight: 48,
+    fontSize: 15,
+  },
+  clearBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalInput: {
+    minHeight: 48,
+    paddingHorizontal: 14,
     fontSize: 15,
   },
   chipRow: {
@@ -414,44 +652,56 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   chip: {
-    minHeight: 36,
+    minHeight: 40,
     paddingHorizontal: 12,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   chipText: {
     fontSize: 12,
-    fontWeight: '600',
+  },
+  equipChip: {
+    minHeight: 34,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  equipChipText: {
+    fontSize: 11,
   },
   listContent: {
     paddingHorizontal: 16,
     paddingBottom: 48,
   },
-  rowCard: {
+  rowItem: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 8,
+    paddingVertical: 13,
+    minHeight: 56,
     gap: 10,
   },
   exName: {
     fontSize: 15,
-    fontWeight: '600',
     lineHeight: 20,
   },
   exMeta: {
-    fontSize: 12,
-    marginTop: 2,
+    fontSize: 11,
+    marginTop: 3,
+    letterSpacing: 0.4,
+  },
+  e1rmBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  e1rmBadgeText: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
   },
   modalStack: {
     gap: 10,
   },
   fieldLabel: {
     fontSize: 13,
-    fontWeight: '600',
   },
 });

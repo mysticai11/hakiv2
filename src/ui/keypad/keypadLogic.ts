@@ -155,6 +155,24 @@ export function switchKeypadField(state: KeypadDraftState, field: KeypadField): 
   };
 }
 
+export function applyKeypadCopyPrev(
+  state: KeypadDraftState,
+  prevWeightKg: number | null,
+  prevReps: number | null,
+  unit: WeightUnit
+): KeypadDraftState {
+  const hasPrevWeight = prevWeightKg !== null && prevWeightKg > 0;
+  const hasPrevReps = prevReps !== null && prevReps > 0;
+  return {
+    ...state,
+    weightText: hasPrevWeight ? formatLoadNumber(prevWeightKg, unit) : state.weightText,
+    repsText: hasPrevReps ? String(prevReps) : state.repsText,
+    freshWeight: true,
+    freshReps: true,
+    validationBanner: null,
+  };
+}
+
 export function parseKeypadCommitValues(
   state: KeypadDraftState,
   unit: WeightUnit

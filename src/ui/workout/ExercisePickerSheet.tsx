@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput } from 'react-native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { EXERCISE_CATALOG } from '../../domain/exercises/catalog';
 import { formatMuscleLabel } from '../../domain/formatters';
 import type { ExerciseDefinition } from '../../domain/types';
 import { haptics } from '../../native/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
+import { PlatformKeyboardAwareScrollView } from '../primitives/KeyboardShell';
 import { SheetScaffold } from '../primitives/SheetScaffold';
 
 export interface ExercisePickerSheetProps {
@@ -45,7 +45,7 @@ export function ExercisePickerSheet({
 
   return (
     <SheetScaffold visible={visible} title={title} onClose={onClose}>
-      <KeyboardAwareScrollView
+      <PlatformKeyboardAwareScrollView
         bottomOffset={24}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.stack}
@@ -61,13 +61,15 @@ export function ExercisePickerSheet({
             {
               color: tokens.color.text.primary,
               backgroundColor: tokens.color.bg.well,
-              borderColor: tokens.color.border.strong,
               borderRadius: tokens.radius.sm,
+              boxShadow: tokens.shadow.well,
+              fontFamily: tokens.typography.family.body,
+              fontWeight: tokens.typography.weight.regular,
             },
           ]}
         />
 
-        {items.slice(0, 40).map((ex) => (
+        {items.slice(0, 40).map((ex, idx) => (
           <Pressable
             key={ex.id}
             accessibilityRole="button"
@@ -78,18 +80,27 @@ export function ExercisePickerSheet({
               setQuery('');
               onClose();
             }}
-            style={[
+            style={({ pressed }) => [
               styles.row,
               {
-                backgroundColor: tokens.color.bg.well,
-                borderColor: tokens.color.border.hairline,
-                borderRadius: tokens.radius.sm,
+                backgroundColor: pressed ? tokens.color.bg.surface2 : 'transparent',
+              },
+              idx > 0 && {
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: tokens.color.border.hairline,
               },
             ]}
           >
             <Text
               numberOfLines={2}
-              style={[styles.name, { color: tokens.color.text.primary }]}
+              style={[
+                styles.name,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
             >
               {ex.name}
             </Text>
@@ -99,41 +110,41 @@ export function ExercisePickerSheet({
                 {
                   color: tokens.color.text.secondary,
                   fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             >
-              {`${formatMuscleLabel(ex.primaryMuscle)} · ${ex.equipment}`}
+              {`${formatMuscleLabel(ex.primaryMuscle)} · ${ex.equipment.toUpperCase()}`}
             </Text>
           </Pressable>
         ))}
-      </KeyboardAwareScrollView>
+      </PlatformKeyboardAwareScrollView>
     </SheetScaffold>
   );
 }
 
 const styles = StyleSheet.create({
   stack: {
-    gap: 8,
+    gap: 2,
   },
   input: {
-    minHeight: 46,
-    borderWidth: 1,
-    paddingHorizontal: 12,
+    minHeight: 48,
+    paddingHorizontal: 14,
     fontSize: 15,
-    marginBottom: 4,
+    marginBottom: 8,
   },
   row: {
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 4,
+    paddingVertical: 12,
+    minHeight: 54,
     gap: 2,
   },
   name: {
     fontSize: 15,
-    fontWeight: '600',
     lineHeight: 20,
   },
   meta: {
-    fontSize: 12,
+    fontSize: 11,
+    letterSpacing: 0.4,
   },
 });

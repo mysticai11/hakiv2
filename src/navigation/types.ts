@@ -1,4 +1,5 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
+import type { CanonicalMuscleId } from '../domain/types';
 
 export type HistorySubTab = 'workouts' | 'calendar' | 'stats';
 export type BodySubTab = 'weight' | 'measure';
@@ -6,7 +7,14 @@ export type BodySubTab = 'weight' | 'measure';
 export type MainTabParamList = {
   Today: undefined;
   Train: undefined;
-  History: { initialTab?: HistorySubTab; focusMuscles?: boolean } | undefined;
+  History:
+    | {
+        initialTab?: HistorySubTab;
+        focusMuscles?: boolean;
+        focusMuscle?: CanonicalMuscleId;
+        initialAtlasMode?: 'volume' | 'recovery';
+      }
+    | undefined;
 };
 
 export type RootStackParamList = {

@@ -94,12 +94,30 @@ export function OnboardingFlow({
     >
       {step === 'identity' ? (
         <View style={styles.stack}>
-          <Text style={[styles.copy, { color: tokens.color.text.secondary }]}>
+          <Text
+            style={[
+              styles.copy,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
+              },
+            ]}
+          >
             Log exact loads, rest intervals, and progression offline on your phone.
           </Text>
 
           <View style={styles.fieldGroup}>
-            <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
+            <Text
+              style={[
+                styles.fieldLabel,
+                {
+                  color: tokens.color.text.secondary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
               Your name
             </Text>
             <TextInput
@@ -113,15 +131,26 @@ export function OnboardingFlow({
                 {
                   color: tokens.color.text.primary,
                   backgroundColor: tokens.color.bg.well,
-                  borderColor: tokens.color.border.strong,
                   borderRadius: tokens.radius.sm,
+                  boxShadow: tokens.shadow.well,
+                  fontFamily: tokens.typography.family.body,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             />
           </View>
 
           <View style={styles.fieldGroup}>
-            <Text style={[styles.fieldLabel, { color: tokens.color.text.secondary }]}>
+            <Text
+              style={[
+                styles.fieldLabel,
+                {
+                  color: tokens.color.text.secondary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
               Preferred weight unit
             </Text>
             <SegmentedControl<WeightUnit>
@@ -136,7 +165,16 @@ export function OnboardingFlow({
         </View>
       ) : (
         <View style={styles.stack}>
-          <Text style={[styles.copy, { color: tokens.color.text.secondary }]}>
+          <Text
+            style={[
+              styles.copy,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.regular,
+              },
+            ]}
+          >
             Ready out of the box with a balanced 3-day full-body split. You can customize any weekday or lift anytime.
           </Text>
 
@@ -147,8 +185,8 @@ export function OnboardingFlow({
                 styles.dayCard,
                 {
                   backgroundColor: tokens.color.bg.well,
-                  borderColor: tokens.color.border.hairline,
                   borderRadius: tokens.radius.md,
+                  boxShadow: tokens.shadow.well,
                 },
               ]}
             >
@@ -158,6 +196,7 @@ export function OnboardingFlow({
                   {
                     color: tokens.color.text.primary,
                     fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
@@ -169,6 +208,7 @@ export function OnboardingFlow({
                   {
                     color: tokens.color.text.secondary,
                     fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
                   },
                 ]}
               >
@@ -198,22 +238,18 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     fontSize: 13,
-    fontWeight: '600',
   },
   input: {
     minHeight: 48,
-    borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     fontSize: 16,
   },
   dayCard: {
-    borderWidth: 1,
     padding: 12,
     gap: 4,
   },
   dayTitle: {
     fontSize: 15,
-    fontWeight: '700',
   },
   dayMeta: {
     fontSize: 12,

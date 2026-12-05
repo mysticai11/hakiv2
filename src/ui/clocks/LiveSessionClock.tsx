@@ -6,91 +6,91 @@ import { useActiveSessionStore } from '../../state/activeSessionStore';
 import { useTheme } from '../../theme/ThemeProvider';
 
 export interface LiveSessionClockProps {
-  readonly showStatusDot?: boolean;
-  readonly fontSize?: number;
+  /** Compact inline variant (workout header, Hero meta line). */
   readonly compact?: boolean;
+  /** Recessed bottom-dock capsule variant (`14 sp` mono + `6 dp` pip / hollow paused ring). */
+  readonly variant?: 'inline' | 'capsule';
+  /** Optional override font size. */
+  readonly fontSize?: number;
 }
 
 /**
- * Isolated Leaf Elapsed Session Clock:
- * - Subscribes ONLY to persisted timestamps (`startedAtMs`, `isPaused`, `pausedAtMs`, `accumulatedPausedMs`).
- * - Re-syncs immediately on React Native `AppState` `'active'` transitions (never freezes at 00:08 / 00:11).
- * - Zero parent screen re-renders when ticking.
+ * Isolated Timestamp-Driven Session Clock (HAKI 2026):
+ * - Subscribes solely to `activeSession` timestamp fields + `AppState` foreground resync.
+ * - Live state: `6 dp` solid `accent.ember` LED pip.
+ * - Paused state: `6 dp` hollow `1.5 px` `accent.ember` ring (zero tacky halo/glow).
+ * - Never triggers parent screen re-renders on 1-second ticks.
  */
 export const LiveSessionClock = React.memo(function LiveSessionClock({
-  showStatusDot = true,
-  fontSize,
   compact = false,
+  variant = 'inline',
+  fontSize,
 }: LiveSessionClockProps): React.JSX.Element | null {
   const tokens = useTheme();
-  const startedAtMs = useActiveSessionStore((s) => s.activeSession?.startedAtMs ?? null);
-  const isPaused = useActiveSessionStore((s) => s.activeSession?.isPaused ?? false);
-  const pausedAtMs = useActiveSessionStore((s) => s.activeSession?.pausedAtMs ?? null);
-  const accumulatedPausedMs = useActiveSessionStore(
-    (s) => s.activeSession?.accumulatedPausedMs ?? 0
-  );
-
+  const activeSession = useActiveSessionStore((s) => s.activeSession);
   const [elapsedSec, setElapsedSec] = useState<number>(() =>
-    startedAtMs === null
-      ? 0
-      : computeSessionElapsedSeconds(
-          { startedAtMs, isPaused, pausedAtMs, accumulatedPausedMs },
-          Date.now()
-        )
+    activeSession ? computeSessionElapsedSeconds(activeSession, Date.now()) : 0
   );
 
   useEffect(() => {
-    if (startedAtMs === null) return undefined;
-
-    const sync = (): void => {
-      setElapsedSec(
-        computeSessionElapsedSeconds(
-          { startedAtMs, isPaused, pausedAtMs, accumulatedPausedMs },
-          Date.now()
-        )
-      );
-    };
-
-    sync();
-
-    const appStateSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') sync();
-    });
-
-    if (isPaused) {
-      return () => appStateSub.remove();
+    if (!activeSession) {
+      setElapsedSec(0);
+      return undefined;
     }
 
-    const interval = setInterval(sync, 1000);
+    const syncNow = (): void => {
+      setElapsedSec(computeSessionElapsedSeconds(activeSession, Date.now()));
+    };
+
+    syncNow();
+    if (activeSession.isPaused) return undefined;
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') syncNow();
+    });
+
+    const interval = setInterval(syncNow, 1000);
     return () => {
       clearInterval(interval);
       appStateSub.remove();
     };
-  }, [startedAtMs, isPaused, pausedAtMs, accumulatedPausedMs]);
+  }, [activeSession]);
 
-  if (startedAtMs === null) return null;
+  if (!activeSession) return null;
+
+  const isPaused = Boolean(activeSession.isPaused);
+  const resolvedSize =
+    fontSize ??
+    (variant === 'capsule'
+      ? 14
+      : compact
+        ? tokens.typography.size.caption
+        : tokens.typography.size.body);
 
   return (
     <View style={styles.row}>
-      {showStatusDot && (
-        <View
-          style={[
-            styles.dot,
-            {
-              backgroundColor: isPaused
-                ? tokens.color.accent.paused
-                : tokens.color.accent.live,
-            },
-          ]}
-        />
-      )}
+      <View
+        style={[
+          styles.pip,
+          isPaused
+            ? {
+                backgroundColor: 'transparent',
+                borderColor: tokens.color.accent.ember,
+                borderWidth: 1.5,
+              }
+            : {
+                backgroundColor: tokens.color.accent.ember,
+              },
+        ]}
+      />
       <Text
         numberOfLines={1}
+        maxFontSizeMultiplier={variant === 'capsule' ? 1.25 : undefined}
         style={[
-          styles.clockText,
+          styles.timeText,
           {
-            color: isPaused ? tokens.color.accent.paused : tokens.color.text.primary,
-            fontSize: fontSize ?? (compact ? tokens.typography.size.caption : tokens.typography.size.meta),
+            color: tokens.color.text.primary,
+            fontSize: resolvedSize,
             fontFamily: tokens.typography.family.mono,
           },
         ]}
@@ -107,13 +107,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+  pip: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
-  clockText: {
-    fontWeight: '700',
+  timeText: {
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
 });
