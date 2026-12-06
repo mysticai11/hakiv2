@@ -158,7 +158,7 @@ export default tseslint.config(
   },
   // Tests & scripts allow legacy-reference comparison for golden parity tests
   {
-    files: ['tests/**/*.ts', 'scripts/**/*.ts', 'scripts/**/*.mjs', 'app.config.ts'],
+    files: ['tests/**/*.ts', 'tests/**/*.tsx', 'scripts/**/*.ts', 'scripts/**/*.mjs', 'app.config.ts'],
     languageOptions: {
       globals: {
         process: 'readonly',

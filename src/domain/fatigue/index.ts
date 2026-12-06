@@ -10,6 +10,7 @@
 
 import { addDaysToDateKey, hasCompletedWorkingSets, isWorkingSet } from '../analytics';
 import { CANONICAL_MUSCLE_ORDER, getExerciseById } from '../exercises/catalog';
+import { parseDateKeyParts } from '../formatters';
 import { evaluateExerciseProgression } from '../progression';
 import type {
   CanonicalMuscleId,
@@ -246,7 +247,7 @@ export function computeWeightedWeeklyVolume(params: {
   return result;
 }
 
-function resolveWorkoutTimestampMs(workout: WorkoutRecord): number | null {
+function resolveWorkoutTimestampMs(workout: WorkoutRecord, nowMs: number): number | null {
   let maxSetMs = 0;
   for (const ex of workout.exercises) {
     for (const s of ex.sets) {
@@ -265,9 +266,18 @@ function resolveWorkoutTimestampMs(workout: WorkoutRecord): number | null {
     const parsed = Date.parse(workout.startTime);
     if (Number.isFinite(parsed)) return parsed;
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(workout.dateKey)) {
-    const parsed = Date.parse(`${workout.dateKey}T18:00:00Z`);
-    if (Number.isFinite(parsed)) return parsed;
+  const parts = parseDateKeyParts(workout.dateKey);
+  if (parts) {
+    // Anchoring date-only workouts at local noon avoids UTC midnight skew; clamping to
+    // nowMs on the current local calendar day ensures morning sessions are never in the future.
+    const localNoonMs = new Date(parts.year, parts.month - 1, parts.day, 12, 0, 0, 0).getTime();
+    if (!Number.isFinite(localNoonMs)) return null;
+    const nowDate = new Date(nowMs);
+    const isSameLocalDay =
+      parts.year === nowDate.getFullYear() &&
+      parts.month === nowDate.getMonth() + 1 &&
+      parts.day === nowDate.getDate();
+    return isSameLocalDay ? Math.min(nowMs, localNoonMs) : localNoonMs;
   }
   return null;
 }
@@ -294,7 +304,7 @@ export function computeAnatomy14Recovery(params: {
   const accumulators = {} as Record<
     FatigueRegionId,
     {
-      fatiguePct: number;
+      freshRetention: number;
       minHoursAgo: number | null;
       maxHoursRemaining: number;
       stimulusSets: number;
@@ -303,7 +313,7 @@ export function computeAnatomy14Recovery(params: {
 
   for (const regionId of FATIGUE_REGION_IDS) {
     accumulators[regionId] = {
-      fatiguePct: 0,
+      freshRetention: 1,
       minHoursAgo: null,
       maxHoursRemaining: 0,
       stimulusSets: 0,
@@ -312,7 +322,7 @@ export function computeAnatomy14Recovery(params: {
 
   for (const workout of workouts) {
     if (!hasCompletedWorkingSets(workout)) continue;
-    const workoutMs = resolveWorkoutTimestampMs(workout);
+    const workoutMs = resolveWorkoutTimestampMs(workout, nowMs);
     if (workoutMs === null) continue;
 
     const hoursAgo = (nowMs - workoutMs) / 3_600_000;
@@ -420,7 +430,10 @@ export function computeAnatomy14Recovery(params: {
           : 0;
 
       const acc = accumulators[regionId];
-      acc.fatiguePct = Math.min(100, acc.fatiguePct + remainingFatigue);
+      // Asymptotic multiplicative retention prevents same-day or double-session fatigue
+      // from saturating linearly to 0% freshness.
+      const hitFrac = Math.max(0, Math.min(0.95, remainingFatigue / 100));
+      acc.freshRetention *= 1 - 0.85 * hitFrac;
       acc.stimulusSets += regionSets;
       if (acc.minHoursAgo === null || hoursAgo < acc.minHoursAgo) {
         acc.minHoursAgo = hoursAgo;
@@ -434,7 +447,10 @@ export function computeAnatomy14Recovery(params: {
   const out = {} as Record<FatigueRegionId, RegionRecoveryState>;
   for (const regionId of FATIGUE_REGION_IDS) {
     const acc = accumulators[regionId];
-    const freshnessPct = Math.max(0, Math.min(100, Math.round(100 - acc.fatiguePct)));
+    const freshnessPct =
+      acc.freshRetention < 1
+        ? Math.max(10, Math.min(100, Math.round(acc.freshRetention * 100)))
+        : 100;
     const status = classifyRecoveryStatus(freshnessPct);
     const hoursRemaining =
       status === 'fresh' ? 0 : Math.max(1, Math.ceil(acc.maxHoursRemaining));

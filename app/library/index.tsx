@@ -11,7 +11,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { computeExercisePRRecords } from '../../src/domain/analytics';
+import { buildExerciseSummaryIndex } from '../../src/domain/analytics';
 import {
   CANONICAL_MUSCLE_ORDER,
   EXERCISE_CATALOG,
@@ -80,15 +80,10 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
     const workouts = profile?.workouts ?? [];
     const custom = profile?.customExercises ?? [];
     if (workouts.length === 0) return map;
-    const seen = new Set<string>();
-    for (const w of workouts) {
-      for (const ex of w.exercises) {
-        if (seen.has(ex.exerciseId)) continue;
-        seen.add(ex.exerciseId);
-        const rec = computeExercisePRRecords(workouts, ex.exerciseId, custom);
-        if (rec.bestE1rm) {
-          map.set(ex.exerciseId, rec.bestE1rm.e1rmKg);
-        }
+    const summaryIndex = buildExerciseSummaryIndex(workouts, custom);
+    for (const [key, entry] of summaryIndex.entries()) {
+      if (entry.bestE1rmKg !== null) {
+        map.set(key, entry.bestE1rmKg);
       }
     }
     return map;

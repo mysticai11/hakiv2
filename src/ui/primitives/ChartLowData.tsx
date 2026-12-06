@@ -45,22 +45,22 @@ export function ChartLowData({
 
   return (
     <View style={styles.root}>
-      {/* Micro-caps title + active date row */}
+      {/* Title + active date subtitle */}
       <View style={styles.titleRow}>
         <Text
           numberOfLines={1}
           style={[
-            styles.microCaps,
+            styles.titleText,
             {
               color: isScrubbing ? tokens.color.accent.ember : tokens.color.text.muted,
-              fontFamily: tokens.typography.family.monoBold,
+              fontFamily: tokens.typography.family.heading,
               fontWeight: tokens.typography.weight.bold,
             },
           ]}
         >
           {readoutDate
-            ? `${title.toUpperCase()} · ${readoutDate}`
-            : `${title.toUpperCase()}${isLowData ? ` · ${currentCount}/${minRequired}` : ''}`}
+            ? `${title} · ${readoutDate}`
+            : `${title}${isLowData ? ` · ${currentCount}/${minRequired}` : ''}`}
         </Text>
         {unitHint ? (
           <Text
@@ -68,8 +68,8 @@ export function ChartLowData({
               styles.unitHint,
               {
                 color: tokens.color.text.muted,
-                fontFamily: tokens.typography.family.mono,
-                fontWeight: tokens.typography.weight.regular,
+                fontFamily: tokens.typography.family.body,
+                fontWeight: tokens.typography.weight.medium,
               },
             ]}
           >
@@ -78,15 +78,17 @@ export function ChartLowData({
         ) : null}
       </View>
 
-      {/* Permanent 40 dp top readout strip (0 px vertical shift on scrub) */}
+      {/* Permanent 44 dp top readout strip (0 px vertical shift on scrub) */}
       <View style={styles.readoutStrip}>
         <Text
           numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
           style={[
             styles.readoutValue,
             {
               color: isScrubbing ? tokens.color.accent.ember : tokens.color.text.primary,
-              fontFamily: tokens.typography.family.monoBold,
+              fontFamily: tokens.typography.family.heading,
               fontWeight: tokens.typography.weight.bold,
               fontSize: tokens.typography.size.telemetry,
               lineHeight: tokens.typography.lineHeight.telemetry,
@@ -96,19 +98,33 @@ export function ChartLowData({
           {readoutValue ?? scrubReadout ?? '—'}
         </Text>
         {readoutBadge ? (
-          <Text
-            numberOfLines={1}
+          <View
             style={[
-              styles.readoutBadge,
+              styles.badgePill,
               {
-                color: tokens.color.accent.ember,
-                fontFamily: tokens.typography.family.monoBold,
-                fontWeight: tokens.typography.weight.bold,
+                backgroundColor: isScrubbing
+                  ? tokens.color.accent.ember
+                  : tokens.color.accent.emberTint,
+                borderRadius: tokens.radius.pill,
               },
             ]}
           >
-            {readoutBadge}
-          </Text>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.readoutBadge,
+                {
+                  color: isScrubbing
+                    ? tokens.color.accent.onEmber
+                    : tokens.color.accent.ember,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.bold,
+                },
+              ]}
+            >
+              {readoutBadge}
+            </Text>
+          </View>
         ) : null}
       </View>
 
@@ -315,10 +331,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  microCaps: {
-    fontSize: 11,
-    lineHeight: 14,
-    letterSpacing: 0.9,
+  titleText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12.5,
+    lineHeight: 16,
+    letterSpacing: 0.2,
     includeFontPadding: false,
   },
   unitHint: {
@@ -327,19 +345,28 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   readoutStrip: {
-    height: 40,
+    height: 44,
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
   },
   readoutValue: {
+    flex: 1,
+    minWidth: 0,
     letterSpacing: -0.5,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
+  badgePill: {
+    flexShrink: 0,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   readoutBadge: {
-    fontSize: 13,
+    fontSize: 12,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },

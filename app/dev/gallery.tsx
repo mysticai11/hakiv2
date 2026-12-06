@@ -3,16 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
-import { CustomKeypad } from '../../src/ui/keypad/CustomKeypad';
-import {
-  applyKeypadBackspace,
-  applyKeypadDigit,
-  applyKeypadStep,
-  createKeypadDraft,
-  switchKeypadField,
-  validateKeypadForLog,
-  type KeypadDraftState,
-} from '../../src/ui/keypad/keypadLogic';
+import { MuscleHeatmap } from '../../src/graphics/anatomy/MuscleHeatmap';
 import { Button } from '../../src/ui/primitives/Button';
 import { ChartLowData } from '../../src/ui/primitives/ChartLowData';
 import { HardwareToggle } from '../../src/ui/primitives/HardwareToggle';
@@ -35,7 +26,6 @@ export function ComponentGalleryScreen({
   const [tab, setTab] = useState<'week' | 'month' | 'all'>('week');
   const [toggleVal, setToggleVal] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [keypadDraft, setKeypadDraft] = useState<KeypadDraftState | null>(null);
 
   if (!__DEV__) {
     return (
@@ -148,24 +138,28 @@ export function ComponentGalleryScreen({
             fullWidth
             onPress={() => setSheetOpen(true)}
           />
-          <Button
-            label="Open CustomKeypad (1.25 step)"
-            tier="secondary"
-            fullWidth
-            onPress={() =>
-              setKeypadDraft(
-                createKeypadDraft({
-                  exerciseIndex: 0,
-                  setIndex: 0,
-                  field: 'weight',
-                  weightKg: 11.25,
-                  reps: 12,
-                  isBodyweight: false,
-                  unit: 'kg',
-                  rir: 1,
-                })
-              )
-            }
+        </View>
+
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: tokens.color.text.muted }]}>
+            Sample Anatomy Map (Preview Data Only)
+          </Text>
+          <MuscleHeatmap
+            title="Sample Weekly Volume Map"
+            subtitle="Preview specimen for visual sign-off"
+            muscleSets={{
+              chest: 12,
+              shoulders: 10,
+              triceps: 8,
+              back: 14,
+              biceps: 6,
+              quads: 12,
+              hamstrings: 8,
+              glutes: 8,
+              calves: 6,
+              core: 4,
+            }}
+            initialMode="volume"
           />
         </View>
       </ScrollView>
@@ -183,28 +177,6 @@ export function ComponentGalleryScreen({
           Drag down on the header handle with velocity or tap the scrim to dismiss smoothly.
         </Text>
       </SheetScaffold>
-
-      <CustomKeypad
-        draft={keypadDraft}
-        unit="kg"
-        stepValue={1.25}
-        isSetAlreadyLogged={false}
-        onDigit={(k) => setKeypadDraft((prev) => (prev ? applyKeypadDigit(prev, k) : null))}
-        onBackspace={(all) => setKeypadDraft((prev) => (prev ? applyKeypadBackspace(prev, all) : null))}
-        onStep={(dir) => setKeypadDraft((prev) => (prev ? applyKeypadStep(prev, dir, 1.25) : null))}
-        onSwitchField={(f) => setKeypadDraft((prev) => (prev ? switchKeypadField(prev, f) : null))}
-        onSelectRir={(r) => setKeypadDraft((prev) => (prev ? { ...prev, rir: r } : null))}
-        onLogSet={() => {
-          if (!keypadDraft) return;
-          const res = validateKeypadForLog(keypadDraft, 'kg');
-          if (!res.ok) {
-            setKeypadDraft(res.nextState);
-          } else {
-            setKeypadDraft(null);
-          }
-        }}
-        onDismiss={() => setKeypadDraft(null)}
-      />
     </SafeAreaView>
   );
 }

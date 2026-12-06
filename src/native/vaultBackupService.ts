@@ -1,19 +1,17 @@
 /**
- * Native Android SAF Auto-Backup & Keystore Passphrase Service
- *
- * Security & Retention Guardrails:
- * 1. Passphrase is stored EXCLUSIVELY in Android Keystore via `expo-secure-store`
- *    (NEVER in plaintext SQLite `app_settings`).
- * 2. Auto-backup stays disabled until BOTH a persisted SAF folder URI AND a Keystore
- *    passphrase are set.
- * 3. Filenames strictly follow `haki-auto-<timestamp>.haki` and retention pruning ONLY
- *    targets files matching `^haki-auto-.+\.haki$` beyond the 7 newest (manual exports
- *    and unrelated user files are NEVER touched).
+ * Native Android SAF Auto-Backup, Keystore Passphrase & Cross-Platform `.haki` Codec Bridge
  */
 
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { isWebCryptoSupported, webCryptoAdapter } from '../data/webCryptoAdapter';
+import {
+  decryptHakiVault,
+  encryptHakiVault,
+  HAKI_MIN_PASSPHRASE_LENGTH,
+} from '../domain/backup/hakiCodec';
+import type { ExportResult, ExportResultStatus } from './exportResult';
 
 export const AUTO_BACKUP_PREFIX = 'haki-auto-';
 export const AUTO_BACKUP_EXT = '.haki';
@@ -23,10 +21,12 @@ export const AUTO_BACKUP_REGEX = /^haki-auto-.+\.haki$/;
 const KEYSTORE_PASSPHRASE_KEY = 'haki_vault_auto_backup_passphrase_v1';
 
 export interface AutoBackupWriteResult {
-  readonly fileName: string;
-  readonly bytesWritten: number;
-  readonly retainedCount: number;
-  readonly prunedCount: number;
+  readonly status: ExportResultStatus;
+  readonly message: string;
+  readonly fileName?: string;
+  readonly bytesWritten?: number;
+  readonly retainedCount?: number;
+  readonly prunedCount?: number;
 }
 
 export interface AutoBackupConfigStatus {
@@ -34,6 +34,13 @@ export interface AutoBackupConfigStatus {
   readonly hasPassphrase: boolean;
   readonly isEnabled: boolean;
   readonly isNativeSupported: boolean;
+}
+
+interface NativeAutoBackupWriteResponse {
+  readonly fileName: string;
+  readonly bytesWritten: number;
+  readonly retainedCount: number;
+  readonly prunedCount: number;
 }
 
 interface HakiVaultBackupNativeModule {
@@ -47,7 +54,7 @@ interface HakiVaultBackupNativeModule {
     timestampSlug: string,
     createdAtIso: string,
     maxRetain: number
-  ): Promise<AutoBackupWriteResult>;
+  ): Promise<NativeAutoBackupWriteResponse>;
   encryptHakiString(
     vaultJson: string,
     passphrase: string,
@@ -59,7 +66,6 @@ interface HakiVaultBackupNativeModule {
 /**
  * Pure retention selector (100% unit-testable in Vitest, mirrors Kotlin module logic):
  * Selects ONLY files matching `^haki-auto-.+\.haki$` beyond the newest `maxRetain`.
- * Manual exports (`haki-manual-*.haki`, `backup.json`, photos, etc.) are NEVER pruned.
  */
 export function selectAutoBackupFilesToPrune(
   fileNames: readonly string[],
@@ -77,7 +83,6 @@ export function selectAutoBackupFilesToPrune(
     }
   }
 
-  // Lexicographic descending sort works cleanly on ISO-compact timestamps `YYYYMMDD-HHMMSS`
   const sortedDesc = autoFiles.slice().sort((a, b) => b.localeCompare(a));
   return {
     retained: sortedDesc.slice(0, keep),
@@ -122,22 +127,21 @@ function getNativeModule(): HakiVaultBackupNativeModule | null {
   }
 }
 
-// Memory-only fallback for non-native preview/tests (never written to SQLite!)
-let webEphemeralFolderUri: string | null = null;
-let webEphemeralPassphrase: string | null = null;
-
 export const vaultBackupService = {
   isNativeSupported(): boolean {
     return getNativeModule() !== null;
   },
 
+  canUseCrossPlatformCrypto(): boolean {
+    return getNativeModule() !== null || isWebCryptoSupported();
+  },
+
   async setPassphrase(passphrase: string): Promise<void> {
-    if (passphrase.trim().length < 4) {
-      throw new Error('Passphrase must be at least 4 characters.');
+    if (passphrase.trim().length < HAKI_MIN_PASSPHRASE_LENGTH) {
+      throw new Error(`Passphrase must be at least ${HAKI_MIN_PASSPHRASE_LENGTH} characters.`);
     }
     if (Platform.OS === 'web') {
-      webEphemeralPassphrase = passphrase;
-      return;
+      throw new Error('Hardware Keystore passphrase storage requires native Android.');
     }
     await SecureStore.setItemAsync(KEYSTORE_PASSPHRASE_KEY, passphrase, {
       keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
@@ -146,7 +150,7 @@ export const vaultBackupService = {
 
   async getPassphrase(): Promise<string | null> {
     if (Platform.OS === 'web') {
-      return webEphemeralPassphrase;
+      return null;
     }
     try {
       return await SecureStore.getItemAsync(KEYSTORE_PASSPHRASE_KEY);
@@ -156,10 +160,7 @@ export const vaultBackupService = {
   },
 
   async clearPassphrase(): Promise<void> {
-    if (Platform.OS === 'web') {
-      webEphemeralPassphrase = null;
-      return;
-    }
+    if (Platform.OS === 'web') return;
     try {
       await SecureStore.deleteItemAsync(KEYSTORE_PASSPHRASE_KEY);
     } catch {
@@ -170,24 +171,20 @@ export const vaultBackupService = {
   async pickFolder(): Promise<string | null> {
     const mod = getNativeModule();
     if (!mod) {
-      webEphemeralFolderUri = 'content://haki.preview/Documents/HAKI-Backups';
-      return webEphemeralFolderUri;
+      return null;
     }
     return mod.pickBackupFolder();
   },
 
   async getFolderUri(): Promise<string | null> {
     const mod = getNativeModule();
-    if (!mod) return webEphemeralFolderUri;
+    if (!mod) return null;
     return mod.getPersistedFolderUri();
   },
 
   async clearFolderUri(): Promise<void> {
     const mod = getNativeModule();
-    if (!mod) {
-      webEphemeralFolderUri = null;
-      return;
-    }
+    if (!mod) return;
     await mod.clearPersistedFolderUri();
   },
 
@@ -196,11 +193,11 @@ export const vaultBackupService = {
       this.getFolderUri(),
       this.getPassphrase(),
     ]);
-    const hasPassphrase = Boolean(passphrase && passphrase.length >= 4);
+    const hasPassphrase = Boolean(passphrase && passphrase.trim().length >= HAKI_MIN_PASSPHRASE_LENGTH);
     return {
       folderUri,
       hasPassphrase,
-      isEnabled: Boolean(folderUri && hasPassphrase),
+      isEnabled: Boolean(folderUri && hasPassphrase && this.isNativeSupported()),
       isNativeSupported: this.isNativeSupported(),
     };
   },
@@ -208,49 +205,128 @@ export const vaultBackupService = {
   async runAutoBackupIfConfigured(
     vaultJson: string,
     nowMs = Date.now()
-  ): Promise<AutoBackupWriteResult | null> {
-    const status = await this.getConfigStatus();
-    if (!status.isEnabled || !status.folderUri) return null;
-    const passphrase = await this.getPassphrase();
-    if (!passphrase) return null;
-
+  ): Promise<AutoBackupWriteResult> {
     const mod = getNativeModule();
-    const slug = formatAutoBackupTimestampSlug(nowMs);
-    const createdAtIso = new Date(nowMs).toISOString();
-
     if (!mod) {
-      // Web preview simulation (no plaintext written to SQLite)
       return {
-        fileName: `${AUTO_BACKUP_PREFIX}${slug}${AUTO_BACKUP_EXT}`,
-        bytesWritten: vaultJson.length,
-        retainedCount: 1,
-        prunedCount: 0,
+        status: 'unsupported',
+        message: 'SAF encrypted auto-backup is only supported on Android.',
       };
     }
 
-    return mod.writeEncryptedAutoBackup(
-      status.folderUri,
-      vaultJson,
-      passphrase,
-      slug,
-      createdAtIso,
-      AUTO_BACKUP_MAX_RETAIN
-    );
+    const status = await this.getConfigStatus();
+    if (!status.isEnabled || !status.folderUri) {
+      return {
+        status: 'cancelled',
+        message: 'Auto-backup folder or passphrase is not configured.',
+      };
+    }
+    const passphrase = await this.getPassphrase();
+    if (!passphrase) {
+      return {
+        status: 'cancelled',
+        message: 'Auto-backup passphrase unavailable.',
+      };
+    }
+
+    const slug = formatAutoBackupTimestampSlug(nowMs);
+    const createdAtIso = new Date(nowMs).toISOString();
+
+    try {
+      const nativeRes = await mod.writeEncryptedAutoBackup(
+        status.folderUri,
+        vaultJson,
+        passphrase,
+        slug,
+        createdAtIso,
+        AUTO_BACKUP_MAX_RETAIN
+      );
+      return {
+        status: 'written',
+        message: `Saved ${nativeRes.fileName}`,
+        fileName: nativeRes.fileName,
+        bytesWritten: nativeRes.bytesWritten,
+        retainedCount: nativeRes.retainedCount,
+        prunedCount: nativeRes.prunedCount,
+      };
+    } catch (err) {
+      return {
+        status: 'failed',
+        message: err instanceof Error ? err.message : 'Auto-backup failed.',
+      };
+    }
   },
 
   async encryptNative(
     vaultJson: string,
     passphrase: string,
     createdAtIso = new Date().toISOString()
-  ): Promise<string | null> {
+  ): Promise<ExportResult<string>> {
+    if (passphrase.trim().length < HAKI_MIN_PASSPHRASE_LENGTH) {
+      return {
+        status: 'failed',
+        message: `Passphrase must be at least ${HAKI_MIN_PASSPHRASE_LENGTH} characters.`,
+      };
+    }
+
     const mod = getNativeModule();
-    if (!mod) return null;
-    return mod.encryptHakiString(vaultJson, passphrase, createdAtIso);
+    if (mod) {
+      try {
+        const encrypted = await mod.encryptHakiString(vaultJson, passphrase, createdAtIso);
+        return {
+          status: 'written',
+          message: 'Encrypted .haki archive created.',
+          data: encrypted,
+        };
+      } catch (err) {
+        return {
+          status: 'failed',
+          message: err instanceof Error ? err.message : 'Native encryption failed.',
+        };
+      }
+    }
+
+    if (isWebCryptoSupported()) {
+      try {
+        const payload = JSON.parse(vaultJson) as Record<string, unknown>;
+        const container = await encryptHakiVault(payload, passphrase, webCryptoAdapter, {
+          createdAt: createdAtIso,
+          compress: true,
+        });
+        return {
+          status: 'written',
+          message: 'Encrypted .haki archive created.',
+          data: JSON.stringify(container, null, 2),
+        };
+      } catch (err) {
+        return {
+          status: 'failed',
+          message: err instanceof Error ? err.message : 'Web encryption failed.',
+        };
+      }
+    }
+
+    return {
+      status: 'unsupported',
+      message: 'Encrypted .haki export requires Android native crypto or WebCrypto.',
+    };
   },
 
-  async decryptNative(hakiJson: string, passphrase: string): Promise<string | null> {
+  async decryptHaki(hakiJson: string, passphrase: string): Promise<string> {
+    if (!passphrase || passphrase.trim().length === 0) {
+      throw new Error('Passphrase is required to unlock this .haki backup.');
+    }
+
     const mod = getNativeModule();
-    if (!mod) return null;
-    return mod.decryptHakiString(hakiJson, passphrase);
+    if (mod) {
+      return mod.decryptHakiString(hakiJson, passphrase);
+    }
+
+    if (isWebCryptoSupported()) {
+      const decrypted = await decryptHakiVault(hakiJson, passphrase, webCryptoAdapter);
+      return JSON.stringify(decrypted);
+    }
+
+    throw new Error('Crypto backend unavailable on this platform to unlock .haki files.');
   },
 };

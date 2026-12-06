@@ -158,12 +158,19 @@ function useSharePosterController(workout: WorkoutRecord): SharePosterController
         photoUri,
         action,
       });
-      haptics.workoutSaved();
-      if (action === 'save') {
-        setToastMsg(res.savedToGallery ? 'Saved to Gallery' : res.fallbackMessage ?? 'Poster ready');
-      } else if (res.fallbackMessage) {
-        setToastMsg(res.fallbackMessage);
+      if (res.status === 'written') {
+        haptics.workoutSaved();
+      } else {
+        haptics.destructiveConfirm();
       }
+      setToastMsg(
+        res.fallbackMessage ??
+          (res.status === 'written'
+            ? action === 'save'
+              ? 'Saved to Gallery.'
+              : 'Share sheet opened.'
+            : 'Unable to export poster.')
+      );
     } catch (err) {
       setToastMsg(err instanceof Error ? err.message : 'Unable to export poster.');
     } finally {
@@ -523,39 +530,76 @@ function SharePosterBody({
                       ]}
                     />
 
-                    {/* Top 3 Lifts — full-width stacked micro-rows (zero premature ellipsis) */}
-                    <View style={styles.storyLiftStack}>
-                      {model.rows.slice(0, 3).map((r) => (
-                        <View key={r.id} style={styles.storyLiftItem}>
-                          <Text
-                            numberOfLines={1}
-                            ellipsizeMode="tail"
-                            style={[
-                              styles.storyLiftName,
-                              {
-                                color: selfieTokens.inkPrimary,
-                                fontFamily: tokens.typography.family.heading,
-                                fontWeight: tokens.typography.weight.bold,
-                              },
-                            ]}
-                          >
-                            {r.name}
-                          </Text>
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.storyLiftSummary,
-                              {
-                                color: r.hasPR ? selfieTokens.accent : selfieTokens.inkMuted,
-                                fontFamily: tokens.typography.family.mono,
-                                fontWeight: tokens.typography.weight.regular,
-                              },
-                            ]}
-                          >
-                            {r.setsRepsSummary}
-                          </Text>
-                        </View>
-                      ))}
+                    {/* Up to 7 Lifts — 1-3 use stacked 2-line rows; 4-7 use compact 1-line ledger rows */}
+                    <View
+                      style={[
+                        styles.storyLiftStack,
+                        model.rows.length > 3 && styles.storyLiftStackCompact,
+                      ]}
+                    >
+                      {model.rows.slice(0, 7).map((r) =>
+                        model.rows.length > 3 ? (
+                          <View key={r.id} style={styles.storyLiftCompactRow}>
+                            <Text
+                              numberOfLines={1}
+                              ellipsizeMode="tail"
+                              style={[
+                                styles.storyLiftCompactName,
+                                {
+                                  color: selfieTokens.inkPrimary,
+                                  fontFamily: tokens.typography.family.heading,
+                                  fontWeight: tokens.typography.weight.semibold,
+                                },
+                              ]}
+                            >
+                              {r.name}
+                            </Text>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.storyLiftCompactSummary,
+                                {
+                                  color: r.hasPR ? selfieTokens.accent : selfieTokens.inkMuted,
+                                  fontFamily: tokens.typography.family.mono,
+                                  fontWeight: tokens.typography.weight.regular,
+                                },
+                              ]}
+                            >
+                              {r.setsRepsSummary}
+                            </Text>
+                          </View>
+                        ) : (
+                          <View key={r.id} style={styles.storyLiftItem}>
+                            <Text
+                              numberOfLines={1}
+                              ellipsizeMode="tail"
+                              style={[
+                                styles.storyLiftName,
+                                {
+                                  color: selfieTokens.inkPrimary,
+                                  fontFamily: tokens.typography.family.heading,
+                                  fontWeight: tokens.typography.weight.bold,
+                                },
+                              ]}
+                            >
+                              {r.name}
+                            </Text>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.storyLiftSummary,
+                                {
+                                  color: r.hasPR ? selfieTokens.accent : selfieTokens.inkMuted,
+                                  fontFamily: tokens.typography.family.mono,
+                                  fontWeight: tokens.typography.weight.regular,
+                                },
+                              ]}
+                            >
+                              {r.setsRepsSummary}
+                            </Text>
+                          </View>
+                        )
+                      )}
                       {model.overflowLabel && (
                         <Text
                           numberOfLines={1}
@@ -839,9 +883,9 @@ function SharePosterBody({
                 </View>
               </View>
 
-              {/* Single-Column Clean Session Log Table (up to 6 rows) */}
+              {/* Single-Column Clean Session Log Table (up to 7 rows) */}
               <View style={styles.specLogTable}>
-                {model.rows.slice(0, 6).map((r, idx) => (
+                {model.rows.slice(0, 7).map((r, idx) => (
                   <View
                     key={r.id}
                     style={[
@@ -1212,6 +1256,28 @@ const styles = StyleSheet.create({
   },
   storyLiftStack: {
     gap: 4,
+  },
+  storyLiftStackCompact: {
+    gap: 2,
+  },
+  storyLiftCompactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  storyLiftCompactName: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 7.5,
+    lineHeight: 10,
+    includeFontPadding: false,
+  },
+  storyLiftCompactSummary: {
+    fontSize: 7,
+    lineHeight: 10,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   storyLiftItem: {
     width: '100%',

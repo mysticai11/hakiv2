@@ -255,6 +255,7 @@ export interface VaultBundle {
   readonly theme: ThemeMode;
   readonly activeProfileId: string;
   readonly profiles: readonly UserProfile[];
+  readonly settings?: Readonly<Record<string, unknown>>;
 }
 
 export type RestoreMode = 'merge' | 'replace';

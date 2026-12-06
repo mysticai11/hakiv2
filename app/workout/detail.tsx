@@ -24,21 +24,77 @@ import {
   formatMuscleLabel,
   formatSetCount,
   formatTonnage,
+  kgToUnit,
+  unitToKg,
 } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
 import type { WorkoutRecord } from '../../src/domain/types';
 import { haptics } from '../../src/native/haptics';
 import type { RootStackParamList } from '../../src/navigation/types';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
-import { useKeypadStore } from '../../src/state/keypadStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { ChevronLeftIcon } from '../../src/ui/icons/HakiIcons';
-import { CustomKeypad } from '../../src/ui/keypad/CustomKeypad';
 import { SharePosterSheet } from '../../src/ui/posters/SharePosterSheet';
 import { Button } from '../../src/ui/primitives/Button';
 import { PlatformKeyboardStickyView } from '../../src/ui/primitives/KeyboardShell';
 import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
+
+function DetailInlineNumberInput({
+  value,
+  accessibilityLabel,
+  inputMode,
+  textColor,
+  textStyle,
+  containerStyle,
+  onCommit,
+}: {
+  readonly value: string;
+  readonly accessibilityLabel: string;
+  readonly inputMode: 'decimal' | 'numeric';
+  readonly textColor: string;
+  readonly textStyle: object;
+  readonly containerStyle: object;
+  readonly onCommit: (raw: string) => void;
+}): React.JSX.Element {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+
+  useEffect(() => {
+    if (!editing) setDraft(value);
+  }, [value, editing]);
+
+  return (
+    <View style={containerStyle}>
+      <TextInput
+        accessibilityRole="text"
+        accessibilityLabel={accessibilityLabel}
+        inputMode={inputMode}
+        keyboardType={inputMode === 'decimal' ? 'decimal-pad' : 'number-pad'}
+        selectTextOnFocus
+        maxLength={7}
+        value={editing ? draft : value}
+        onFocus={() => {
+          setEditing(true);
+          setDraft(value === EMPTY_METRIC ? '' : value);
+          haptics.keyTap();
+        }}
+        onChangeText={(txt) => {
+          setDraft(txt);
+          const trimmed = txt.trim();
+          if (trimmed.length > 0 && !trimmed.endsWith('.') && Number.isFinite(Number(trimmed))) {
+            onCommit(txt);
+          }
+        }}
+        onEndEditing={(e) => {
+          setEditing(false);
+          onCommit(e.nativeEvent.text);
+        }}
+        style={[textStyle, { color: textColor, textAlign: 'center', width: '100%' }]}
+      />
+    </View>
+  );
+}
 
 /**
  * Borderless 2026 Workout Detail Screen:
@@ -57,18 +113,6 @@ export function WorkoutDetailScreen(): React.JSX.Element {
   const deleteWorkoutRecord = useActiveSessionStore((s) => s.deleteWorkoutRecord);
   const repeatWorkoutSession = useActiveSessionStore((s) => s.repeatWorkoutSession);
   const unit = usePreferencesStore((s) => s.unit);
-  const weightStep = usePreferencesStore((s) =>
-    s.unit === 'lb' ? s.weightIncrementLb : s.weightIncrementKg
-  );
-  const keypadDraft = useKeypadStore((s) => s.draft);
-  const openKeypad = useKeypadStore((s) => s.open);
-  const closeKeypad = useKeypadStore((s) => s.close);
-  const pressDigit = useKeypadStore((s) => s.pressDigit);
-  const keypadBackspace = useKeypadStore((s) => s.backspace);
-  const keypadStep = useKeypadStore((s) => s.step);
-  const switchKeypadField = useKeypadStore((s) => s.switchField);
-  const setKeypadRir = useKeypadStore((s) => s.setRir);
-  const validateAndPrepareLog = useKeypadStore((s) => s.validateAndPrepareLog);
 
   const workout = useMemo(
     () => profile?.workouts.find((w) => w.id === route.params.workoutId) ?? null,
@@ -85,10 +129,6 @@ export function WorkoutDetailScreen(): React.JSX.Element {
       setDraft(workout);
     }
   }, [workout, isEditing]);
-
-  useEffect(() => {
-    return () => closeKeypad();
-  }, [closeKeypad]);
 
   const current = isEditing ? draft : workout;
 
@@ -133,14 +173,12 @@ export function WorkoutDetailScreen(): React.JSX.Element {
   const handleSaveEdit = async (): Promise<void> => {
     if (!draft) return;
     haptics.workoutSaved();
-    closeKeypad();
     await updateWorkoutRecord(draft);
     setIsEditing(false);
   };
 
   const handleCancelEdit = (): void => {
     haptics.lightTick();
-    closeKeypad();
     setDraft(workout);
     setIsEditing(false);
   };
@@ -158,55 +196,56 @@ export function WorkoutDetailScreen(): React.JSX.Element {
     navigation.goBack();
   };
 
-  const handleOpenCellKeypad = (
+  const commitDraftSetField = (
     exIdx: number,
     setIdx: number,
-    field: 'weight' | 'reps'
+    field: 'weight' | 'reps',
+    raw: string
   ): void => {
-    if (!isEditing || !draft) return;
-    const ex = draft.exercises[exIdx];
-    const row = ex?.sets[setIdx];
-    if (!ex || !row) return;
+    const trimmed = raw.trim();
+    if (field === 'weight') {
+      const parsed = trimmed.length === 0 ? 0 : Number(trimmed);
+      if (!Number.isFinite(parsed) || parsed < 0) return;
+      const nextWeightKg = parsed === 0 ? null : unitToKg(parsed, unit);
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              exercises: prev.exercises.map((ex, eIdx) =>
+                eIdx !== exIdx
+                  ? ex
+                  : {
+                      ...ex,
+                      sets: ex.sets.map((s, sIdx) =>
+                        sIdx !== setIdx ? s : { ...s, weightKg: nextWeightKg }
+                      ),
+                    }
+              ),
+            }
+          : prev
+      );
+      return;
+    }
 
-    openKeypad({
-      exerciseIndex: exIdx,
-      setIndex: setIdx,
-      field,
-      weightKg: row.weightKg,
-      reps: row.reps,
-      isBodyweight: Boolean(ex.bodyweight),
-      unit,
-      rir: row.rir ?? null,
-    });
-  };
-
-  const handleKeypadSaveSet = (): void => {
-    const res = validateAndPrepareLog(unit);
-    if (!res || !res.ok || !keypadDraft) return;
-    const { exerciseIndex, setIndex, rir } = keypadDraft;
-    haptics.logSet();
-    setDraft((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        exercises: prev.exercises.map((ex, eIdx) => {
-          if (eIdx !== exerciseIndex) return ex;
-          return {
-            ...ex,
-            sets: ex.sets.map((s, sIdx) => {
-              if (sIdx !== setIndex) return s;
-              return {
-                ...s,
-                weightKg: res.weightKg,
-                reps: res.reps,
-                rir,
-              };
-            }),
-          };
-        }),
-      };
-    });
-    closeKeypad();
+    const parsedReps = trimmed.length === 0 ? 0 : Math.round(Number(trimmed));
+    if (!Number.isFinite(parsedReps) || parsedReps < 0 || parsedReps > 999) return;
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            exercises: prev.exercises.map((ex, eIdx) =>
+              eIdx !== exIdx
+                ? ex
+                : {
+                    ...ex,
+                    sets: ex.sets.map((s, sIdx) =>
+                      sIdx !== setIdx ? s : { ...s, reps: parsedReps }
+                    ),
+                  }
+            ),
+          }
+        : prev
+    );
   };
 
   const notesEditorNode = (
@@ -705,33 +744,50 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                   </Text>
 
                   {isEditing ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit load for set ${s.setNumber}`}
-                      onPress={() => handleOpenCellKeypad(exIdx, setIdx, 'weight')}
-                      style={[
-                        styles.colLoad,
-                        styles.editCell,
-                        {
-                          backgroundColor: tokens.color.bg.well,
-                          borderRadius: tokens.radius.xs,
-                          boxShadow: tokens.shadow.well,
-                        },
-                      ]}
-                    >
+                    ex.bodyweight ? (
                       <Text
                         style={[
+                          styles.colLoad,
                           styles.monoVal,
                           {
-                            color: tokens.color.text.primary,
+                            color: tokens.color.text.secondary,
+                            fontFamily: tokens.typography.family.monoBold,
+                            fontWeight: tokens.typography.weight.bold,
+                            textAlign: 'center',
+                          },
+                        ]}
+                      >
+                        BW
+                      </Text>
+                    ) : (
+                      <DetailInlineNumberInput
+                        value={
+                          s.weightKg !== null && s.weightKg > 0
+                            ? String(kgToUnit(s.weightKg, unit))
+                            : ''
+                        }
+                        accessibilityLabel={`Load in ${unit} for set ${s.setNumber}`}
+                        inputMode="decimal"
+                        textColor={tokens.color.text.primary}
+                        textStyle={[
+                          styles.monoVal,
+                          {
                             fontFamily: tokens.typography.family.monoBold,
                             fontWeight: tokens.typography.weight.bold,
                           },
                         ]}
-                      >
-                        {loadText}
-                      </Text>
-                    </Pressable>
+                        containerStyle={[
+                          styles.colLoad,
+                          styles.editCell,
+                          {
+                            backgroundColor: tokens.color.bg.well,
+                            borderRadius: tokens.radius.xs,
+                            boxShadow: tokens.shadow.well,
+                          },
+                        ]}
+                        onCommit={(raw) => commitDraftSetField(exIdx, setIdx, 'weight', raw)}
+                      />
+                    )
                   ) : (
                     <Text
                       style={[
@@ -749,11 +805,19 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                   )}
 
                   {isEditing ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Edit reps for set ${s.setNumber}`}
-                      onPress={() => handleOpenCellKeypad(exIdx, setIdx, 'reps')}
-                      style={[
+                    <DetailInlineNumberInput
+                      value={s.reps > 0 ? String(s.reps) : ''}
+                      accessibilityLabel={`Reps for set ${s.setNumber}`}
+                      inputMode="numeric"
+                      textColor={tokens.color.text.primary}
+                      textStyle={[
+                        styles.monoVal,
+                        {
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
+                        },
+                      ]}
+                      containerStyle={[
                         styles.colReps,
                         styles.editCell,
                         {
@@ -762,20 +826,8 @@ export function WorkoutDetailScreen(): React.JSX.Element {
                           boxShadow: tokens.shadow.well,
                         },
                       ]}
-                    >
-                      <Text
-                        style={[
-                          styles.monoVal,
-                          {
-                            color: tokens.color.text.primary,
-                            fontFamily: tokens.typography.family.monoBold,
-                            fontWeight: tokens.typography.weight.bold,
-                          },
-                        ]}
-                      >
-                        {String(s.reps)}
-                      </Text>
-                    </Pressable>
+                      onCommit={(raw) => commitDraftSetField(exIdx, setIdx, 'reps', raw)}
+                    />
                   ) : (
                     <Text
                       style={[
@@ -840,20 +892,6 @@ export function WorkoutDetailScreen(): React.JSX.Element {
           </View>
         )}
       </ScrollView>
-
-      <CustomKeypad
-        draft={keypadDraft}
-        unit={unit}
-        stepValue={weightStep}
-        isSetAlreadyLogged
-        onDigit={pressDigit}
-        onBackspace={keypadBackspace}
-        onStep={(dir, overrideStep) => keypadStep(dir, overrideStep ?? weightStep)}
-        onSwitchField={switchKeypadField}
-        onSelectRir={setKeypadRir}
-        onLogSet={handleKeypadSaveSet}
-        onDismiss={closeKeypad}
-      />
 
       <SheetScaffold
         visible={deleteConfirmVisible}
@@ -1038,7 +1076,7 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   editCell: {
-    minHeight: 40,
+    minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 8,

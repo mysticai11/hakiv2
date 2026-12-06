@@ -7,7 +7,8 @@ import {
   Text,
   View,
 } from 'react-native';
-import Svg, { Circle, Line, Path } from 'react-native-svg';
+import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
+import Svg, { Circle, Line, Rect, Text as SvgText } from 'react-native-svg';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,13 +17,13 @@ import {
   computeBodyWeightProgress,
   computePeriodAnalytics,
   getIsoWeekStartKey,
+  getWorkingSetsCount,
   hasCompletedWorkingSets,
 } from '../../src/domain/analytics';
 import { CANONICAL_MUSCLE_ORDER, getExerciseById } from '../../src/domain/exercises/catalog';
 import {
   computeSystemicFatigueReport,
   computeWeightedWeeklyVolume,
-  getReadinessBand,
   getSystemicReadiness,
   getWeeklyMuscleTargets,
   type RecoveryStatus,
@@ -32,8 +33,9 @@ import {
   EMPTY_METRIC,
   formatBodyweight,
   formatBodyweightDelta,
-  formatMuscleLabel,
+  formatDateShort,
   formatTonnage,
+  kgToUnit,
 } from '../../src/domain/formatters';
 import {
   getActiveProgramTargets,
@@ -42,15 +44,17 @@ import {
 } from '../../src/domain/program';
 import { buildConsistencyGridModel } from '../../src/domain/selectors/consistency';
 import type { CanonicalMuscleId, ProgramDay } from '../../src/domain/types';
+import { RecoveryAnatomyPreview } from '../../src/graphics/anatomy/MuscleHeatmap';
+import { SkiaTrendSparkline, type SparklinePoint } from '../../src/graphics/charts/SkiaTrendSparkline';
+import { WeeklyCadenceDial } from '../../src/graphics/instruments/WeeklyCadenceDial';
 import { haptics } from '../../src/native/haptics';
 import type { RootStackParamList } from '../../src/navigation/types';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useReadinessStore } from '../../src/state/readinessStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
-import { RecoveryAnatomyPreview } from '../../src/graphics/anatomy/MuscleHeatmap';
 import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
-import { ScaleIcon } from '../../src/ui/icons/HakiIcons';
+import { ChevronRightIcon, ScaleIcon } from '../../src/ui/icons/HakiIcons';
 import { Button } from '../../src/ui/primitives/Button';
 import { ScreenStateFrame } from '../../src/ui/primitives/ChartLowData';
 import { ForgedSurface } from '../../src/ui/primitives/ForgedSurface';
@@ -86,11 +90,11 @@ const ICON_HIT_SLOP = { top: 6, bottom: 6, left: 6, right: 6 } as const;
 
 function formatCompactDate(dateKey: string): string {
   const [year, month, day] = dateKey.split('-').map(Number);
-  if (!year || !month || !day) return dateKey.toUpperCase();
+  if (!year || !month || !day) return dateKey;
   const date = new Date(year, month - 1, day);
-  const weekday = WEEKDAYS_FULL[date.getDay()]?.slice(0, 3).toUpperCase() ?? 'DAY';
-  const monthLabel = MONTHS_SHORT[date.getMonth()]?.toUpperCase() ?? '';
-  return `${weekday} · ${String(day).padStart(2, '0')} ${monthLabel}`;
+  const weekday = WEEKDAYS_FULL[date.getDay()] ?? 'Today';
+  const monthLabel = MONTHS_SHORT[date.getMonth()] ?? '';
+  return `${weekday}, ${monthLabel} ${day}`;
 }
 
 function formatLiftPreview(names: readonly string[]): string {
@@ -142,6 +146,7 @@ interface CadenceDaySlot {
   readonly isToday: boolean;
   readonly isCompleted: boolean;
   readonly isActive: boolean;
+  readonly workingSets: number;
 }
 
 /**
@@ -150,6 +155,7 @@ interface CadenceDaySlot {
  */
 export function TodayScreen(): React.JSX.Element {
   const tokens = useTheme();
+  const reducedMotion = useReducedMotion();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
   const status = useActiveSessionStore((s) => s.status);
@@ -182,12 +188,31 @@ export function TodayScreen(): React.JSX.Element {
       workouts.filter(hasCompletedWorkingSets).map((w) => w.dateKey)
     );
     const workoutCountByDate = new Map<string, number>();
+    const setsByDate = new Map<string, number>();
     for (const workout of workouts) {
       if (!hasCompletedWorkingSets(workout)) continue;
       workoutCountByDate.set(
         workout.dateKey,
         (workoutCountByDate.get(workout.dateKey) ?? 0) + 1
       );
+      setsByDate.set(
+        workout.dateKey,
+        (setsByDate.get(workout.dateKey) ?? 0) + getWorkingSetsCount(workout)
+      );
+    }
+    if (activeSession) {
+      let activeCompletedSets = 0;
+      for (const ex of activeSession.exercises) {
+        for (const s of ex.sets) {
+          if (s.isCompleted && s.setType !== 'warmup') activeCompletedSets += 1;
+        }
+      }
+      if (activeCompletedSets > 0) {
+        setsByDate.set(
+          activeSession.dateKey,
+          (setsByDate.get(activeSession.dateKey) ?? 0) + activeCompletedSets
+        );
+      }
     }
     const weekStartKey = getIsoWeekStartKey(todayKey);
     const weeklySessionCount = Array.from({ length: 7 }, (_, index) =>
@@ -216,7 +241,8 @@ export function TodayScreen(): React.JSX.Element {
       const isToday = dateKey === todayKey;
       const isCompleted = completedDateKeys.has(dateKey);
       const isActive = Boolean(activeSession && activeSession.dateKey === dateKey);
-      return { dateKey, letter, isToday, isCompleted, isActive };
+      const workingSets = setsByDate.get(dateKey) ?? 0;
+      return { dateKey, letter, isToday, isCompleted, isActive, workingSets };
     });
 
     // Current 7-day window & prior 7-day baseline window (days -13..-7)
@@ -397,7 +423,7 @@ export function TodayScreen(): React.JSX.Element {
     navigation.navigate('WorkoutLogger', { id: session.id });
   };
 
-  const primaryLabel = activeSession ? 'Continue Workout' : 'Start Workout';
+  const primaryLabel = activeSession ? 'Continue workout' : 'Start workout';
   const programWeek = useMemo(() => {
     const startDate = activeProgram?.block.startDate;
     if (!startDate) return 1;
@@ -411,34 +437,58 @@ export function TodayScreen(): React.JSX.Element {
     return Math.max(1, Math.floor((today - start) / 604_800_000) + 1);
   }, [activeProgram?.block.startDate, todayKey]);
   const latestWeights = useMemo(
-    () => (profile?.weights ?? []).slice().sort((a, b) => a.dateKey.localeCompare(b.dateKey)).slice(-7),
+    () => (profile?.weights ?? []).slice().sort((a, b) => a.dateKey.localeCompare(b.dateKey)).slice(-14),
     [profile?.weights]
   );
-  const weightSparkline = useMemo(() => {
-    if (latestWeights.length < 2) return null;
-    const values = latestWeights.map((entry) => entry.weightKg);
-    const min = Math.min(...values);
-    const range = Math.max(0.01, Math.max(...values) - min);
-    const points = latestWeights
-      .map((entry, index) => {
-        const x = 6 + (index * 108) / (latestWeights.length - 1);
-        const y = 47 - ((entry.weightKg - min) / range) * 26;
-        return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
-      });
+  const weightSparklinePoints = useMemo<readonly SparklinePoint[]>(() => {
+    if (latestWeights.length < 2) return [];
+    return latestWeights.map((entry) => ({
+      dateKey: entry.dateKey,
+      value: kgToUnit(entry.weightKg, unit),
+      formattedValue: formatBodyweight(entry.weightKg, unit),
+      formattedDate: formatDateShort(entry.dateKey),
+    }));
+  }, [latestWeights, unit]);
+
+  const heroDialProps = useMemo(() => {
+    if (activeSessionProgress) {
+      return {
+        progress:
+          activeSessionProgress.total > 0
+            ? activeSessionProgress.completed / activeSessionProgress.total
+            : 0,
+        primaryValue: `${activeSessionProgress.completed}/${activeSessionProgress.total}`,
+        label: 'sets done',
+      };
+    }
+    const done = metrics?.weeklySessionCount ?? 0;
+    const target = Math.max(1, metrics?.weeklySessionTarget ?? 3);
     return {
-      path: points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' '),
-      lastY: points[points.length - 1]?.y ?? 22,
+      progress: Math.min(1, done / target),
+      primaryValue: `${done}/${target}`,
+      label: 'this week',
     };
-  }, [latestWeights]);
+  }, [activeSessionProgress, metrics?.weeklySessionCount, metrics?.weeklySessionTarget]);
 
   const bwDeltaLabel = useMemo(() => {
     const wp = metrics?.weightProgress;
-    if (!wp || wp.latestKg === null) return 'Log weigh-in ›';
+    if (!wp || wp.latestKg === null) return 'Tap to log your first weigh-in';
     if (wp.weeklyDeltaKg !== null) {
-      return `${formatBodyweightDelta(wp.weeklyDeltaKg, unit)} 7d avg`;
+      return `${formatBodyweightDelta(wp.weeklyDeltaKg, unit)} over 7 days`;
     }
-    return 'View trend ›';
+    return 'Log another entry to see your trend';
   }, [metrics?.weightProgress, unit]);
+
+  const heroLiftPills = useMemo(() => {
+    const names = activeSession
+      ? activeSession.exercises.map((e) => e.name)
+      : (metrics?.nextDay?.lifts ?? []).map(
+          (l) => getExerciseById(l.exerciseId, profile?.customExercises ?? [])?.name ?? l.exerciseId
+        );
+    const visible = names.slice(0, 2);
+    const overflow = Math.max(0, names.length - visible.length);
+    return { visible, overflow };
+  }, [activeSession, metrics?.nextDay?.lifts, profile?.customExercises]);
 
   return (
     <SafeAreaView
@@ -454,44 +504,35 @@ export function TodayScreen(): React.JSX.Element {
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >
-          {/* Compact brand, date, and global actions */}
+          {/* Editorial Masthead */}
           <View style={styles.topHeader}>
-            <View style={styles.brandLine}>
-              <View
-                style={[
-                  styles.brandMark,
-                  {
-                    backgroundColor: tokens.color.bg.surface1,
-                    borderColor: tokens.color.border.hairline,
-                  },
-                ]}
-              >
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.78}
-                  style={[
-                    styles.brandText,
-                    {
-                      color: tokens.color.text.primary,
-                      fontFamily: tokens.typography.family.monoBold,
-                    },
-                  ]}
-                >
-                  HAKI
-                </Text>
-              </View>
+            <View style={styles.headerTitleCol}>
               <Text
                 numberOfLines={1}
                 style={[
                   styles.dateLine,
                   {
-                    color: tokens.color.text.secondary,
-                    fontFamily: tokens.typography.family.mono,
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.body,
                   },
                 ]}
               >
-                {headerDateLabel}
+                {`${headerDateLabel} · Week ${programWeek}`}
+              </Text>
+              <Text
+                accessibilityRole="header"
+                style={[
+                  styles.screenTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
+                    fontSize: tokens.typography.size.screenTitle,
+                    lineHeight: tokens.typography.lineHeight.screenTitle,
+                  },
+                ]}
+              >
+                Today
               </Text>
             </View>
 
@@ -510,7 +551,7 @@ export function TodayScreen(): React.JSX.Element {
                     backgroundColor: pressed
                       ? tokens.color.bg.surface2
                       : tokens.color.bg.surface1,
-                    borderColor: tokens.color.border.hairline,
+                    boxShadow: tokens.shadow.surface,
                   },
                 ]}
               >
@@ -530,7 +571,7 @@ export function TodayScreen(): React.JSX.Element {
                     backgroundColor: pressed
                       ? tokens.color.bg.surface2
                       : tokens.color.bg.surface1,
-                    borderColor: tokens.color.border.control,
+                    boxShadow: tokens.shadow.surface,
                   },
                 ]}
               >
@@ -546,7 +587,7 @@ export function TodayScreen(): React.JSX.Element {
                       styles.headerAvatarMonogram,
                       {
                         color: tokens.color.text.primary,
-                        fontFamily: tokens.typography.family.monoBold,
+                        fontFamily: tokens.typography.family.heading,
                         fontWeight: tokens.typography.weight.bold,
                       },
                     ]}
@@ -564,164 +605,427 @@ export function TodayScreen(): React.JSX.Element {
             </View>
           </View>
 
-          <View style={styles.titleHeader}>
-            <Text
-              accessibilityRole="header"
-              style={[
-                styles.screenTitle,
-                {
-                  color: tokens.color.text.primary,
-                  fontFamily: tokens.typography.family.heading,
-                  fontWeight: tokens.typography.weight.bold,
-                  fontSize: tokens.typography.size.screenTitle,
-                  lineHeight: tokens.typography.lineHeight.screenTitle,
-                },
-              ]}
+          {/* Command Instrument Hero */}
+          <Animated.View entering={reducedMotion ? undefined : FadeInDown.springify()}>
+            <ForgedSurface
+              variant="surface1"
+              radius={tokens.radius.hero}
+              zenithGlow
+              style={styles.heroCard}
             >
-              Today
-            </Text>
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.78}
-              style={[
-                styles.programMeta,
-                {
-                  color: tokens.color.text.muted,
-                  fontFamily: tokens.typography.family.mono,
-                },
-              ]}
-            >
-              {`WK ${programWeek} · ${(metrics?.nextDay?.title ?? 'STRENGTH').toUpperCase()}`}
-            </Text>
-          </View>
-
-          {/* Hero session card */}
-          <ForgedSurface
-            variant="surface1"
-            radius={tokens.radius.hero}
-            style={styles.heroCard}
-          >
-            <View style={styles.heroMetaRow}>
-              <View
-                style={[
-                  styles.heroStatusPill,
-                  { backgroundColor: tokens.color.accent.emberTint },
-                ]}
-              >
-                {activeSession ? (
-                  <View style={styles.heroActivePillRow}>
+              <View style={styles.heroMetaRow}>
+                <View
+                  style={[
+                    styles.heroStatusPill,
+                    { backgroundColor: tokens.color.accent.emberTint },
+                  ]}
+                >
+                  {activeSession ? (
+                    <View style={styles.heroActivePillRow}>
+                      <Text
+                        style={[
+                          styles.heroPillText,
+                          {
+                            color: tokens.color.accent.ember,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.bold,
+                          },
+                        ]}
+                      >
+                        {activeSession.isPaused ? 'Paused' : 'Live session'}
+                      </Text>
+                      <LiveSessionClock compact fontSize={12} />
+                    </View>
+                  ) : (
                     <Text
                       style={[
                         styles.heroPillText,
                         {
                           color: tokens.color.accent.ember,
                           fontFamily: tokens.typography.family.heading,
-                          fontWeight: tokens.typography.weight.semibold,
+                          fontWeight: tokens.typography.weight.bold,
                         },
                       ]}
                     >
-                      {activeSession.isPaused ? 'Paused ·' : 'Active ·'}
+                      Up next · ~48 min
                     </Text>
-                    <LiveSessionClock compact fontSize={12} />
-                  </View>
-                ) : (
+                  )}
+                </View>
+                <Text
+                  style={[
+                    styles.heroSetsMeta,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.body,
+                    },
+                  ]}
+                >
+                  {activeSession
+                    ? `${activeSession.exercises.length} exercises`
+                    : metrics?.nextDay?.lifts
+                      ? `${metrics.nextDay.lifts.length} planned lifts`
+                      : 'Template ready'}
+                </Text>
+              </View>
+
+              <View style={styles.heroSplitRow}>
+                <View style={styles.heroSplitText}>
+                  <Text
+                    numberOfLines={2}
+                    style={[
+                      styles.heroTitle,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.bold,
+                        fontSize: 26,
+                        lineHeight: 31,
+                      },
+                    ]}
+                  >
+                    {activeSession?.name ?? metrics?.nextDay?.title ?? 'Ready to train'}
+                  </Text>
+
+                  <Text
+                    numberOfLines={2}
+                    style={[
+                      styles.heroPreview,
+                      {
+                        color: tokens.color.text.secondary,
+                        fontFamily: tokens.typography.family.body,
+                        fontWeight: tokens.typography.weight.regular,
+                      },
+                    ]}
+                  >
+                    {activeSessionProgress
+                      ? `Next: ${activeSession?.exercises.find((exercise) => !exercise.sets.every((set) => set.isCompleted))?.name ?? activeSessionProgress.preview}`
+                      : metrics?.nextDay?.lifts[0]
+                        ? `Lead lift: ${getExerciseById(metrics.nextDay.lifts[0].exerciseId, profile?.customExercises ?? [])?.name ?? metrics.nextDay.lifts[0].exerciseId} (${metrics.nextDay.lifts[0].sets} × ${metrics.nextDay.lifts[0].repMin}–${metrics.nextDay.lifts[0].repMax})`
+                        : 'Choose a workout template in Train'}
+                  </Text>
+
+                  {/* Segmented Exercise Runway Stepper */}
+                  {(() => {
+                    const totalSegments = activeSession
+                      ? activeSession.exercises.length
+                      : metrics?.nextDay?.lifts.length ?? 0;
+                    if (totalSegments <= 0) return null;
+                    const doneStates = activeSession
+                      ? activeSession.exercises.map((e) => e.sets.every((s) => s.isCompleted))
+                      : Array.from({ length: totalSegments }, () => false);
+                    const firstPendingIdx = doneStates.findIndex((done) => !done);
+                    return (
+                      <View style={styles.runwayRow}>
+                        {doneStates.slice(0, 8).map((isDone, idx) => {
+                          const isNext = !isDone && idx === firstPendingIdx;
+                          return (
+                            <View
+                              key={`rw_${idx}`}
+                              style={[
+                                styles.runwaySegment,
+                                {
+                                  backgroundColor: isDone
+                                    ? tokens.color.accent.ember
+                                    : isNext
+                                      ? tokens.color.accent.emberBorder
+                                      : tokens.color.bg.well,
+                                },
+                              ]}
+                            />
+                          );
+                        })}
+                      </View>
+                    );
+                  })()}
+                </View>
+
+                <WeeklyCadenceDial
+                  size={116}
+                  progress={heroDialProps.progress}
+                  primaryValue={heroDialProps.primaryValue}
+                  label={heroDialProps.label}
+                  accentActive
+                />
+              </View>
+
+              {heroLiftPills.visible.length > 0 && (
+                <View style={styles.heroPreviewChipsRow}>
+                  {heroLiftPills.visible.map((liftName, idx) => (
+                    <View
+                      key={`${liftName}_${idx}`}
+                      style={[
+                        styles.heroLiftChip,
+                        {
+                          backgroundColor: tokens.color.bg.well,
+                          borderRadius: tokens.radius.pill,
+                        },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.heroLiftChipText,
+                          {
+                            color: tokens.color.text.secondary,
+                            fontFamily: tokens.typography.family.body,
+                            fontWeight: tokens.typography.weight.medium,
+                          },
+                        ]}
+                      >
+                        {liftName}
+                      </Text>
+                    </View>
+                  ))}
+                  {heroLiftPills.overflow > 0 && (
+                    <View
+                      style={[
+                        styles.heroLiftChip,
+                        {
+                          backgroundColor: tokens.color.accent.emberTint,
+                          borderRadius: tokens.radius.pill,
+                        },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.heroLiftChipText,
+                          {
+                            color: tokens.color.accent.ember,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.bold,
+                          },
+                        ]}
+                      >
+                        {`+${heroLiftPills.overflow} more`}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              <View style={styles.heroActionRow}>
+                <View style={styles.flexOne}>
+                  <Button
+                    label={primaryLabel}
+                    tier="primary"
+                    fullWidth
+                    onPress={() => void handlePrimaryHeroPress()}
+                  />
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Change workout template"
+                  onPress={() => {
+                    haptics.lightTick();
+                    navigation.navigate('MainTabs', { screen: 'Train' });
+                  }}
+                  style={({ pressed }) => [
+                    styles.heroSwitchBtn,
+                    {
+                      backgroundColor: pressed
+                        ? tokens.color.bg.well
+                        : tokens.color.bg.surface2,
+                      borderRadius: tokens.radius.cta,
+                    },
+                  ]}
+                >
                   <Text
                     style={[
-                      styles.heroPillText,
+                      styles.heroSwitchText,
                       {
-                        color: tokens.color.accent.ember,
+                        color: tokens.color.text.primary,
                         fontFamily: tokens.typography.family.heading,
                         fontWeight: tokens.typography.weight.semibold,
                       },
                     ]}
                   >
-                    TODAY · ~48 MIN
+                    Switch
                   </Text>
-                )}
+                </Pressable>
               </View>
+            </ForgedSurface>
+          </Animated.View>
+
+          {/* Zero-Box Editorial Telemetry Horizon Strip directly on canvas */}
+          {metrics && (
+            <View
+              style={[
+                styles.telemetryLedger,
+                {
+                  borderTopColor: tokens.color.border.hairline,
+                  borderBottomColor: tokens.color.border.hairline,
+                },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Readiness ${metrics.readinessPct} percent; change readiness mode`}
+                onPress={() => {
+                  haptics.lightTick();
+                  setReadinessSheetVisible(true);
+                }}
+                style={({ pressed }) => [
+                  styles.horizonColStart,
+                  pressed && styles.pressedDim,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.telemetryLabel,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.semibold,
+                    },
+                  ]}
+                >
+                  Readiness
+                </Text>
+                <Text
+                  style={[
+                    styles.horizonNumber,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {`${metrics.readinessPct}%`}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.telemetrySub,
+                    {
+                      color: tokens.color.accent.ember,
+                      fontFamily: tokens.typography.family.body,
+                    },
+                  ]}
+                >
+                  {readinessMode === 'recover'
+                    ? 'Recover · @3'
+                    : readinessMode === 'push'
+                      ? `Push · @${targetRir}`
+                      : `Steady · @${targetRir}`}
+                </Text>
+              </Pressable>
+
+              <View style={[styles.telemetryCenterRule, { backgroundColor: tokens.color.border.hairline }]} />
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Change workout template"
-                onPress={() => navigation.navigate('MainTabs', { screen: 'Train' })}
-                style={[
-                  styles.changeWorkoutPill,
-                  {
-                    backgroundColor: tokens.color.bg.surface2,
-                    borderColor: tokens.color.border.hairline,
-                  },
+                accessibilityLabel="Open training calendar"
+                onPress={() => {
+                  haptics.lightTick();
+                  navigation.navigate('MainTabs', {
+                    screen: 'History',
+                    params: { initialTab: 'calendar' },
+                  });
+                }}
+                style={({ pressed }) => [
+                  styles.horizonColMid,
+                  pressed && styles.pressedDim,
                 ]}
               >
-                <Text style={[styles.changeWorkoutText, { color: tokens.color.text.secondary }]}>
-                  Change ⇄
+                <Text
+                  style={[
+                    styles.telemetryLabel,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.semibold,
+                    },
+                  ]}
+                >
+                  Cadence
+                </Text>
+                <Text
+                  style={[
+                    styles.horizonNumber,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {`${metrics.weeklySessionCount}/${metrics.weeklySessionTarget}`}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.telemetrySub,
+                    {
+                      color: tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.body,
+                    },
+                  ]}
+                >
+                  {`${metrics.streakWeeks} wk streak`}
+                </Text>
+              </Pressable>
+
+              <View style={[styles.telemetryCenterRule, { backgroundColor: tokens.color.border.hairline }]} />
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open 7-day volume analytics"
+                onPress={() => {
+                  haptics.lightTick();
+                  navigation.navigate('MainTabs', {
+                    screen: 'History',
+                    params: { initialTab: 'stats' },
+                  });
+                }}
+                style={({ pressed }) => [
+                  styles.horizonColEnd,
+                  pressed && styles.pressedDim,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.telemetryLabel,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.semibold,
+                    },
+                  ]}
+                >
+                  7d volume
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  style={[
+                    styles.horizonNumber,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {metrics.sevenDayTonnage.compact}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.telemetrySub,
+                    {
+                      color: tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.body,
+                    },
+                  ]}
+                >
+                  {metrics.tonnageDelta.label}
                 </Text>
               </Pressable>
             </View>
-
-            <Text
-              numberOfLines={2}
-              style={[
-                styles.heroTitle,
-                {
-                  color: tokens.color.text.primary,
-                  fontFamily: tokens.typography.family.heading,
-                  fontWeight: tokens.typography.weight.bold,
-                  fontSize: 22,
-                  lineHeight: 28,
-                },
-              ]}
-            >
-              {activeSession?.name ?? metrics?.nextDay?.title ?? 'Ready to train'}
-            </Text>
-
-            <Text
-              numberOfLines={2}
-              style={[
-                styles.heroPreview,
-                {
-                  color: tokens.color.text.secondary,
-                  fontFamily: tokens.typography.family.body,
-                  fontWeight: tokens.typography.weight.regular,
-                },
-              ]}
-            >
-              {activeSessionProgress
-                ? `Next: ${activeSession?.exercises.find((exercise) => !exercise.sets.every((set) => set.isCompleted))?.name ?? activeSessionProgress.preview}`
-                : metrics?.nextDay?.lifts[0]
-                  ? `Next: ${getExerciseById(metrics.nextDay.lifts[0].exerciseId, profile?.customExercises ?? [])?.name ?? metrics.nextDay.lifts[0].exerciseId} · ${metrics.nextDay.lifts[0].sets} × ${metrics.nextDay.lifts[0].repMin}–${metrics.nextDay.lifts[0].repMax} reps`
-                  : 'Choose a workout template in Train'}
-            </Text>
-
-            {/* Smooth 7 dp recessed bg.well progress track */}
-            <View
-              style={[
-                styles.heroProgressTrack,
-                {
-                  backgroundColor: tokens.color.bg.surface2,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.heroProgressFill,
-                  {
-                    width: `${activeSessionProgress ? Math.max(4, activeSessionProgress.pct) : 0}%`,
-                    backgroundColor: tokens.color.accent.ember,
-                  },
-                ]}
-              />
-            </View>
-
-            <View style={styles.heroActionWrap}>
-              <Button
-                label={`${primaryLabel} →`}
-                tier="primary"
-                fullWidth
-                onPress={() => void handlePrimaryHeroPress()}
-              />
-            </View>
-          </ForgedSurface>
+          )}
 
           {/* Conditional Deload Advisory (hidden completely unless deloadRecommended === true) */}
           {metrics?.fatigueReport.deloadRecommended && !deloadDismissed && (
@@ -746,12 +1050,12 @@ export function TodayScreen(): React.JSX.Element {
                     styles.deloadKicker,
                     {
                       color: tokens.color.accent.ember,
-                      fontFamily: tokens.typography.family.monoBold,
+                      fontFamily: tokens.typography.family.heading,
                       fontWeight: tokens.typography.weight.bold,
                     },
                   ]}
                 >
-                  DELOAD ADVISORY
+                  Deload advisory
                 </Text>
                 <Text
                   style={[
@@ -780,8 +1084,8 @@ export function TodayScreen(): React.JSX.Element {
                     styles.deloadDismissText,
                     {
                       color: tokens.color.text.secondary,
-                      fontFamily: tokens.typography.family.monoBold,
-                      fontWeight: tokens.typography.weight.bold,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.semibold,
                     },
                   ]}
                 >
@@ -791,297 +1095,18 @@ export function TodayScreen(): React.JSX.Element {
             </View>
           )}
 
-          {/* Weekly goal and live recovery snapshot */}
+          {/* Asymmetric 60/40 Flagship Bento Stage (Weekly Rhythm Equalizer + Recovery Scope) */}
           {metrics && (
-            <View style={styles.bentoRow}>
-              <View
-                accessibilityLabel="Weekly training cadence Monday through Sunday"
-                style={[
-                  styles.cadenceWell,
-                  {
-                    backgroundColor: tokens.color.bg.surface1,
-                    borderColor: tokens.color.border.hairline,
-                    borderRadius: 18,
-                  },
-                ]}
+            <Animated.View
+              entering={reducedMotion ? undefined : FadeInDown.delay(60).springify()}
+              style={styles.bentoRow}
+            >
+              <ForgedSurface
+                variant="surface1"
+                radius={tokens.radius.card}
+                style={styles.rhythmCardWide}
               >
-                <View style={styles.weekGoalHeading}>
-                  <Text
-                    style={[
-                      styles.bentoTitle,
-                      { color: tokens.color.text.primary, fontFamily: tokens.typography.family.body },
-                    ]}
-                  >
-                    Weekly goal
-                  </Text>
-                </View>
-                <View style={styles.weekGoalRing}>
-                  <Svg width={68} height={68} viewBox="0 0 68 68">
-                    <Circle
-                      cx={34}
-                      cy={34}
-                      r={29}
-                      fill="none"
-                      stroke={tokens.color.bg.surface2}
-                      strokeWidth={4}
-                    />
-                    <Circle
-                      cx={34}
-                      cy={34}
-                      r={29}
-                      fill="none"
-                      stroke={tokens.color.accent.ember}
-                      strokeWidth={4}
-                      strokeLinecap="round"
-                      strokeDasharray={`${Math.round(Math.min(1, metrics.weeklySessionCount / Math.max(1, metrics.weeklySessionTarget)) * 182)} 182`}
-                      rotation={-90}
-                      origin="34, 34"
-                    />
-                  </Svg>
-                  <Text
-                    style={[
-                      styles.weekGoalRingLabel,
-                      {
-                        color: tokens.color.text.primary,
-                        fontFamily: tokens.typography.family.monoBold,
-                      },
-                    ]}
-                  >
-                    {`${metrics.weeklySessionCount}/${metrics.weeklySessionTarget}`}
-                  </Text>
-                </View>
-                <View style={styles.weekGoalSubrow}>
-                  <Text style={[styles.bentoSubtext, { color: tokens.color.text.secondary }]}>
-                    {`${metrics.streakWeeks} wk streak`}
-                  </Text>
-                  <Text style={[styles.bentoSubtext, { color: tokens.color.text.muted }]}>Sessions</Text>
-                </View>
-                <View style={styles.cadenceRow}>
-              {metrics.cadenceDays.map((slot) => {
-                const barColor =
-                  slot.isActive || slot.isToday
-                    ? tokens.color.accent.ember
-                    : slot.isCompleted
-                      ? tokens.color.text.primary
-                      : tokens.color.border.hairline;
-                const letterColor =
-                  slot.isToday || slot.isActive
-                    ? tokens.color.accent.ember
-                    : slot.isCompleted
-                      ? tokens.color.text.primary
-                      : tokens.color.text.muted;
-
-                return (
-                  <View key={slot.dateKey} style={styles.cadenceSlot}>
-                    <Text
-                      style={[
-                        styles.cadenceLetter,
-                        {
-                          color: letterColor,
-                          fontFamily:
-                            slot.isToday || slot.isCompleted
-                              ? tokens.typography.family.monoBold
-                              : tokens.typography.family.mono,
-                          fontWeight:
-                            slot.isToday || slot.isCompleted
-                              ? tokens.typography.weight.bold
-                              : tokens.typography.weight.regular,
-                        },
-                      ]}
-                    >
-                      {slot.letter}
-                    </Text>
-                    <View
-                      style={[
-                        styles.cadenceBar,
-                        { backgroundColor: slot.isCompleted ? tokens.color.accent.ember : barColor },
-                      ]}
-                    />
-                  </View>
-                );
-              })}
-                </View>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Open recovery stats"
-                onPress={() =>
-                  navigation.navigate('MainTabs', {
-                    screen: 'History',
-                    params: { initialTab: 'stats', focusMuscles: true, initialAtlasMode: 'recovery' },
-                  })
-                }
-                style={[
-                  styles.recoveryCard,
-                  {
-                    backgroundColor: tokens.color.bg.surface1,
-                    borderColor: tokens.color.border.hairline,
-                  },
-                ]}
-              >
-                <Text style={[styles.bentoTitle, { color: tokens.color.text.primary }]}>
-                  Recovering
-                </Text>
-                <View style={styles.recoveryFigureRow}>
-                  <RecoveryAnatomyPreview
-                    recoveryMap={metrics.recoveryMap}
-                    anchorDateKey={todayKey}
-                    width={48}
-                    height={82}
-                  />
-                </View>
-                <Text
-                  numberOfLines={2}
-                  style={[styles.bentoSubtext, { color: tokens.color.text.secondary }]}
-                >
-                  {metrics.readinessChips[0]?.status === 'fresh'
-                    ? 'All fresh'
-                    : `${formatMuscleLabel(metrics.readinessChips[0]?.muscle ?? 'chest')} ${metrics.readinessChips[0]?.freshnessPct ?? 100}% · ${formatMuscleLabel(metrics.readinessChips[1]?.muscle ?? 'back')} ${metrics.readinessChips[1]?.freshnessPct ?? 100}%`}
-                </Text>
-              </Pressable>
-            </View>
-          )}
-
-          {metrics && (
-            <>
-              <View style={styles.bentoRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Open bodyweight log"
-                  onPress={() => navigation.navigate('Body', { initialTab: 'weight' })}
-                  style={[
-                    styles.bentoCard,
-                    {
-                      backgroundColor: tokens.color.bg.surface1,
-                      borderColor: tokens.color.border.hairline,
-                    },
-                  ]}
-                >
-                  <View style={styles.bentoHeader}>
-                    <Text
-                      style={[
-                        styles.bentoTitle,
-                        {
-                          color: tokens.color.text.primary,
-                          fontFamily: tokens.typography.family.heading,
-                          fontWeight: tokens.typography.weight.semibold,
-                        },
-                      ]}
-                    >
-                      Bodyweight
-                    </Text>
-                    <Text
-                      style={[
-                        styles.smallAction,
-                        {
-                          color: tokens.color.accent.ember,
-                          fontFamily: tokens.typography.family.mono,
-                        },
-                      ]}
-                    >
-                      Log
-                    </Text>
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.78}
-                    style={[
-                      styles.bentoValue,
-                      {
-                        color: metrics.weightProgress.latestKg === null
-                          ? tokens.color.text.muted
-                          : tokens.color.text.primary,
-                        fontFamily: tokens.typography.family.monoBold,
-                      },
-                    ]}
-                  >
-                    {metrics.weightProgress.latestKg === null
-                      ? EMPTY_METRIC
-                      : formatBodyweight(metrics.weightProgress.latestKg, unit)}
-                  </Text>
-                  <Text style={[styles.bentoSubtext, { color: tokens.color.text.muted }]}>
-                    {bwDeltaLabel}
-                  </Text>
-                  <View style={styles.weightTrend}>
-                    {weightSparkline ? (
-                      <Svg
-                        width="100%"
-                        height={54}
-                        viewBox="0 0 120 54"
-                        preserveAspectRatio="none"
-                      >
-                        <Line
-                          x1={4}
-                          x2={116}
-                          y1={44}
-                          y2={44}
-                          stroke={tokens.color.border.hairline}
-                          strokeWidth={1}
-                          strokeDasharray="2 3"
-                        />
-                        <Path
-                          d={weightSparkline.path}
-                          fill="none"
-                          stroke={tokens.color.accent.ember}
-                          strokeWidth={1.75}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                        <Circle
-                          cx={114}
-                          cy={weightSparkline.lastY}
-                          r={2.5}
-                          fill={tokens.color.accent.ember}
-                        />
-                      </Svg>
-                    ) : (
-                      <View style={styles.weightBaselinePlaceholder}>
-                        <Svg width="100%" height={18} viewBox="0 0 120 18" preserveAspectRatio="none">
-                          <Line
-                            x1={2}
-                            x2={118}
-                            y1={9}
-                            y2={9}
-                            stroke={tokens.color.border.control}
-                            strokeWidth={1}
-                            strokeDasharray="3 4"
-                          />
-                          {latestWeights.length === 1 && (
-                            <Circle cx={60} cy={9} r={3} fill={tokens.color.accent.ember} />
-                          )}
-                        </Svg>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.weightBaselineHint,
-                            {
-                              color: tokens.color.text.muted,
-                              fontFamily: tokens.typography.family.mono,
-                            },
-                          ]}
-                        >
-                          {latestWeights.length === 1
-                            ? 'Add 1 more weigh-in for trend'
-                            : 'Log weight to start trend'}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                </Pressable>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Readiness ${metrics.readinessPct} percent; change training readiness`}
-                  onPress={() => setReadinessSheetVisible(true)}
-                  style={[
-                    styles.bentoCard,
-                    {
-                      backgroundColor: tokens.color.bg.surface1,
-                      borderColor: tokens.color.border.hairline,
-                    },
-                  ]}
-                >
+                <View style={styles.rhythmHeaderRow}>
                   <Text
                     style={[
                       styles.bentoTitle,
@@ -1092,72 +1117,118 @@ export function TodayScreen(): React.JSX.Element {
                       },
                     ]}
                   >
-                    Readiness
+                    Weekly rhythm
                   </Text>
-                  <View style={styles.readinessArcWrap}>
-                    <Svg width={112} height={60} viewBox="0 0 112 60">
-                      <Path
-                        d="M 12 50 A 44 44 0 0 1 100 50"
-                        fill="none"
-                        stroke={tokens.color.bg.surface2}
-                        strokeWidth={7}
-                        strokeLinecap="butt"
-                        strokeLinejoin="bevel"
-                        strokeDasharray="4 4"
-                      />
-                      <Path
-                        d="M 12 50 A 44 44 0 0 1 100 50"
-                        fill="none"
-                        stroke={tokens.color.accent.ember}
-                        strokeWidth={7}
-                        strokeLinecap="butt"
-                        strokeLinejoin="bevel"
-                        strokeDasharray={`${Math.round(metrics.readinessPct * 1.382)} 138.2`}
-                      />
-                    </Svg>
-                    <Text
-                      style={[
-                        styles.readinessArcLabel,
-                        {
-                          color: tokens.color.text.primary,
-                          fontFamily: tokens.typography.family.monoBold,
-                        },
-                      ]}
-                    >
-                      {`${metrics.readinessPct}%`}
-                    </Text>
-                  </View>
                   <Text
-                    numberOfLines={2}
                     style={[
-                      styles.bentoSubtext,
+                      styles.rhythmCountBadge,
                       {
-                        color: tokens.color.text.secondary,
-                        fontFamily: tokens.typography.family.mono,
+                        color: tokens.color.accent.ember,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.bold,
                       },
                     ]}
                   >
-                    {getReadinessBand(metrics.readinessPct) === 'RECOVER' ||
-                    readinessMode === 'recover'
-                      ? 'RECOVER · ease load -5% · @3 RIR'
-                      : readinessMode === 'push'
-                        ? `PUSH · +2.5% load · @${targetRir} RIR`
-                        : `${getReadinessBand(metrics.readinessPct)} · steady · @${targetRir} RIR`}
+                    {`${metrics.weeklySessionCount} / ${metrics.weeklySessionTarget}`}
                   </Text>
-                </Pressable>
-              </View>
+                </View>
 
-              <View
-                style={[
-                  styles.heatmapCard,
-                  {
-                    backgroundColor: tokens.color.bg.surface1,
-                    borderColor: tokens.color.border.hairline,
-                  },
-                ]}
+                <View style={styles.equalizerRow}>
+                  {(() => {
+                    const maxSets = Math.max(8, ...metrics.cadenceDays.map((d) => d.workingSets));
+                    return metrics.cadenceDays.map((slot) => {
+                      const hasWork = slot.workingSets > 0 || slot.isCompleted;
+                      const barHeight = hasWork
+                        ? Math.max(12, Math.round((Math.max(1, slot.workingSets) / maxSets) * 52))
+                        : 6;
+                      const barColor =
+                        slot.isActive || slot.isToday
+                          ? hasWork
+                            ? tokens.color.accent.ember
+                            : tokens.color.accent.emberBorder
+                          : hasWork
+                            ? tokens.color.text.primary
+                            : tokens.color.border.hairline;
+                      const letterColor =
+                        slot.isToday || slot.isActive
+                          ? tokens.color.accent.ember
+                          : hasWork
+                            ? tokens.color.text.primary
+                            : tokens.color.text.muted;
+
+                      return (
+                        <View key={slot.dateKey} style={styles.cadenceSlot}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.eqSetLabel,
+                              {
+                                color: hasWork ? tokens.color.text.secondary : 'transparent',
+                                fontFamily: tokens.typography.family.heading,
+                              },
+                            ]}
+                          >
+                            {hasWork ? String(slot.workingSets) : '0'}
+                          </Text>
+                          <View
+                            style={[
+                              styles.eqGhostTrack,
+                              { backgroundColor: tokens.color.bg.well },
+                            ]}
+                          >
+                            <View
+                              style={[
+                                styles.eqFillBar,
+                                {
+                                  height: barHeight,
+                                  backgroundColor: barColor,
+                                },
+                              ]}
+                            />
+                          </View>
+                          <Text
+                            style={[
+                              styles.cadenceLetter,
+                              {
+                                color: letterColor,
+                                fontFamily:
+                                  slot.isToday || hasWork
+                                    ? tokens.typography.family.heading
+                                    : tokens.typography.family.body,
+                                fontWeight:
+                                  slot.isToday || hasWork
+                                    ? tokens.typography.weight.bold
+                                    : tokens.typography.weight.regular,
+                              },
+                            ]}
+                          >
+                            {slot.letter}
+                          </Text>
+                        </View>
+                      );
+                    });
+                  })()}
+                </View>
+              </ForgedSurface>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open recovery stats"
+                onPress={() => {
+                  haptics.lightTick();
+                  navigation.navigate('MainTabs', {
+                    screen: 'History',
+                    params: { initialTab: 'stats', focusMuscles: true, initialAtlasMode: 'recovery' },
+                  });
+                }}
+                style={styles.recoveryColWrap}
               >
-                <View style={styles.heatmapHeader}>
-                  <View style={styles.heatmapTitleWrap}>
+                <ForgedSurface
+                  variant="surface1"
+                  radius={tokens.radius.card}
+                  style={styles.recoveryCardCompact}
+                >
+                  <View style={styles.recoveryTopRow}>
                     <Text
                       style={[
                         styles.bentoTitle,
@@ -1168,180 +1239,521 @@ export function TodayScreen(): React.JSX.Element {
                         },
                       ]}
                     >
-                      Consistency
+                      Recovery
                     </Text>
-                    <Text
-                      numberOfLines={1}
+                    <View
                       style={[
-                        styles.bentoSubtext,
+                        styles.recoveryPctPill,
                         {
-                          color: tokens.color.text.secondary,
-                          fontFamily: tokens.typography.family.mono,
+                          backgroundColor: tokens.color.accent.emberTint,
+                          borderRadius: tokens.radius.pill,
                         },
                       ]}
                     >
-                      {metrics.consistency.subtitle}
-                    </Text>
+                      <Text
+                        style={[
+                          styles.recoveryPctText,
+                          {
+                            color: tokens.color.accent.ember,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.bold,
+                          },
+                        ]}
+                      >
+                        {`${metrics.readinessPct}%`}
+                      </Text>
+                    </View>
                   </View>
-                  <View style={styles.heatmapLegendRow}>
-                    <Text style={[styles.heatmapLegend, { color: tokens.color.text.muted }]}>
-                      Less
+                  <View
+                    style={[
+                      styles.recoveryScopeWell,
+                      {
+                        backgroundColor: tokens.color.bg.well,
+                        borderRadius: tokens.radius.md,
+                      },
+                    ]}
+                  >
+                    <RecoveryAnatomyPreview
+                      recoveryMap={metrics.recoveryMap}
+                      anchorDateKey={todayKey}
+                      width={44}
+                      height={74}
+                    />
+                  </View>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.bentoSubtext,
+                      {
+                        color: tokens.color.text.secondary,
+                        fontFamily: tokens.typography.family.body,
+                      },
+                    ]}
+                  >
+                    {(() => {
+                      const recCount = metrics.readinessChips.filter((c) => c.status !== 'fresh').length;
+                      return recCount === 0
+                        ? 'All fresh'
+                        : `${recCount} recovering`;
+                    })()}
+                  </Text>
+                </ForgedSurface>
+              </Pressable>
+            </Animated.View>
+          )}
+
+          {metrics && (
+            <>
+              {/* Full-Width Interactive Bodyweight Vernier Stage */}
+              <Animated.View entering={reducedMotion ? undefined : FadeInDown.delay(110).springify()}>
+                <ForgedSurface
+                  variant="surface1"
+                  radius={tokens.radius.card}
+                  style={styles.bodyweightCard}
+                >
+                  <View style={styles.bentoHeader}>
+                    <View style={styles.bodyweightTitleStack}>
+                      <Text
+                        style={[
+                          styles.bentoTitle,
+                          {
+                            color: tokens.color.text.primary,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.semibold,
+                          },
+                        ]}
+                      >
+                        Bodyweight
+                      </Text>
+                      <Text style={[styles.bentoSubtext, { color: tokens.color.text.muted }]}>
+                        {bwDeltaLabel}
+                      </Text>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Open bodyweight log"
+                      hitSlop={ICON_HIT_SLOP}
+                      onPress={() => navigation.navigate('Body', { initialTab: 'weight' })}
+                      style={[
+                        styles.changeWorkoutPill,
+                        { backgroundColor: tokens.color.bg.surface2 },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.smallAction,
+                          {
+                            color: tokens.color.accent.ember,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.semibold,
+                          },
+                        ]}
+                      >
+                        + Log
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                    style={[
+                      styles.heroWeightValue,
+                      {
+                        color: metrics.weightProgress.latestKg === null
+                          ? tokens.color.text.muted
+                          : tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.bold,
+                      },
+                    ]}
+                  >
+                    {metrics.weightProgress.latestKg === null
+                      ? EMPTY_METRIC
+                      : formatBodyweight(metrics.weightProgress.latestKg, unit)}
+                  </Text>
+
+                  {weightSparklinePoints.length >= 2 ? (
+                    <SkiaTrendSparkline points={weightSparklinePoints} height={80} />
+                  ) : (
+                    <View style={styles.caliperRulerWrap}>
+                      {(() => {
+                        const baseNum =
+                          metrics.weightProgress.latestKg !== null
+                            ? Math.round(kgToUnit(metrics.weightProgress.latestKg, unit))
+                            : null;
+                        return (
+                          <Svg width="100%" height={46} viewBox="0 0 280 46" preserveAspectRatio="none">
+                            <Rect
+                              x={0}
+                              y={8}
+                              width={280}
+                              height={24}
+                              rx={8}
+                              fill={tokens.color.bg.well}
+                            />
+                            {Array.from({ length: 21 }, (_, idx) => {
+                              const x = 14 + idx * 12.6;
+                              const isMajor = idx % 5 === 0;
+                              return (
+                                <Line
+                                  key={`cal_${idx}`}
+                                  x1={x}
+                                  x2={x}
+                                  y1={isMajor ? 10 : 15}
+                                  y2={isMajor ? 29 : 25}
+                                  stroke={
+                                    isMajor
+                                      ? tokens.color.text.muted
+                                      : tokens.color.border.control
+                                  }
+                                  strokeWidth={isMajor ? 1.5 : 1}
+                                />
+                              );
+                            })}
+                            {baseNum !== null &&
+                              [-2, -1, 0, 1, 2].map((delta, idx) => (
+                                <SvgText
+                                  key={`cal_lbl_${delta}`}
+                                  x={14 + idx * 5 * 12.6}
+                                  y={43}
+                                  fill={
+                                    delta === 0
+                                      ? tokens.color.accent.ember
+                                      : tokens.color.text.muted
+                                  }
+                                  fontSize={10.5}
+                                  fontWeight={delta === 0 ? '700' : '500'}
+                                  textAnchor="middle"
+                                >
+                                  {String(baseNum + delta)}
+                                </SvgText>
+                              ))}
+                            {latestWeights.length === 1 && (
+                              <>
+                                <Line
+                                  x1={140}
+                                  x2={140}
+                                  y1={4}
+                                  y2={34}
+                                  stroke={tokens.color.accent.ember}
+                                  strokeWidth={2.2}
+                                />
+                                <Circle cx={140} cy={20} r={4.5} fill={tokens.color.accent.ember} />
+                              </>
+                            )}
+                          </Svg>
+                        );
+                      })()}
+                    </View>
+                  )}
+                </ForgedSurface>
+              </Animated.View>
+
+              {/* Unified Weekly Muscle Sets Target Card + Consistency Matrix */}
+              <Animated.View
+                entering={reducedMotion ? undefined : FadeInDown.delay(160).springify()}
+                style={styles.stackGap}
+              >
+                <ForgedSurface
+                  variant="surface1"
+                  radius={tokens.radius.card}
+                  style={styles.muscleTargetsCard}
+                >
+                  <View style={styles.sectionHeader}>
+                    <Text
+                      style={[
+                        styles.sectionTitle,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.heading,
+                          fontWeight: tokens.typography.weight.bold,
+                        },
+                      ]}
+                    >
+                      Weekly volume landmarks
                     </Text>
-                    {([0, 1, 2, 3, 4] as const).map((lvl) => {
-                      const swatchColor =
-                        lvl === 0
-                          ? tokens.color.bg.well
-                          : lvl === 1
-                            ? tokens.color.heat.level1
-                            : lvl === 2
-                              ? tokens.color.heat.level2
-                              : lvl === 3
-                                ? tokens.color.heat.level3
-                                : tokens.color.heat.level4;
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Open full muscle distribution"
+                      onPress={() =>
+                        navigation.navigate('MainTabs', {
+                          screen: 'History',
+                          params: { initialTab: 'stats', focusMuscles: true },
+                        })
+                      }
+                      style={styles.muscleMapLink}
+                    >
+                      <Text
+                        style={[
+                          styles.muscleMapLinkText,
+                          {
+                            color: tokens.color.accent.ember,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.semibold,
+                          },
+                        ]}
+                      >
+                        Atlas
+                      </Text>
+                      <ChevronRightIcon size={14} color={tokens.color.accent.ember} />
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.muscleRowsStack}>
+                    {metrics.muscleTiles.map((tile) => {
+                      const pct = Math.min(100, Math.round((tile.completed / tile.target) * 100));
+                      const labelText = ({
+                        chest: 'Chest',
+                        back: 'Back',
+                        shoulders: 'Shoulders',
+                        quads: 'Quads',
+                        hamstrings: 'Hamstrings',
+                        glutes: 'Glutes',
+                        biceps: 'Biceps',
+                        triceps: 'Triceps',
+                        calves: 'Calves',
+                        core: 'Core',
+                      } as const)[tile.muscle];
                       return (
-                        <View
-                          key={lvl}
-                          style={[
-                            styles.heatmapLegendSwatch,
-                            {
-                              backgroundColor: swatchColor,
-                              borderColor:
-                                lvl === 0 ? tokens.color.border.hairline : swatchColor,
-                            },
-                          ]}
-                        />
+                        <View key={tile.muscle} style={styles.muscleGaugeRow}>
+                          <View style={styles.muscleGaugeHeader}>
+                            <Text
+                              style={[
+                                styles.muscleTileName,
+                                {
+                                  color: tokens.color.text.primary,
+                                  fontFamily: tokens.typography.family.heading,
+                                  fontWeight: tokens.typography.weight.semibold,
+                                },
+                              ]}
+                            >
+                              {labelText}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.muscleTileRatio,
+                                {
+                                  color: tokens.color.text.secondary,
+                                  fontFamily: tokens.typography.family.heading,
+                                },
+                              ]}
+                            >
+                              {`${tile.completed} / ${tile.target} sets`}
+                            </Text>
+                          </View>
+                          <View style={[styles.muscleBarTrack, { backgroundColor: tokens.color.bg.well }]}>
+                            <View
+                              style={[
+                                styles.muscleBarFill,
+                                {
+                                  width: `${pct}%`,
+                                  backgroundColor:
+                                    tile.completed > 0
+                                      ? tokens.color.accent.ember
+                                      : tokens.color.border.hairline,
+                                },
+                              ]}
+                            />
+                          </View>
+                        </View>
                       );
                     })}
-                    <Text style={[styles.heatmapLegend, { color: tokens.color.text.muted }]}>
-                      More
-                    </Text>
                   </View>
-                </View>
+                </ForgedSurface>
 
-                <View
-                  accessibilityLabel={metrics.consistency.accessibilityLabel}
-                  style={styles.heatmapBody}
+                <ForgedSurface
+                  variant="surface1"
+                  radius={tokens.radius.card}
+                  style={styles.heatmapCard}
                 >
-                  {/* Week headers for early progressive 4–6 week view */}
-                  {metrics.consistency.windowWeeks <= 6 && (
-                    <View style={styles.heatmapWeekLabelsRow}>
-                      <View style={styles.heatmapDayRailSpacer} />
-                      <View style={styles.heatmapWeekLabelsTrack}>
-                        {metrics.consistency.weeks.map((week) => (
-                          <Text
-                            key={`lbl-${week.weekStartKey}`}
-                            numberOfLines={1}
+                  <View style={styles.heatmapHeader}>
+                    <View style={styles.heatmapTitleWrap}>
+                      <Text
+                        style={[
+                          styles.bentoTitle,
+                          {
+                            color: tokens.color.text.primary,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.semibold,
+                          },
+                        ]}
+                      >
+                        Consistency
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.bentoSubtext,
+                          {
+                            color: tokens.color.text.secondary,
+                            fontFamily: tokens.typography.family.body,
+                          },
+                        ]}
+                      >
+                        {metrics.consistency.subtitle}
+                      </Text>
+                    </View>
+                    <View style={styles.heatmapLegendRow}>
+                      <Text style={[styles.heatmapLegend, { color: tokens.color.text.muted }]}>
+                        Less
+                      </Text>
+                      {([0, 1, 2, 3, 4] as const).map((lvl) => {
+                        const swatchColor =
+                          lvl === 0
+                            ? tokens.color.bg.well
+                            : lvl === 1
+                              ? tokens.color.heat.level1
+                              : lvl === 2
+                                ? tokens.color.heat.level2
+                                : lvl === 3
+                                  ? tokens.color.heat.level3
+                                  : tokens.color.heat.level4;
+                        return (
+                          <View
+                            key={lvl}
                             style={[
-                              styles.heatmapWeekLabel,
+                              styles.heatmapLegendSwatch,
                               {
-                                color: tokens.color.text.muted,
-                                fontFamily: tokens.typography.family.mono,
+                                backgroundColor: swatchColor,
+                                borderColor:
+                                  lvl === 0 ? tokens.color.border.hairline : swatchColor,
                               },
                             ]}
+                          />
+                        );
+                      })}
+                      <Text style={[styles.heatmapLegend, { color: tokens.color.text.muted }]}>
+                        More
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View
+                    accessibilityLabel={metrics.consistency.accessibilityLabel}
+                    style={styles.heatmapBody}
+                  >
+                    {metrics.consistency.windowWeeks <= 6 && (
+                      <View style={styles.heatmapWeekLabelsRow}>
+                        <View style={styles.heatmapDayRailSpacer} />
+                        <View style={styles.heatmapWeekLabelsTrack}>
+                          {metrics.consistency.weeks.map((week) => (
+                            <Text
+                              key={`lbl-${week.weekStartKey}`}
+                              numberOfLines={1}
+                              style={[
+                                styles.heatmapWeekLabel,
+                                {
+                                  color: tokens.color.text.muted,
+                                  fontFamily: tokens.typography.family.body,
+                                },
+                              ]}
+                            >
+                              {week.label}
+                            </Text>
+                          ))}
+                        </View>
+                      </View>
+                    )}
+
+                    <View style={styles.heatmapMatrixRow}>
+                      <View style={styles.heatmapDayRail}>
+                        {CADENCE_LETTERS.map((letter, idx) => (
+                          <View
+                            key={`rail-${idx}`}
+                            style={
+                              metrics.consistency.windowWeeks <= 12
+                                ? styles.heatmapDayRailSlotBar
+                                : styles.heatmapDayRailSlotCompact
+                            }
                           >
-                            {week.label}
-                          </Text>
+                            <Text
+                              style={[
+                                styles.heatmapDayRailText,
+                                {
+                                  color: tokens.color.text.muted,
+                                  fontFamily: tokens.typography.family.body,
+                                },
+                              ]}
+                            >
+                              {letter}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+
+                      <View
+                        style={[
+                          styles.heatmapGrid,
+                          metrics.consistency.windowWeeks <= 6 && styles.heatmapGridSpacious,
+                        ]}
+                      >
+                        {metrics.consistency.weeks.map((week) => (
+                          <View
+                            key={week.weekStartKey}
+                            style={[
+                              styles.heatmapWeek,
+                              metrics.consistency.windowWeeks <= 6 && styles.heatmapWeekSpacious,
+                            ]}
+                          >
+                            {week.cells.map((cell) => {
+                              const isLogged = cell.state === 'logged';
+                              const isFuture = cell.state === 'future';
+                              const isPreJourney = cell.state === 'pre_journey';
+                              const fillColor = isLogged
+                                ? cell.count === 1
+                                  ? tokens.color.heat.level1
+                                  : cell.count === 2
+                                    ? tokens.color.heat.level2
+                                    : cell.count === 3
+                                      ? tokens.color.heat.level3
+                                      : tokens.color.heat.level4
+                                : tokens.color.bg.well;
+
+                              const borderColor = cell.isToday
+                                ? tokens.color.text.primary
+                                : isLogged
+                                  ? fillColor
+                                  : tokens.color.border.hairline;
+
+                              const cellOpacity = isFuture ? 0.35 : isPreJourney ? 0.22 : 1;
+
+                              return (
+                                <View
+                                  key={cell.dateKey}
+                                  accessibilityLabel={`${cell.dateKey}: ${cell.count} workouts`}
+                                  style={[
+                                    metrics.consistency.windowWeeks <= 12
+                                      ? styles.heatmapCellBar
+                                      : styles.heatmapCell,
+                                    {
+                                      backgroundColor: fillColor,
+                                      borderColor,
+                                      borderWidth: 1,
+                                      borderStyle:
+                                        (isFuture || isPreJourney) && !cell.isToday
+                                          ? 'dashed'
+                                          : 'solid',
+                                      opacity: cellOpacity,
+                                    },
+                                  ]}
+                                />
+                              );
+                            })}
+                          </View>
                         ))}
                       </View>
                     </View>
-                  )}
-
-                  <View style={styles.heatmapMatrixRow}>
-                    <View style={styles.heatmapDayRail}>
-                      {CADENCE_LETTERS.map((letter, idx) => (
-                        <View
-                          key={`rail-${idx}`}
-                          style={
-                            metrics.consistency.windowWeeks <= 12
-                              ? styles.heatmapDayRailSlotBar
-                              : styles.heatmapDayRailSlotCompact
-                          }
-                        >
-                          <Text
-                            style={[
-                              styles.heatmapDayRailText,
-                              {
-                                color: tokens.color.text.muted,
-                                fontFamily: tokens.typography.family.mono,
-                              },
-                            ]}
-                          >
-                            {letter}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-
-                    <View
-                      style={[
-                        styles.heatmapGrid,
-                        metrics.consistency.windowWeeks <= 6 && styles.heatmapGridSpacious,
-                      ]}
-                    >
-                      {metrics.consistency.weeks.map((week) => (
-                        <View
-                          key={week.weekStartKey}
-                          style={[
-                            styles.heatmapWeek,
-                            metrics.consistency.windowWeeks <= 6 && styles.heatmapWeekSpacious,
-                          ]}
-                        >
-                          {week.cells.map((cell) => {
-                            const isLogged = cell.state === 'logged';
-                            const isFuture = cell.state === 'future';
-                            const isPreJourney = cell.state === 'pre_journey';
-                            const fillColor = isLogged
-                              ? cell.count === 1
-                                ? tokens.color.heat.level1
-                                : cell.count === 2
-                                  ? tokens.color.heat.level2
-                                  : cell.count === 3
-                                    ? tokens.color.heat.level3
-                                    : tokens.color.heat.level4
-                              : tokens.color.bg.well;
-
-                            const borderColor = cell.isToday
-                              ? tokens.color.text.primary
-                              : isLogged
-                                ? fillColor
-                                : tokens.color.border.hairline;
-
-                            const cellOpacity = isFuture ? 0.35 : isPreJourney ? 0.22 : 1;
-
-                            return (
-                              <View
-                                key={cell.dateKey}
-                                accessibilityLabel={`${cell.dateKey}: ${cell.count} workouts`}
-                                style={[
-                                  metrics.consistency.windowWeeks <= 12
-                                    ? styles.heatmapCellBar
-                                    : styles.heatmapCell,
-                                  {
-                                    backgroundColor: fillColor,
-                                    borderColor,
-                                    borderWidth: 1,
-                                    borderStyle:
-                                      (isFuture || isPreJourney) && !cell.isToday
-                                        ? 'dashed'
-                                        : 'solid',
-                                    opacity: cellOpacity,
-                                  },
-                                ]}
-                              />
-                            );
-                          })}
-                        </View>
-                      ))}
-                    </View>
                   </View>
-                </View>
 
-                {metrics.consistency.totalSessionsInWindow === 0 && (
-                  <Text style={[styles.emptyHeatmap, { color: tokens.color.text.muted }]}>
-                    Log your first session to light up Week 1
-                  </Text>
-                )}
-              </View>
+                  {metrics.consistency.totalSessionsInWindow === 0 && (
+                    <Text style={[styles.emptyHeatmap, { color: tokens.color.text.muted }]}>
+                      Log your first session to light up Week 1
+                    </Text>
+                  )}
+                </ForgedSurface>
+              </Animated.View>
             </>
           )}
 
@@ -1378,39 +1790,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
-  brandLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  brandMark: {
-    height: 28,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderRadius: 9,
-  },
-  brandText: {
-    fontSize: 10,
-    letterSpacing: 0.8,
-  },
-  titleHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-  },
-  programMeta: {
-    fontSize: 10,
-    letterSpacing: 0.6,
-    textAlign: 'right',
-    flexShrink: 1,
-  },
   headerTitleCol: {
     flex: 1,
     gap: 2,
   },
   dateLine: {
+    fontSize: 13,
+    lineHeight: 18,
     includeFontPadding: false,
   },
   screenTitle: {
@@ -1423,91 +1809,105 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   circleIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
   },
   avatarIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
     overflow: 'hidden',
   },
   headerAvatarImg: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
   },
   headerAvatarMonogram: {
-    fontSize: 12.5,
+    fontSize: 13,
     letterSpacing: 0.4,
     includeFontPadding: false,
+  },
+  stackGap: {
+    gap: 14,
   },
   bentoRow: {
     flexDirection: 'row',
     gap: 12,
   },
-  bentoCard: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 140,
-    padding: 12,
-    borderWidth: 1,
-    borderRadius: 18,
-    gap: 5,
-  },
   bentoHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   bentoTitle: {
-    fontSize: 13,
+    fontSize: 15,
+    lineHeight: 20,
     includeFontPadding: false,
   },
   bentoValue: {
-    fontSize: 19,
-    lineHeight: 24,
+    fontSize: 22,
+    lineHeight: 26,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
   bentoSubtext: {
-    fontSize: 10,
-    lineHeight: 14,
+    fontSize: 12,
+    lineHeight: 16,
     includeFontPadding: false,
   },
   smallAction: {
-    fontSize: 10,
-    letterSpacing: 0.5,
+    fontSize: 12,
+    includeFontPadding: false,
   },
-  weightTrend: {
-    height: 60,
-    width: '100%',
-    marginTop: 'auto',
+  bodyweightCard: {
+    padding: 16,
+    gap: 10,
+  },
+  bodyweightTitleStack: {
+    flex: 1,
+    gap: 2,
+  },
+  heroWeightValue: {
+    fontSize: 26,
+    lineHeight: 30,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  readinessWideCard: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  readinessTextCol: {
+    flex: 1,
+    gap: 4,
   },
   readinessArcWrap: {
-    width: 112,
-    height: 60,
-    alignSelf: 'center',
+    width: 108,
+    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   readinessArcLabel: {
     position: 'absolute',
-    top: 31,
+    top: 29,
     fontSize: 13,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
   heatmapCard: {
-    padding: 14,
-    borderWidth: 1,
+    padding: 16,
     borderRadius: 20,
     gap: 12,
   },
@@ -1535,7 +1935,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   heatmapLegend: {
-    fontSize: 9,
+    fontSize: 12,
     includeFontPadding: false,
   },
   heatmapBody: {
@@ -1547,7 +1947,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   heatmapDayRailSpacer: {
-    width: 12,
+    width: 14,
   },
   heatmapWeekLabelsTrack: {
     flex: 1,
@@ -1556,8 +1956,7 @@ const styles = StyleSheet.create({
   },
   heatmapWeekLabel: {
     flex: 1,
-    fontSize: 9,
-    letterSpacing: 0.3,
+    fontSize: 12,
     includeFontPadding: false,
   },
   heatmapMatrixRow: {
@@ -1566,7 +1965,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   heatmapDayRail: {
-    width: 12,
+    width: 14,
     justifyContent: 'space-between',
     gap: 3,
   },
@@ -1581,7 +1980,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   heatmapDayRailText: {
-    fontSize: 8.5,
+    fontSize: 12,
     includeFontPadding: false,
   },
   heatmapGrid: {
@@ -1611,89 +2010,218 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   emptyHeatmap: {
-    fontSize: 11,
-    lineHeight: 15,
-  },
-  weekGoalHeading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  weekGoalRing: {
-    width: 68,
-    height: 68,
-    alignSelf: 'center',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  weekGoalRingLabel: {
-    position: 'absolute',
-    fontSize: 14,
-    fontVariant: ['tabular-nums'],
-    includeFontPadding: false,
-  },
-  weekGoalSubrow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    fontSize: 12,
+    lineHeight: 17,
   },
   cadenceRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     justifyContent: 'space-between',
     marginTop: 'auto',
+    paddingTop: 4,
   },
   cadenceWell: {
     flex: 1,
-    minHeight: 176,
-    padding: 12,
-    borderWidth: 1,
+    minHeight: 162,
+    padding: 14,
+    borderRadius: 18,
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 5,
   },
   cadenceSlot: {
-    width: 14,
+    flex: 1,
     alignItems: 'center',
     gap: 5,
   },
   cadenceLetter: {
-    fontSize: 11,
-    lineHeight: 13,
+    fontSize: 11.5,
+    lineHeight: 15,
     includeFontPadding: false,
   },
-  cadenceBar: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+  rhythmCardWide: {
+    flex: 1.45,
+    minWidth: 0,
+    minHeight: 168,
+    padding: 15,
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  recoveryCard: {
+  rhythmHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  rhythmCountBadge: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  equalizerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 6,
+    paddingTop: 4,
+  },
+  eqSetLabel: {
+    fontSize: 10,
+    lineHeight: 12,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  eqGhostTrack: {
+    width: 14,
+    height: 54,
+    borderRadius: 7,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  eqFillBar: {
+    width: 14,
+    borderRadius: 7,
+  },
+  recoveryColWrap: {
     flex: 1,
     minWidth: 0,
-    minHeight: 136,
-    padding: 12,
-    borderWidth: 1,
-    borderRadius: 18,
-    justifyContent: 'space-between',
-    gap: 4,
   },
-  recoveryFigureRow: {
-    height: 96,
+  recoveryCardCompact: {
+    flex: 1,
+    minHeight: 168,
+    padding: 14,
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  recoveryScopeWell: {
+    height: 82,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  recoveryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  recoveryPctPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  recoveryPctText: {
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   heroCard: {
-    padding: 16,
-    gap: 12,
+    padding: 18,
+    gap: 14,
   },
-  changeWorkoutPill: {
-    minHeight: 28,
-    paddingHorizontal: 9,
+  flexOne: {
+    flex: 1,
+  },
+  runwayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 4,
+  },
+  runwaySegment: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
+  },
+  heroActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 2,
+  },
+  heroSwitchBtn: {
+    height: 54,
+    minWidth: 74,
+    paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderRadius: 14,
+  },
+  heroSwitchText: {
+    fontSize: 14,
+    includeFontPadding: false,
+  },
+  horizonColStart: {
+    flex: 1,
+    paddingEnd: 10,
+    gap: 4,
+  },
+  horizonColMid: {
+    flex: 1,
+    paddingHorizontal: 10,
+    gap: 4,
+  },
+  horizonColEnd: {
+    flex: 1,
+    paddingStart: 10,
+    gap: 4,
+  },
+  horizonNumber: {
+    fontSize: 24,
+    lineHeight: 28,
+    letterSpacing: -0.6,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  caliperRulerWrap: {
+    paddingTop: 4,
+  },
+  muscleTargetsCard: {
+    padding: 16,
+    gap: 14,
+  },
+  muscleRowsStack: {
+    gap: 12,
+  },
+  muscleGaugeRow: {
+    gap: 6,
+  },
+  muscleGaugeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  heroPreviewChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  heroLiftChip: {
+    maxWidth: '62%',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  heroLiftChipText: {
+    fontSize: 11.5,
+    lineHeight: 15,
+    includeFontPadding: false,
+  },
+  heroSplitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 14,
+  },
+  heroSplitText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 6,
+  },
+  changeWorkoutPill: {
+    minHeight: 34,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 999,
   },
   changeWorkoutText: {
-    fontSize: 10,
+    fontSize: 12,
     includeFontPadding: false,
   },
   heroMetaRow: {
@@ -1888,7 +2416,7 @@ const styles = StyleSheet.create({
     paddingTop: 6,
   },
   weightBaselineHint: {
-    fontSize: 10,
+    fontSize: 12,
     includeFontPadding: false,
   },
   deloadBody: {
@@ -1896,8 +2424,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   deloadKicker: {
-    fontSize: 10,
-    letterSpacing: 0.9,
+    fontSize: 13,
     includeFontPadding: false,
   },
   deloadText: {
@@ -1912,7 +2439,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   deloadDismissText: {
-    fontSize: 11.5,
+    fontSize: 12,
     includeFontPadding: false,
   },
   readinessRow: {

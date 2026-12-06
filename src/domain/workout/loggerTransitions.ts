@@ -4,7 +4,7 @@
  * Enforces deterministic HAKI 2026 Auto-Advance Discipline:
  * - Logging any unlogged set advances focus to the next unlogged set in the same exercise.
  * - Logging the final working set collapses the completed exercise (`Done`) and advances focus
- *   to the next unlogged exercise's first unlogged set (or dismisses the keypad if all sets are complete).
+ *   to the next unlogged exercise's first unlogged set (or clears focus if all sets are complete).
  * - Reopening an active session initializes already-completed exercises as collapsed.
  */
 
@@ -18,7 +18,7 @@ export type LoggerAdvanceTransition =
       readonly collapsedExerciseId?: string;
     }
   | {
-      readonly action: 'dismiss_keypad';
+      readonly action: 'clear_focus';
       readonly collapsedExerciseId?: string;
     };
 
@@ -54,7 +54,7 @@ export function findNextAutoAdvanceTarget(
 ): LoggerAdvanceTransition {
   const currentExercise = exercises[loggedExerciseIndex];
   if (!currentExercise) {
-    return { action: 'dismiss_keypad' };
+    return { action: 'clear_focus' };
   }
 
   // 1. Next unlogged set AFTER loggedSetIndex in the same exercise
@@ -110,9 +110,9 @@ export function findNextAutoAdvanceTarget(
     }
   }
 
-  // 4. Every set in the session is logged -> collapse completed exercise & dismiss keypad
+  // 4. Every set in the session is logged -> collapse completed exercise & clear focus
   return {
-    action: 'dismiss_keypad',
+    action: 'clear_focus',
     collapsedExerciseId: completedId,
   };
 }

@@ -1,5 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { haptics } from '../../native/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
 import { concentricRadius } from '../../theme/tokens';
@@ -32,16 +38,48 @@ export function SegmentedControl<T extends string>({
   accessibilityLabel,
 }: SegmentedControlProps<T>): React.JSX.Element {
   const tokens = useTheme();
+  const reducedMotion = useReducedMotion();
   const outerRadius = tokens.radius.lg;
   const pad = 3;
   const innerRadius = concentricRadius(outerRadius, pad);
   const height = compact ? 36 : 48;
+  const thumbHeight = height - pad * 2;
   const verticalSlop = Math.max(0, Math.ceil((tokens.spacing.touchMin - height) / 2));
+
+  const [trackWidth, setTrackWidth] = useState(0);
+  const selectedIndex = Math.max(
+    0,
+    options.findIndex((opt) => opt.value === value)
+  );
+  const innerWidth = Math.max(0, trackWidth - pad * 2);
+  const slotWidth = options.length > 0 ? innerWidth / options.length : 0;
+
+  const thumbX = useSharedValue(0);
+
+  useEffect(() => {
+    if (slotWidth <= 0) return;
+    const targetX = selectedIndex * slotWidth;
+    if (reducedMotion) {
+      thumbX.value = targetX;
+    } else {
+      thumbX.value = withSpring(targetX, tokens.motion.spring.snappy);
+    }
+  }, [selectedIndex, slotWidth, reducedMotion, thumbX, tokens.motion.spring.snappy]);
+
+  const thumbAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: thumbX.value }],
+  }));
 
   return (
     <View
       accessibilityRole="tablist"
       accessibilityLabel={accessibilityLabel}
+      onLayout={(event) => {
+        const w = event.nativeEvent.layout.width;
+        if (Math.abs(w - trackWidth) > 1) {
+          setTrackWidth(w);
+        }
+      }}
       style={[
         styles.track,
         {
@@ -52,6 +90,24 @@ export function SegmentedControl<T extends string>({
         },
       ]}
     >
+      {slotWidth > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.slidingThumb,
+            {
+              top: pad,
+              left: pad,
+              width: slotWidth,
+              height: thumbHeight,
+              borderRadius: innerRadius,
+              backgroundColor: tokens.color.bg.surface2,
+              boxShadow: tokens.shadow.surface,
+            },
+            thumbAnimStyle,
+          ]}
+        />
+      )}
       {options.map((opt) => {
         const isSelected = opt.value === value;
         return (
@@ -69,10 +125,11 @@ export function SegmentedControl<T extends string>({
             style={[
               styles.segment,
               {
-                height: height - pad * 2,
+                height: thumbHeight,
                 borderRadius: innerRadius,
-                backgroundColor: isSelected ? tokens.color.bg.surface2 : 'transparent',
-                boxShadow: isSelected ? tokens.shadow.surface : undefined,
+                backgroundColor:
+                  slotWidth <= 0 && isSelected ? tokens.color.bg.surface2 : 'transparent',
+                boxShadow: slotWidth <= 0 && isSelected ? tokens.shadow.surface : undefined,
               },
             ]}
           >
@@ -106,8 +163,11 @@ export function SegmentedControl<T extends string>({
 
 const styles = StyleSheet.create({
   track: {
+    position: 'relative',
     flexDirection: 'row',
-    gap: 3,
+  },
+  slidingThumb: {
+    position: 'absolute',
   },
   segment: {
     flex: 1,

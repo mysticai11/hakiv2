@@ -402,7 +402,7 @@ export function HistoryScreen(): React.JSX.Element {
               styles.subtitle,
               {
                 color: tokens.color.text.secondary,
-                fontFamily: tokens.typography.family.mono,
+                fontFamily: tokens.typography.family.body,
                 fontWeight: tokens.typography.weight.regular,
               },
             ]}
@@ -445,59 +445,18 @@ export function HistoryScreen(): React.JSX.Element {
 
       <GestureDetector gesture={historySwipeGesture}>
         <View style={styles.flexOne}>
-      {/* Clean Underlined Text Tabs (Workouts | Calendar | Stats) */}
-      <View
-        style={[
-          styles.underlineTabRow,
-          { borderBottomColor: tokens.color.border.hairline },
-        ]}
-      >
-        {(
-          [
+      {/* Spring-Animated Sub-Tabs (Workouts | Calendar | Stats) */}
+      <View style={styles.subTabWrap}>
+        <SegmentedControl<HistorySubTab>
+          accessibilityLabel="History view"
+          value={subTab}
+          onChange={setSubTab}
+          options={[
             { value: 'workouts', label: 'Workouts' },
             { value: 'calendar', label: 'Calendar' },
             { value: 'stats', label: 'Stats' },
-          ] as const
-        ).map((tab) => {
-          const isActive = subTab === tab.value;
-          return (
-            <Pressable
-              key={tab.value}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: isActive }}
-              onPress={() => {
-                haptics.lightTick();
-                setSubTab(tab.value);
-              }}
-              style={styles.underlineTabItem}
-            >
-              <Text
-                style={[
-                  styles.underlineTabText,
-                  {
-                    color: isActive ? tokens.color.text.primary : tokens.color.text.muted,
-                    fontFamily: isActive
-                      ? tokens.typography.family.heading
-                      : tokens.typography.family.body,
-                    fontWeight: isActive
-                      ? tokens.typography.weight.bold
-                      : tokens.typography.weight.medium,
-                  },
-                ]}
-              >
-                {tab.label}
-              </Text>
-              {isActive && (
-                <View
-                  style={[
-                    styles.underlineTabRule,
-                    { backgroundColor: tokens.color.accent.ember },
-                  ]}
-                />
-              )}
-            </Pressable>
-          );
-        })}
+          ]}
+        />
       </View>
 
       {/* TAB 1: WORKOUTS */}
@@ -616,7 +575,7 @@ export function HistoryScreen(): React.JSX.Element {
                           styles.monthMeta,
                           {
                             color: tokens.color.text.secondary,
-                            fontFamily: tokens.typography.family.mono,
+                            fontFamily: tokens.typography.family.body,
                             fontWeight: tokens.typography.weight.regular,
                           },
                         ]}
@@ -635,11 +594,20 @@ export function HistoryScreen(): React.JSX.Element {
                   ex.sets.some((s) => isWorkingSet(s) && s.isPR)
                 );
 
-                const metaParts: string[] = [formatSetCount(workingSets)];
+                const metricChips: Array<{ readonly key: string; readonly label: string }> = [
+                  { key: 'sets', label: formatSetCount(workingSets) },
+                ];
                 if (w.durationMinutes > 0) {
-                  metaParts.push(formatDuration(w.durationMinutes));
+                  metricChips.push({ key: 'dur', label: formatDuration(w.durationMinutes) });
                 }
-                metaParts.push(tonnage);
+                metricChips.push({ key: 'vol', label: tonnage });
+
+                const visibleLiftNames = w.exercises.slice(0, 2).map((e) => e.name);
+                const liftOverflow = Math.max(0, w.exercises.length - visibleLiftNames.length);
+                const liftSummaryText =
+                  visibleLiftNames.length > 0
+                    ? `${visibleLiftNames.join(' · ')}${liftOverflow > 0 ? ` +${liftOverflow}` : ''}`
+                    : '';
 
                 return (
                   <Pressable
@@ -650,15 +618,14 @@ export function HistoryScreen(): React.JSX.Element {
                       navigation.navigate('WorkoutDetail', { workoutId: w.id });
                     }}
                     style={({ pressed }) => [
-                      styles.workoutRow,
+                      styles.workoutCard,
                       {
-                        backgroundColor: pressed ? tokens.color.bg.surface2 : 'transparent',
+                        backgroundColor: pressed
+                          ? tokens.color.bg.surface2
+                          : tokens.color.bg.surface1,
+                        borderRadius: tokens.radius.card,
+                        boxShadow: tokens.shadow.surface,
                       },
-                      !item.isLatest &&
-                        !item.isFirstInMonth && {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: tokens.color.border.hairline,
-                        },
                     ]}
                   >
                     {item.isLatest && (
@@ -667,7 +634,7 @@ export function HistoryScreen(): React.JSX.Element {
                           styles.latestDatumRail,
                           styles.pointerNone,
                           {
-                            width: 2.5,
+                            width: 3,
                             backgroundColor: tokens.color.accent.ember,
                           },
                         ]}
@@ -684,7 +651,7 @@ export function HistoryScreen(): React.JSX.Element {
                               {
                                 color: tokens.color.text.primary,
                                 fontFamily: tokens.typography.family.heading,
-                                fontWeight: tokens.typography.weight.semibold,
+                                fontWeight: tokens.typography.weight.bold,
                               },
                             ]}
                           >
@@ -694,10 +661,26 @@ export function HistoryScreen(): React.JSX.Element {
                             <View
                               accessibilityLabel="Contains personal record"
                               style={[
-                                styles.inlinePrDot,
-                                { backgroundColor: tokens.color.accent.ember },
+                                styles.prBadgePill,
+                                {
+                                  backgroundColor: tokens.color.accent.emberTint,
+                                  borderRadius: tokens.radius.pill,
+                                },
                               ]}
-                            />
+                            >
+                              <Text
+                                style={[
+                                  styles.prBadgeText,
+                                  {
+                                    color: tokens.color.accent.ember,
+                                    fontFamily: tokens.typography.family.heading,
+                                    fontWeight: tokens.typography.weight.bold,
+                                  },
+                                ]}
+                              >
+                                PR
+                              </Text>
+                            </View>
                           )}
                         </View>
                       </View>
@@ -705,9 +688,9 @@ export function HistoryScreen(): React.JSX.Element {
                         style={[
                           styles.rowDate,
                           {
-                            color: tokens.color.text.secondary,
-                            fontFamily: tokens.typography.family.mono,
-                            fontWeight: tokens.typography.weight.regular,
+                            color: tokens.color.text.muted,
+                            fontFamily: tokens.typography.family.body,
+                            fontWeight: tokens.typography.weight.medium,
                           },
                         ]}
                       >
@@ -715,33 +698,77 @@ export function HistoryScreen(): React.JSX.Element {
                       </Text>
                     </View>
 
-                    <Text
-                      style={[
-                        styles.rowStats,
-                        {
-                          color: tokens.color.text.secondary,
-                          fontFamily: tokens.typography.family.mono,
-                          fontWeight: tokens.typography.weight.regular,
-                        },
-                      ]}
-                    >
-                      {metaParts.join(' · ')}
-                    </Text>
+                    <View style={styles.metricPillsRow}>
+                      {metricChips.map((chip) => (
+                        <View
+                          key={chip.key}
+                          style={[
+                            styles.metricPill,
+                            {
+                              backgroundColor: tokens.color.bg.well,
+                              borderRadius: tokens.radius.sm,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.metricPillText,
+                              {
+                                color: tokens.color.text.primary,
+                                fontFamily: tokens.typography.family.heading,
+                                fontWeight: tokens.typography.weight.semibold,
+                              },
+                            ]}
+                          >
+                            {chip.label}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
 
-                    {topMuscles.length > 0 && (
+                    {liftSummaryText.length > 0 && (
                       <Text
                         numberOfLines={1}
                         style={[
-                          styles.muscleInlineText,
+                          styles.liftSummaryText,
                           {
-                            color: tokens.color.text.muted,
+                            color: tokens.color.text.secondary,
                             fontFamily: tokens.typography.family.body,
-                            fontWeight: tokens.typography.weight.regular,
                           },
                         ]}
                       >
-                        {topMuscles.map((m) => formatMuscleLabel(m)).join(' · ')}
+                        {liftSummaryText}
                       </Text>
+                    )}
+
+                    {topMuscles.length > 0 && (
+                      <View style={styles.muscleChipRow}>
+                        {topMuscles.map((m) => (
+                          <View
+                            key={m}
+                            style={[
+                              styles.muscleChip,
+                              {
+                                backgroundColor: tokens.color.bg.well,
+                                borderRadius: tokens.radius.pill,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.muscleChipText,
+                                {
+                                  color: tokens.color.text.muted,
+                                  fontFamily: tokens.typography.family.body,
+                                  fontWeight: tokens.typography.weight.medium,
+                                },
+                              ]}
+                            >
+                              {formatMuscleLabel(m)}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
                     )}
                   </Pressable>
                 );
@@ -828,8 +855,8 @@ export function HistoryScreen(): React.JSX.Element {
                     styles.calWeekday,
                     {
                       color: tokens.color.text.muted,
-                      fontFamily: tokens.typography.family.mono,
-                      fontWeight: tokens.typography.weight.regular,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.semibold,
                     },
                   ]}
                 >
@@ -866,6 +893,11 @@ export function HistoryScreen(): React.JSX.Element {
                     <View
                       style={[
                         styles.calTile,
+                        hasWorkout &&
+                          !isSelected && {
+                            backgroundColor: tokens.color.accent.emberTint,
+                            borderRadius: tokens.radius.sm,
+                          },
                         isSelected && {
                           backgroundColor: tokens.color.bg.surface2,
                           borderColor: tokens.color.accent.ember,
@@ -878,15 +910,15 @@ export function HistoryScreen(): React.JSX.Element {
                         style={[
                           styles.calDayNum,
                           {
-                            color: isSelected
-                              ? tokens.color.text.primary
-                              : tokens.color.text.primary,
-                            fontFamily: isSelected
-                              ? tokens.typography.family.monoBold
-                              : tokens.typography.family.mono,
-                            fontWeight: isSelected
-                              ? tokens.typography.weight.bold
-                              : tokens.typography.weight.regular,
+                            color: tokens.color.text.primary,
+                            fontFamily:
+                              isSelected || hasWorkout
+                                ? tokens.typography.family.heading
+                                : tokens.typography.family.body,
+                            fontWeight:
+                              isSelected || hasWorkout
+                                ? tokens.typography.weight.bold
+                                : tokens.typography.weight.regular,
                           },
                         ]}
                       >
@@ -1084,7 +1116,7 @@ export function HistoryScreen(): React.JSX.Element {
                         styles.rowStats,
                         {
                           color: tokens.color.text.secondary,
-                          fontFamily: tokens.typography.family.mono,
+                          fontFamily: tokens.typography.family.body,
                           fontWeight: tokens.typography.weight.regular,
                         },
                       ]}
@@ -1153,12 +1185,12 @@ export function HistoryScreen(): React.JSX.Element {
                   styles.insightsKicker,
                   {
                     color: tokens.color.text.muted,
-                    fontFamily: tokens.typography.family.monoBold,
+                    fontFamily: tokens.typography.family.heading,
                     fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
-                SYSTEMIC READINESS
+                Systemic readiness
               </Text>
               <Text
                 style={[
@@ -1167,7 +1199,7 @@ export function HistoryScreen(): React.JSX.Element {
                     color: fatigueReport.deloadRecommended
                       ? tokens.color.accent.ember
                       : tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.monoBold,
+                    fontFamily: tokens.typography.family.heading,
                     fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
@@ -1242,7 +1274,8 @@ export function HistoryScreen(): React.JSX.Element {
                       styles.plateauTag,
                       {
                         color: tokens.color.accent.ember,
-                        fontFamily: tokens.typography.family.mono,
+                        fontFamily: tokens.typography.family.body,
+                        fontWeight: tokens.typography.weight.medium,
                       },
                     ]}
                   >
@@ -1335,30 +1368,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     includeFontPadding: false,
   },
-  underlineTabRow: {
-    flexDirection: 'row',
+  subTabWrap: {
     paddingHorizontal: 16,
     marginBottom: 12,
-    borderBottomWidth: 0.75,
-    gap: 24,
-  },
-  underlineTabItem: {
-    position: 'relative',
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingBottom: 8,
-  },
-  underlineTabText: {
-    fontSize: 14,
-    includeFontPadding: false,
-  },
-  underlineTabRule: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: -0.75,
-    height: 2.5,
-    borderRadius: 1.5,
   },
   pointerNone: {
     pointerEvents: 'none',
@@ -1407,20 +1419,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
-  workoutRow: {
+  workoutCard: {
     position: 'relative',
     overflow: 'hidden',
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    marginBottom: 4,
-    gap: 5,
+    paddingVertical: 15,
+    paddingHorizontal: 16,
+    marginBottom: 12,
+    gap: 10,
   },
   latestDatumRail: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     left: 0,
-    width: 2.5,
+    width: 3,
   },
   rowTop: {
     flexDirection: 'row',
@@ -1430,38 +1442,67 @@ const styles = StyleSheet.create({
   },
   rowTitleWrap: {
     flex: 1,
+    minWidth: 0,
     gap: 3,
   },
   titleWithPrRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 8,
   },
-  latestLabel: {
-    fontSize: 10,
-    letterSpacing: 1.0,
+  prBadgePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  prBadgeText: {
+    fontSize: 11,
+    includeFontPadding: false,
   },
   rowTitle: {
-    fontSize: 16,
+    fontSize: 16.5,
     lineHeight: 22,
     flexShrink: 1,
-  },
-  inlinePrDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
   },
   rowDate: {
     fontSize: 12,
     fontVariant: ['tabular-nums'],
-    paddingTop: 2,
+    paddingTop: 3,
+    flexShrink: 0,
+  },
+  metricPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  metricPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  metricPillText: {
+    fontSize: 12.5,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  liftSummaryText: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  muscleChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  muscleChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  muscleChipText: {
+    fontSize: 11.5,
+    includeFontPadding: false,
   },
   rowStats: {
     fontSize: 13,
     fontVariant: ['tabular-nums'],
-  },
-  muscleInlineText: {
-    fontSize: 12,
   },
   emptyWrap: {
     padding: 32,
@@ -1510,17 +1551,17 @@ const styles = StyleSheet.create({
   },
   calCell: {
     width: '14.285%',
-    minHeight: 54,
+    minHeight: 46,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 4,
+    paddingVertical: 3,
   },
   calTile: {
-    width: 44,
-    height: 46,
+    width: 40,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
+    gap: 2,
   },
   calDayNum: {
     fontSize: 14,

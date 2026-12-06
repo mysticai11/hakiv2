@@ -33,6 +33,7 @@ import { haptics } from '../../native/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { HakiTokens } from '../../theme/tokens';
 import { ForgedSurface } from '../../ui/primitives/ForgedSurface';
+import { SegmentedControl } from '../../ui/primitives/SegmentedControl';
 import { isSkiaGpuAvailable } from '../skiaGuard';
 import {
   ANATOMY_ATLAS_GUIDES,
@@ -517,36 +518,28 @@ export function MuscleHeatmap({
     ? ANATOMY_REGIONS.find((r) => r.id === selectedRegion) ?? null
     : null;
 
-  const topKicker =
+  const topTitle =
     effectiveMode === 'recovery'
       ? selectedSpec
-        ? `${selectedSpec.shortLabel} · RECOVERY`
-        : 'MUSCLE RECOVERY · 14 ZONES'
+        ? selectedSpec.label
+        : 'Muscle recovery'
       : selectedSpec
-        ? `${selectedSpec.shortLabel} · ${selectedSpec.side.toUpperCase()}`
-        : `MUSCLE ATLAS · ${windowLabel}`;
+        ? selectedSpec.label
+        : `Muscle atlas · ${windowLabel}`;
 
-  const topHeadline = useMemo(() => {
+  const topStatusPill = useMemo(() => {
     if (effectiveMode === 'recovery') {
       if (!selectedRecovery) {
-        return `${avgFreshnessPct}% avg fresh · Tap muscle`;
+        return `${avgFreshnessPct}% avg fresh`;
       }
-      return `${selectedRecovery.freshnessPct}% fresh · ${formatRecoveryHours(selectedRecovery.hoursRemaining)}`;
+      return `${selectedRecovery.freshnessPct}% fresh`;
     }
     if (!selectedInfo) {
-      return `${formatSetCount(totalWorkingSets)} · Tap muscle`;
+      return formatSetCount(totalWorkingSets);
     }
-    const setsPart =
-      selectedInfo.target > 0
-        ? `${selectedInfo.sets} / ${selectedInfo.target} sets`
-        : formatSetCount(selectedInfo.sets);
-    const recencyPart =
-      selectedInfo.lastTrainedDaysAgo !== null
-        ? selectedInfo.lastTrainedDaysAgo === 0
-          ? ' · Today'
-          : ` · ${selectedInfo.lastTrainedDaysAgo}d ago`
-        : '';
-    return `${setsPart}${recencyPart}`;
+    return selectedInfo.target > 0
+      ? `${selectedInfo.sets}/${selectedInfo.target} sets`
+      : formatSetCount(selectedInfo.sets);
   }, [effectiveMode, selectedRecovery, avgFreshnessPct, selectedInfo, totalWorkingSets]);
 
   const figureWidth = compact ? 128 : sideBySide ? 124 : 188;
@@ -612,7 +605,7 @@ export function MuscleHeatmap({
         radius={tokens.radius.hero}
         style={styles.forgedCard}
       >
-      {/* Integrated Top Telemetry Header + Vol/Rec Toggle + Corner Front/Back Flip */}
+      {/* Integrated Top Title + Status Pill + Spring Controls */}
       <View style={styles.topHeaderRow}>
         <Pressable
           accessibilityRole="button"
@@ -625,130 +618,71 @@ export function MuscleHeatmap({
               setSelectedRegion(null);
             }
           }}
-          style={styles.headerTextCol}
+          style={styles.headerTitleRow}
         >
           <Text
             numberOfLines={1}
             style={[
-              styles.kickerText,
-              {
-                color: selectedRegion ? tokens.color.accent.ember : tokens.color.text.muted,
-                fontFamily: tokens.typography.family.monoBold,
-                fontWeight: tokens.typography.weight.bold,
-              },
-            ]}
-          >
-            {topKicker}
-          </Text>
-          <Text
-            numberOfLines={2}
-            style={[
               styles.headlineValue,
               {
                 color: tokens.color.text.primary,
-                fontFamily: tokens.typography.family.monoBold,
+                fontFamily: tokens.typography.family.heading,
                 fontWeight: tokens.typography.weight.bold,
               },
             ]}
           >
-            {topHeadline}
+            {topTitle}
           </Text>
-        </Pressable>
-
-        <View style={styles.headerControlsRow}>
           <View
             style={[
-              styles.modePill,
+              styles.statusPillBadge,
               {
-                backgroundColor: tokens.color.bg.well,
-                borderRadius: tokens.radius.sm,
-                borderColor: tokens.color.border.hairline,
+                backgroundColor: tokens.color.accent.emberTint,
+                borderRadius: tokens.radius.pill,
               },
             ]}
           >
-            {(['body', 'radar'] as const).map((view) => {
-              const active = atlasView === view;
-              return (
-                <Pressable
-                  key={view}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${view === 'body' ? 'Body anatomy' : '12-muscle radar'} view`}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => {
-                    haptics.lightTick();
-                    setAtlasView(view);
-                  }}
-                  style={[
-                    styles.modePillBtn,
-                    active && {
-                      backgroundColor: tokens.color.bg.surface2,
-                      borderRadius: tokens.radius.xs,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.modePillText,
-                      {
-                        color: active ? tokens.color.accent.ember : tokens.color.text.muted,
-                        fontFamily: tokens.typography.family.monoBold,
-                      },
-                    ]}
-                  >
-                    {view === 'body' ? 'Body' : 'Radar'}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          {hasRecoveryData && (
-            <View
+            <Text
+              numberOfLines={1}
               style={[
-                styles.modePill,
+                styles.statusPillText,
                 {
-                  backgroundColor: tokens.color.bg.well,
-                  borderRadius: tokens.radius.sm,
-                  borderWidth: 1,
-                  borderColor: tokens.color.border.hairline,
+                  color: tokens.color.accent.ember,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.bold,
                 },
               ]}
             >
-              {(['volume', 'recovery'] as const).map((m) => {
-                const active = effectiveMode === m;
-                return (
-                  <Pressable
-                    key={m}
-                    accessibilityRole="button"
-                    accessibilityLabel={m === 'volume' ? 'Volume heat mode' : 'Muscle recovery mode'}
-                    accessibilityState={{ selected: active }}
-                    hitSlop={FLIP_HIT_SLOP}
-                    onPress={() => {
-                      haptics.lightTick();
-                      setAtlasMode(m);
-                    }}
-                    style={[
-                      styles.modePillBtn,
-                      active && {
-                        backgroundColor: tokens.color.bg.surface2,
-                        borderRadius: tokens.radius.xs,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.modePillText,
-                        {
-                          color: active ? tokens.color.accent.ember : tokens.color.text.muted,
-                          fontFamily: tokens.typography.family.monoBold,
-                          fontWeight: tokens.typography.weight.bold,
-                        },
-                      ]}
-                    >
-                      {m === 'volume' ? 'Vol' : 'Rec'}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {topStatusPill}
+            </Text>
+          </View>
+        </Pressable>
+
+        <View style={styles.headerControlsRow}>
+          <View style={styles.viewSegWrap}>
+            <SegmentedControl<'body' | 'radar'>
+              compact
+              accessibilityLabel="Anatomy view mode"
+              value={atlasView}
+              onChange={setAtlasView}
+              options={[
+                { value: 'body', label: 'Body' },
+                { value: 'radar', label: 'Radar' },
+              ]}
+            />
+          </View>
+          {hasRecoveryData && (
+            <View style={styles.modeSegWrap}>
+              <SegmentedControl<'volume' | 'recovery'>
+                compact
+                accessibilityLabel="Atlas metric mode"
+                value={effectiveMode}
+                onChange={setAtlasMode}
+                options={[
+                  { value: 'volume', label: 'Vol' },
+                  { value: 'recovery', label: 'Rec' },
+                ]}
+              />
             </View>
           )}
 
@@ -840,8 +774,8 @@ export function MuscleHeatmap({
         {atlasView === 'radar' ? (
           <Svg
             width="100%"
-            height={280}
-            viewBox="0 0 320 272"
+            height={284}
+            viewBox="-18 -12 356 296"
             accessibilityLabel={`Ten-muscle ${effectiveMode} radar`}
           >
             {[18, 36, 54, 72].map((radius) => (
@@ -878,14 +812,15 @@ export function MuscleHeatmap({
                 <SvgCircle
                   cx={point.x}
                   cy={point.y}
-                  r={2.5}
+                  r={3}
                   fill={tokens.color.accent.ember}
                 />
                 <SvgText
                   x={point.labelX}
                   y={point.labelY}
                   fill={tokens.color.text.secondary}
-                  fontSize={8}
+                  fontSize={11}
+                  fontWeight="600"
                   textAnchor={point.textAnchor}
                   alignmentBaseline="middle"
                 >
@@ -902,8 +837,8 @@ export function MuscleHeatmap({
                   styles.sideCaption,
                   {
                     color: tokens.color.text.muted,
-                    fontFamily: tokens.typography.family.mono,
-                    fontWeight: tokens.typography.weight.regular,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
                   },
                 ]}
               >
@@ -926,8 +861,8 @@ export function MuscleHeatmap({
                   styles.sideCaption,
                   {
                     color: tokens.color.text.muted,
-                    fontFamily: tokens.typography.family.mono,
-                    fontWeight: tokens.typography.weight.regular,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
                   },
                 ]}
               >
@@ -980,8 +915,8 @@ export function MuscleHeatmap({
                   styles.legendLabel,
                   {
                     color: item.textColor,
-                    fontFamily: tokens.typography.family.monoBold,
-                    fontWeight: tokens.typography.weight.bold,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
                   },
                 ]}
               >
@@ -1000,7 +935,7 @@ export function MuscleHeatmap({
               styles.legendLabel,
               {
                 color: tokens.color.text.muted,
-                fontFamily: tokens.typography.family.mono,
+                fontFamily: tokens.typography.family.body,
                 fontWeight: tokens.typography.weight.regular,
               },
             ]}
@@ -1025,7 +960,7 @@ export function MuscleHeatmap({
               styles.legendLabel,
               {
                 color: tokens.color.accent.ember,
-                fontFamily: tokens.typography.family.monoBold,
+                fontFamily: tokens.typography.family.heading,
                 fontWeight: tokens.typography.weight.bold,
               },
             ]}
@@ -1034,6 +969,84 @@ export function MuscleHeatmap({
           </Text>
         </View>
       )}
+
+      {/* Selected-Muscle Inspector Strip */}
+      <View
+        style={[
+          styles.inspectorStrip,
+          {
+            backgroundColor: tokens.color.bg.well,
+            borderRadius: tokens.radius.md,
+          },
+        ]}
+      >
+        {selectedSpec && (selectedInfo || selectedRecovery) ? (
+          <>
+            <View style={styles.inspectorTopRow}>
+              <Text
+                style={[
+                  styles.inspectorName,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {selectedSpec.label}
+              </Text>
+              <Text
+                style={[
+                  styles.inspectorMeta,
+                  {
+                    color: tokens.color.accent.ember,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
+                {effectiveMode === 'recovery' && selectedRecovery
+                  ? `${selectedRecovery.freshnessPct}% fresh · ${formatRecoveryHours(selectedRecovery.hoursRemaining)}`
+                  : selectedInfo
+                    ? `${selectedInfo.sets}${selectedInfo.target > 0 ? ` / ${selectedInfo.target}` : ''} sets`
+                    : ''}
+              </Text>
+            </View>
+            <View style={[styles.muscleProgressTrack, { backgroundColor: tokens.color.bg.surface2 }]}>
+              <View
+                style={[
+                  styles.muscleProgressFill,
+                  {
+                    width: `${
+                      effectiveMode === 'recovery' && selectedRecovery
+                        ? selectedRecovery.freshnessPct
+                        : selectedInfo && selectedInfo.target > 0
+                          ? Math.min(100, Math.round((selectedInfo.sets / selectedInfo.target) * 100))
+                          : 0
+                    }%`,
+                    backgroundColor:
+                      effectiveMode === 'recovery' && selectedRecovery
+                        ? getRecoveryFillColor(selectedRecovery.status, tokens)
+                        : tokens.color.accent.ember,
+                  },
+                ]}
+              />
+            </View>
+          </>
+        ) : (
+          <Text
+            style={[
+              styles.inspectorHint,
+              {
+                color: tokens.color.text.muted,
+                fontFamily: tokens.typography.family.body,
+              },
+            ]}
+          >
+            Tap any muscle zone above to inspect sets vs MAV and recovery time
+          </Text>
+        )}
+      </View>
       </ForgedSurface>
 
       {/* Separate Muscle Breakdown Card (top 6 active muscles + expand toggle) */}
@@ -1053,19 +1066,19 @@ export function MuscleHeatmap({
               styles.kickerText,
               {
                 color: tokens.color.text.muted,
-                fontFamily: tokens.typography.family.mono,
-                fontWeight: tokens.typography.weight.regular,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
               },
             ]}
           >
-            {effectiveMode === 'recovery' ? 'MUSCLE RECOVERY' : 'MUSCLE BREAKDOWN'}
+            {effectiveMode === 'recovery' ? 'Muscle recovery' : 'Muscle breakdown'}
           </Text>
           <Text
             style={[
               styles.breakdownMeta,
               {
                 color: tokens.color.text.muted,
-                fontFamily: tokens.typography.family.mono,
+                fontFamily: tokens.typography.family.body,
               },
             ]}
           >
@@ -1114,7 +1127,8 @@ export function MuscleHeatmap({
                       styles.muscleProgressCount,
                       {
                         color: tokens.color.text.primary,
-                        fontFamily: tokens.typography.family.mono,
+                        fontFamily: tokens.typography.family.body,
+                        fontWeight: tokens.typography.weight.semibold,
                       },
                     ]}
                   >
@@ -1156,7 +1170,8 @@ export function MuscleHeatmap({
               styles.expandToggleText,
               {
                 color: tokens.color.text.secondary,
-                fontFamily: tokens.typography.family.mono,
+                fontFamily: tokens.typography.family.heading,
+                fontWeight: tokens.typography.weight.semibold,
               },
             ]}
           >
@@ -1219,22 +1234,69 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
     gap: 12,
   },
-  headerTextCol: {
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  statusPillBadge: {
+    flexShrink: 0,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  statusPillText: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  viewSegWrap: {
     flex: 1,
-    gap: 3,
+    minWidth: 126,
+  },
+  modeSegWrap: {
+    minWidth: 104,
   },
   kickerText: {
-    fontSize: 11,
-    lineHeight: 14,
-    letterSpacing: 1.0,
+    fontSize: 12,
+    lineHeight: 16,
+    letterSpacing: 0.2,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
   headlineValue: {
-    fontSize: 20,
+    flex: 1,
+    minWidth: 0,
+    fontSize: 19,
     lineHeight: 24,
     letterSpacing: -0.3,
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  inspectorStrip: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  inspectorTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  inspectorName: {
+    fontSize: 13.5,
+    includeFontPadding: false,
+  },
+  inspectorMeta: {
+    fontSize: 12.5,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  inspectorHint: {
+    fontSize: 12,
+    lineHeight: 16,
+    textAlign: 'center',
     includeFontPadding: false,
   },
   flipBtn: {

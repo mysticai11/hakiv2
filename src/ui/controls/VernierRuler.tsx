@@ -86,7 +86,7 @@ export function VernierRuler({
   const [displayOffsetPx, setDisplayOffsetPx] = useState(offsetPx.value);
   const lastEmittedStepRef = useRef<number>(valueToVernierStepIndex(clampedValue, min, step));
 
-  // Sync external value changes (e.g., stepper buttons or CustomKeypad entry) smoothly
+  // Sync external value changes (e.g., stepper buttons or inline input entry) smoothly
   useEffect(() => {
     if (isDragging.value) return;
     const targetPx = ((clampedValue - min) / step) * pxPerStep;

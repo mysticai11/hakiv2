@@ -27,6 +27,8 @@ import {
 import type { RootStackParamList } from '../../src/navigation/types';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
+import { triggerWebBlobDownload } from '../../src/native/exportResult';
+import { HAKI_MIN_PASSPHRASE_LENGTH } from '../../src/domain/backup/hakiCodec';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { RestoreConfirmSheet } from '../../src/ui/backup/RestoreConfirmSheet';
 import { ChevronLeftIcon } from '../../src/ui/icons/HakiIcons';
@@ -64,7 +66,6 @@ export function SettingsScreen(): React.JSX.Element {
   const autoStartRest = usePreferencesStore((s) => s.autoStartRest);
   const autoAdvanceExercise = usePreferencesStore((s) => s.autoAdvanceExercise);
   const hapticsEnabled = usePreferencesStore((s) => s.hapticsEnabled);
-  const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
   const defaultRestSeconds = usePreferencesStore((s) => s.defaultRestSeconds);
   const barWeightKg = usePreferencesStore((s) => s.barWeightKg);
   const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
@@ -89,7 +90,6 @@ export function SettingsScreen(): React.JSX.Element {
   const [restoreFileName, setRestoreFileName] = useState<string | null>(null);
   const [restoreSheetVisible, setRestoreSheetVisible] = useState(false);
 
-  const [trainingInsightsOn, setTrainingInsightsOn] = useState(true);
   const [versionExpanded, setVersionExpanded] = useState(false);
   const [debugToolsEnabled, setDebugToolsEnabled] = useState(false);
 
@@ -148,8 +148,10 @@ export function SettingsScreen(): React.JSX.Element {
   };
 
   const handleSaveKeystorePassphrase = async (): Promise<void> => {
-    if (passphraseDraft.trim().length < 6) {
-      setPassphraseError('Use at least 6 characters for vault encryption.');
+    if (passphraseDraft.trim().length < HAKI_MIN_PASSPHRASE_LENGTH) {
+      setPassphraseError(
+        `Use at least ${HAKI_MIN_PASSPHRASE_LENGTH} characters for vault encryption.`
+      );
       return;
     }
     if (passphraseDraft !== passphraseConfirm) {
@@ -178,12 +180,15 @@ export function SettingsScreen(): React.JSX.Element {
       const nowIso = new Date().toISOString();
       const bundle = await repo.exportVaultBundle(nowIso);
       const res = await vaultBackupService.runAutoBackupIfConfigured(JSON.stringify(bundle));
-      if (res) {
+      if (res.status === 'written') {
         await updateProfile({ lastBackupAt: nowIso });
         haptics.workoutSaved();
         setStatusBanner(`Saved ${res.fileName} (${res.retainedCount}/7 retained).`);
-      } else {
+      } else if (res.status === 'cancelled') {
         setStatusBanner('Configure both a SAF folder and Keystore passphrase first.');
+      } else {
+        haptics.destructiveConfirm();
+        setStatusBanner(res.message);
       }
     } catch (err) {
       setStatusBanner(err instanceof Error ? err.message : 'Auto-backup failed.');
@@ -198,18 +203,37 @@ export function SettingsScreen(): React.JSX.Element {
       const nowIso = new Date().toISOString();
       const bundle = await repo.exportVaultBundle(nowIso);
       const jsonText = JSON.stringify(bundle, null, 2);
-      if (Platform.OS !== 'web') {
-        const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? '';
-        const uri = `${dir}haki-manual-${nowIso.slice(0, 10)}.json`;
-        await FileSystem.writeAsStringAsync(uri, jsonText);
-        if (await Sharing.isAvailableAsync()) {
-          await Sharing.shareAsync(uri, { mimeType: 'application/json' });
+      const fileName = `haki-manual-${nowIso.slice(0, 10)}.json`;
+
+      if (Platform.OS === 'web') {
+        const webRes = triggerWebBlobDownload(fileName, jsonText, 'application/json');
+        if (webRes.status === 'written') {
+          await updateProfile({ lastBackupAt: nowIso });
+          haptics.workoutSaved();
+          setStatusBanner(webRes.message);
+        } else {
+          haptics.destructiveConfirm();
+          setStatusBanner(webRes.message);
         }
+        return;
+      }
+
+      const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? '';
+      if (!dir) {
+        haptics.destructiveConfirm();
+        setStatusBanner('Local file storage is unavailable.');
+        return;
+      }
+      const uri = `${dir}${fileName}`;
+      await FileSystem.writeAsStringAsync(uri, jsonText);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: 'application/json' });
       }
       await updateProfile({ lastBackupAt: nowIso });
       haptics.workoutSaved();
       setStatusBanner('Exported JSON vault backup.');
     } catch (err) {
+      haptics.destructiveConfirm();
       setStatusBanner(err instanceof Error ? err.message : 'Export JSON failed.');
     }
   };
@@ -217,25 +241,54 @@ export function SettingsScreen(): React.JSX.Element {
   const handleExportEncryptedHaki = async (): Promise<void> => {
     const repo = getRepository();
     if (!repo) return;
-    if (exportPassphrase.trim().length < 6) {
-      setStatusBanner('Passphrase must be at least 6 characters.');
+    if (exportPassphrase.trim().length < HAKI_MIN_PASSPHRASE_LENGTH) {
+      setStatusBanner(`Passphrase must be at least ${HAKI_MIN_PASSPHRASE_LENGTH} characters.`);
       return;
     }
     try {
       const nowIso = new Date().toISOString();
       const bundle = await repo.exportVaultBundle(nowIso);
-      const encrypted = await vaultBackupService.encryptNative(
+      const encRes = await vaultBackupService.encryptNative(
         JSON.stringify(bundle),
         exportPassphrase,
         nowIso
       );
-      if (encrypted && Platform.OS !== 'web') {
-        const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? '';
-        const uri = `${dir}haki-manual-${nowIso.slice(0, 10)}.haki`;
-        await FileSystem.writeAsStringAsync(uri, encrypted);
-        if (await Sharing.isAvailableAsync()) {
-          await Sharing.shareAsync(uri, { mimeType: 'application/octet-stream' });
+      if (encRes.status !== 'written' || !encRes.data) {
+        haptics.destructiveConfirm();
+        setStatusBanner(encRes.message);
+        return;
+      }
+
+      const fileName = `haki-manual-${nowIso.slice(0, 10)}.haki`;
+      if (Platform.OS === 'web') {
+        const webRes = triggerWebBlobDownload(
+          fileName,
+          encRes.data,
+          'application/octet-stream'
+        );
+        if (webRes.status === 'written') {
+          await updateProfile({ lastBackupAt: nowIso });
+          setExportPassphrase('');
+          setExportModalVisible(false);
+          haptics.workoutSaved();
+          setStatusBanner(webRes.message);
+        } else {
+          haptics.destructiveConfirm();
+          setStatusBanner(webRes.message);
         }
+        return;
+      }
+
+      const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? '';
+      if (!dir) {
+        haptics.destructiveConfirm();
+        setStatusBanner('Local file storage is unavailable.');
+        return;
+      }
+      const uri = `${dir}${fileName}`;
+      await FileSystem.writeAsStringAsync(uri, encRes.data);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: 'application/octet-stream' });
       }
       await updateProfile({ lastBackupAt: nowIso });
       setExportPassphrase('');
@@ -243,6 +296,7 @@ export function SettingsScreen(): React.JSX.Element {
       haptics.workoutSaved();
       setStatusBanner('Exported encrypted .haki backup.');
     } catch (err) {
+      haptics.destructiveConfirm();
       setStatusBanner(err instanceof Error ? err.message : 'Export .haki failed.');
     }
   };
@@ -671,40 +725,6 @@ export function SettingsScreen(): React.JSX.Element {
               onValueChange={(v) => void setAutoAdvanceExercise(v)}
             />
           </View>
-
-          <View style={styles.settingRow}>
-            <View style={styles.flexOne}>
-              <Text
-                style={[
-                  styles.rowTitle,
-                  {
-                    color: tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.heading,
-                    fontWeight: tokens.typography.weight.semibold,
-                  },
-                ]}
-              >
-                Training insights
-              </Text>
-              <Text
-                style={[
-                  styles.rowSub,
-                  {
-                    color: tokens.color.text.muted,
-                    fontFamily: tokens.typography.family.body,
-                    fontWeight: tokens.typography.weight.regular,
-                  },
-                ]}
-              >
-                Show deterministic double-progression targets on lifts
-              </Text>
-            </View>
-            <HardwareToggle
-              value={trainingInsightsOn}
-              accessibilityLabel="Training insights"
-              onValueChange={setTrainingInsightsOn}
-            />
-          </View>
         </View>
 
         {/* SECTION 3: APPEARANCE & FEEDBACK */}
@@ -770,60 +790,26 @@ export function SettingsScreen(): React.JSX.Element {
               >
                 Tactile haptics
               </Text>
-              <Text
-                style={[
-                  styles.rowSub,
-                  {
-                    color: tokens.color.text.muted,
-                    fontFamily: tokens.typography.family.body,
-                    fontWeight: tokens.typography.weight.regular,
-                  },
-                ]}
-              >
-                Dial detents on keypad, vernier scale, and rest expiry
-              </Text>
+                <Text
+                  style={[
+                    styles.rowSub,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.body,
+                      fontWeight: tokens.typography.weight.regular,
+                    },
+                  ]}
+                >
+                  Dial detents on steppers, vernier scale, and rest expiry
+                </Text>
+              </View>
+              <HardwareToggle
+                value={hapticsEnabled}
+                accessibilityLabel="Tactile haptics"
+                onValueChange={(v) => void updateProfile({ hapticsEnabled: v })}
+              />
             </View>
-            <HardwareToggle
-              value={hapticsEnabled}
-              accessibilityLabel="Tactile haptics"
-              onValueChange={(v) => void updateProfile({ hapticsEnabled: v })}
-            />
           </View>
-
-          <View style={styles.settingRow}>
-            <View style={styles.flexOne}>
-              <Text
-                style={[
-                  styles.rowTitle,
-                  {
-                    color: tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.heading,
-                    fontWeight: tokens.typography.weight.semibold,
-                  },
-                ]}
-              >
-                Rest chime sound
-              </Text>
-              <Text
-                style={[
-                  styles.rowSub,
-                  {
-                    color: tokens.color.text.muted,
-                    fontFamily: tokens.typography.family.body,
-                    fontWeight: tokens.typography.weight.regular,
-                  },
-                ]}
-              >
-                Low-latency chime when rest timer finishes
-              </Text>
-            </View>
-            <HardwareToggle
-              value={soundEnabled}
-              accessibilityLabel="Rest chime sound"
-              onValueChange={(v) => void updateProfile({ soundEnabled: v })}
-            />
-          </View>
-        </View>
 
         {/* SECTION 4: BACKUP & VAULT */}
         <Text
@@ -1164,7 +1150,7 @@ export function SettingsScreen(): React.JSX.Element {
           <TextInput
             accessibilityLabel="Vault passphrase"
             secureTextEntry
-            placeholder="Enter passphrase (min 6 characters)"
+            placeholder={`Enter passphrase (min ${HAKI_MIN_PASSPHRASE_LENGTH} characters)`}
             placeholderTextColor={tokens.color.text.muted}
             value={passphraseDraft}
             onChangeText={setPassphraseDraft}
@@ -1249,7 +1235,7 @@ export function SettingsScreen(): React.JSX.Element {
           <TextInput
             accessibilityLabel="Export passphrase"
             secureTextEntry
-            placeholder="Passphrase (min 6 characters)"
+            placeholder={`Passphrase (min ${HAKI_MIN_PASSPHRASE_LENGTH} characters)`}
             placeholderTextColor={tokens.color.text.muted}
             value={exportPassphrase}
             onChangeText={setExportPassphrase}

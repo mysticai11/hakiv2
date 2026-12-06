@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Appearance, BackHandler, Platform, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Appearance, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import {
   NavigationContainer,
   useNavigationContainerRef,
@@ -20,7 +20,10 @@ import { PRsListScreen } from '../app/prs';
 import { SettingsScreen } from '../app/settings';
 import { WorkoutLoggerScreen } from '../app/workout/[id]';
 import { WorkoutDetailScreen } from '../app/workout/detail';
-import { getPlatformVaultRepository } from './data/platformDatabase';
+import {
+  getPlatformVaultRepository,
+  resetPlatformVaultRepositoryCache,
+} from './data/platformDatabase';
 import { restTimerService } from './native/restTimerService';
 import { resolveAndroidBackPress } from './navigation/backArbiter';
 import {
@@ -29,9 +32,9 @@ import {
 } from './navigation/sheetRegistry';
 import type { RootStackParamList } from './navigation/types';
 import { useActiveSessionStore } from './state/activeSessionStore';
-import { useKeypadStore } from './state/keypadStore';
 import { usePreferencesStore } from './state/preferencesStore';
 import { ThemeProvider, useTheme } from './theme/ThemeProvider';
+import { Button } from './ui/primitives/Button';
 import { PlatformKeyboardProvider } from './ui/primitives/KeyboardShell';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
@@ -44,28 +47,42 @@ function HakiAppShell(): React.JSX.Element {
   const [navReady, setNavReady] = useState(false);
 
   const storeStatus = useActiveSessionStore((s) => s.status);
+  const errorMessage = useActiveSessionStore((s) => s.errorMessage);
   const onboardingCompleted = usePreferencesStore((s) => s.onboardingCompleted);
 
-  // Hydrate VaultRepository (SQLite WAL on Android/iOS, clean in-memory DB on Web)
+  const initAndHydrate = useCallback(async () => {
+    useActiveSessionStore.setState({ status: 'loading', errorMessage: null });
+    try {
+      const repo = await getPlatformVaultRepository();
+      useActiveSessionStore.getState().bindRepository(repo);
+      await useActiveSessionStore.getState().hydrate();
+    } catch (err) {
+      resetPlatformVaultRepositoryCache();
+      useActiveSessionStore.setState({
+        status: 'error',
+        errorMessage:
+          err instanceof Error
+            ? err.message
+            : 'Unable to open your local training vault.',
+      });
+    }
+  }, []);
+
+  // Hydrate VaultRepository once on mount
   useEffect(() => {
     if (hydratedRef.current) return;
     hydratedRef.current = true;
+    void initAndHydrate();
+  }, [initAndHydrate]);
 
-    let cancelled = false;
-    void (async () => {
-      try {
-        const repo = await getPlatformVaultRepository();
-        if (cancelled) return;
-        useActiveSessionStore.getState().bindRepository(repo);
-        await useActiveSessionStore.getState().hydrate();
-      } catch {
-        // Store sets error state on hydrate failure
+  // Force-flush coalesced active-session writes when backgrounding (`1.3b`)
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        void useActiveSessionStore.getState().flushPendingSessionWrites();
       }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    });
+    return () => sub.remove();
   }, []);
 
   // Auto-launch Setup Wizard once after hydration if onboarding has not been completed
@@ -94,14 +111,12 @@ function HakiAppShell(): React.JSX.Element {
     });
   }, []);
 
-  // Wire Android 5-level Back Arbiter (keypad -> TrueSheet/sheet -> stack -> tab -> exit)
+  // Wire Android Back Arbiter (sheet -> stack -> tab -> exit)
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
 
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       const result = resolveAndroidBackPress({
-        isKeypadOpen: () => useKeypadStore.getState().draft !== null,
-        closeKeypad: () => useKeypadStore.getState().close(),
         isSheetOpen: () => hasAnyOpenSheet(),
         closeTopSheet: () => {
           closeTopmostOpenSheet();
@@ -127,6 +142,51 @@ function HakiAppShell(): React.JSX.Element {
 
     return () => sub.remove();
   }, [navigationRef]);
+
+  if (storeStatus === 'error') {
+    return (
+      <View
+        style={[
+          styles.errorScreen,
+          { backgroundColor: tokens.color.bg.canvas, paddingHorizontal: tokens.spacing.lg },
+        ]}
+      >
+        <StatusBar style={tokens.mode === 'dark' ? 'light' : 'dark'} />
+        <Text
+          style={[
+            styles.errorTitle,
+            {
+              color: tokens.color.text.primary,
+              fontFamily: tokens.typography.family.heading,
+              fontWeight: tokens.typography.weight.bold,
+            },
+          ]}
+        >
+          Unable to open training vault
+        </Text>
+        <Text
+          style={[
+            styles.errorBody,
+            {
+              color: tokens.color.text.secondary,
+              fontFamily: tokens.typography.family.body,
+            },
+          ]}
+        >
+          {errorMessage ?? 'Database initialization failed. Tap Retry to try again.'}
+        </Text>
+        <Button
+          label="Retry"
+          tier="primary"
+          fullWidth
+          onPress={() => {
+            resetPlatformVaultRepositoryCache();
+            void initAndHydrate();
+          }}
+        />
+      </View>
+    );
+  }
 
   return (
     <NavigationContainer ref={navigationRef} onReady={() => setNavReady(true)}>
@@ -194,5 +254,20 @@ export default function App(): React.JSX.Element {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  errorScreen: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 14,
+  },
+  errorTitle: {
+    fontSize: 20,
+    textAlign: 'center',
+  },
+  errorBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
   },
 });

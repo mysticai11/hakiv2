@@ -251,6 +251,11 @@ export function normalizeIncomingVaultPayload(raw: Record<string, unknown>): {
       ? asString(raw.activeProfileId)
       : profiles[0]!.id;
 
+  const rawSettings =
+    raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)
+      ? (raw.settings as Record<string, unknown>)
+      : undefined;
+
   return {
     sourceApp,
     bundle: {
@@ -261,12 +266,17 @@ export function normalizeIncomingVaultPayload(raw: Record<string, unknown>): {
       theme: raw.theme === 'light' ? 'light' : 'dark',
       activeProfileId,
       profiles,
+      ...(rawSettings ? { settings: rawSettings } : {}),
     },
   };
 }
 
-function workoutTimestampKey(w: WorkoutRecord): string {
-  return w.endTime || w.startTime || `${w.dateKey}T00:00:00.000Z`;
+function workoutTimestampMs(w: WorkoutRecord): number {
+  const iso = w.endTime || w.startTime || `${w.dateKey}T00:00:00.000Z`;
+  const ms = Date.parse(iso);
+  if (Number.isFinite(ms)) return ms;
+  const fallback = Date.parse(`${w.dateKey}T00:00:00.000Z`);
+  return Number.isFinite(fallback) ? fallback : 0;
 }
 
 function countSets(workouts: readonly WorkoutRecord[]): number {
@@ -355,7 +365,7 @@ export function planVaultRestore(
         workoutMap.set(incW.id, incW);
         workoutsAdded += 1;
         setsAdded += countSets([incW]);
-      } else if (workoutTimestampKey(incW) > workoutTimestampKey(prev)) {
+      } else if (workoutTimestampMs(incW) > workoutTimestampMs(prev)) {
         workoutMap.set(incW.id, incW);
         workoutsUpdated += 1;
       } else {
@@ -396,11 +406,20 @@ export function planVaultRestore(
     });
   }
 
+  const mergedSettings =
+    existingBundle.settings || incoming.settings
+      ? {
+          ...(existingBundle.settings ?? {}),
+          ...(incoming.settings ?? {}),
+        }
+      : undefined;
+
   return {
     mode: 'merge',
     resultingBundle: {
       ...existingBundle,
       profiles: Array.from(existingProfileMap.values()),
+      ...(mergedSettings ? { settings: mergedSettings } : {}),
     },
     summary: {
       mode: 'merge',

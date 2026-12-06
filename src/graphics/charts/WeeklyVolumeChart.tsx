@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Svg, { Circle, Line, Path as SvgPath } from 'react-native-svg';
+import Svg, { Circle, Line, Path as SvgPath, Rect, Text as SvgText } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 import { formatChartDate, formatTonnage } from '../../domain/formatters';
 import type { WeightUnit } from '../../domain/types';
@@ -90,18 +90,19 @@ export function WeeklyVolumeChart({
 
   const padStart = 12;
   const padEnd = 46; // right-aligned 11 sp mono Y-axis ticks
-  const padTop = 14;
-  const renderedHeight = displayMode === 'trend' ? height + 16 : height;
-  const padBottom = displayMode === 'trend' ? 42 : 26;
+  const padTop = 18;
+  const renderedHeight = displayMode === 'trend' ? height + 24 : height;
+  const padBottom = displayMode === 'trend' ? 46 : 30;
   const plotW = Math.max(120, chartWidth - padStart - padEnd);
   const plotH = Math.max(84, renderedHeight - padTop - padBottom);
 
-  const { axis, coords, linePath } = useMemo(() => {
+  const { axis, coords, linePath, areaPath } = useMemo(() => {
     if (points.length === 0) {
       return {
         axis: { min: 0, max: 100, ticks: [100, 66, 33, 0] },
         coords: [] as Array<{ x: number; y: number }>,
         linePath: '',
+        areaPath: '',
       };
     }
     const vals = points.map((p) => p.value);
@@ -123,8 +124,13 @@ export function WeeklyVolumeChart({
     const line = pts
       .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${r1(pt.x)} ${r1(pt.y)}`)
       .join(' ');
+    const bottomY = r1(padTop + plotH);
+    const area =
+      pts.length >= 2
+        ? `${line} L ${r1(pts[pts.length - 1]!.x)} ${bottomY} L ${r1(pts[0]!.x)} ${bottomY} Z`
+        : '';
 
-    return { axis: nice, coords: pts, linePath: line };
+    return { axis: nice, coords: pts, linePath: line, areaPath: area };
   }, [points, plotW, plotH]);
 
   const updateScrubFromX = (rawX: number): void => {
@@ -147,9 +153,9 @@ export function WeeklyVolumeChart({
     setActiveIndex(null);
   };
 
-  // Gesture-locked horizontal scrubbing: 180 ms hold activates scrub while vertical scroll fails cleanly
+  // Instant 1-finger horizontal scrub while vertical page scrolling takes priority
   const scrubGesture = Gesture.Pan()
-    .activateAfterLongPress(180)
+    .activeOffsetX([-8, 8])
     .failOffsetY([-14, 14])
     .onStart((e) => {
       scheduleOnRN(updateScrubFromX, e.x);
@@ -167,15 +173,13 @@ export function WeeklyVolumeChart({
   const latestCoord = coords.length > 0 ? coords[coords.length - 1]! : null;
 
   const displayPoint = activePoint ?? latestPoint;
-  const readoutDate = displayPoint
-    ? formatChartDate(displayPoint.dateKey).toUpperCase()
-    : null;
+  const readoutDate = displayPoint ? formatChartDate(displayPoint.dateKey) : null;
   const readoutValue = displayPoint ? formatVal(displayPoint.value) : null;
   const readoutBadge =
     displayMode === 'weekly-bars'
       ? (displayPoint?.value ?? 0) >= 12
-        ? 'ON TARGET'
-        : 'THIS WEEK'
+        ? 'On target'
+        : 'This week'
       : displayPoint?.label ?? null;
 
   const strokeColor = accentLine
@@ -193,11 +197,12 @@ export function WeeklyVolumeChart({
       const skiaMod = require('@shopify/react-native-skia') as typeof import('@shopify/react-native-skia');
       const { Canvas, Circle: SkCircle, Line: SkLine, Path: SkPath, Skia, vec } = skiaMod;
       const skLine = linePath ? Skia.Path.MakeFromSVGString(linePath) : null;
+      const skArea = areaPath ? Skia.Path.MakeFromSVGString(areaPath) : null;
       const span = Math.max(0.001, axis.max - axis.min);
 
       return (
         <Canvas style={{ width: chartWidth, height: renderedHeight }}>
-          {/* 4 horizontal 0.75dp hairline gridlines at 60% opacity */}
+          {/* 4 horizontal 0.75dp hairline gridlines */}
           {axis.ticks.map((tickVal, idx) => {
             const frac = (tickVal - axis.min) / span;
             const y = padTop + plotH * (1 - frac);
@@ -212,24 +217,44 @@ export function WeeklyVolumeChart({
             );
           })}
 
-          {/* Bare 2.2 dp crisp line (zero area gradient, zero glow) */}
+          {/* Subtle tonal wash below progression line */}
+          {skArea && (
+            <SkPath
+              path={skArea}
+              color={tokens.color.accent.emberTint}
+              opacity={0.45}
+            />
+          )}
+
+          {/* Crisp 2.4 dp trajectory stroke */}
           {skLine && (
             <SkPath
               path={skLine}
               color={strokeColor}
               style="stroke"
-              strokeWidth={2.2}
+              strokeWidth={2.4}
               strokeCap="round"
               strokeJoin="round"
             />
           )}
 
-          {/* Latest 6 dp Ember LED dot (idle) */}
+          {/* Subtle anchor nodes along series */}
+          {coords.map((pt, idx) => (
+            <SkCircle
+              key={`nd_${idx}`}
+              cx={pt.x}
+              cy={pt.y}
+              r={2.5}
+              color={tokens.color.bg.surface2}
+            />
+          ))}
+
+          {/* Latest 7 dp Ember LED dot (idle) */}
           {latestCoord && !activeCoord && (
             <SkCircle
               cx={latestCoord.x}
               cy={latestCoord.y}
-              r={3}
+              r={3.5}
               color={tokens.color.accent.ember}
             />
           )}
@@ -290,52 +315,110 @@ export function WeeklyVolumeChart({
           },
         ]}
       >
-        {displayMode === 'weekly-bars' ? (
-          <View style={[styles.barPlot, { height, width: '100%' }]}>
-            {points.map((point, index) => {
-              const maxValue = Math.max(1, ...points.map((entry) => entry.value));
-              const ratio = Math.max(0, Math.min(1, point.value / maxValue));
-              const active = index === points.length - 1;
-              return (
-                <View key={point.id} style={styles.barColumn}>
-                  <View style={styles.barArea}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        {
-                          height:
-                            point.value > 0
-                              ? `${Math.max(8, ratio * 100)}%`
-                              : 4,
-                          backgroundColor:
-                            point.value > 0
-                              ? active
-                                ? tokens.color.accent.ember
-                                : tokens.color.text.muted
-                              : tokens.color.border.hairline,
-                        },
-                      ]}
-                    />
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.75}
-                    style={[
-                      styles.barLabel,
-                      {
-                        color: active ? tokens.color.text.primary : tokens.color.text.muted,
-                        fontFamily: tokens.typography.family.mono,
-                      },
-                    ]}
-                  >
-                    {formatChartDate(point.dateKey)}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        ) : (
+        {displayMode === 'weekly-bars' ? (() => {
+          const barCount = Math.max(1, points.length);
+          const barTop = 22;
+          const barBottomPad = 28;
+          const barPlotH = Math.max(70, height - barTop - barBottomPad);
+          const barAreaW = Math.max(160, chartWidth - 28);
+          const maxBarVal = Math.max(20, ...points.map((entry) => entry.value));
+          const niceBarMax = Math.ceil(maxBarVal / 4) * 4;
+          const bandTopVal = Math.min(niceBarMax, 18);
+          const bandBotVal = 10;
+          const yForVal = (v: number): number =>
+            barTop + barPlotH * (1 - Math.max(0, Math.min(1, v / niceBarMax)));
+          const targetBandTop = yForVal(bandTopVal);
+          const targetBandHeight = Math.max(8, yForVal(bandBotVal) - targetBandTop);
+          const colStep = barAreaW / barCount;
+          const barW = Math.min(22, Math.max(12, Math.floor(colStep * 0.48)));
+
+          return (
+            <View style={[styles.barChartWrap, { height }]}>
+              <Svg width={chartWidth} height={height}>
+                {/* Subtle shaded MEV-MAV target zone (10-18 sets) */}
+                <Rect
+                  x={14}
+                  y={targetBandTop}
+                  width={barAreaW}
+                  height={targetBandHeight}
+                  rx={6}
+                  fill={tokens.color.accent.emberTint}
+                  opacity={0.55}
+                />
+                <Line
+                  x1={14}
+                  x2={14 + barAreaW}
+                  y1={yForVal(12)}
+                  y2={yForVal(12)}
+                  stroke={tokens.color.accent.emberBorder}
+                  strokeWidth={1}
+                  strokeDasharray="4 4"
+                />
+                {/* Baseline floor */}
+                <Line
+                  x1={14}
+                  x2={14 + barAreaW}
+                  y1={barTop + barPlotH}
+                  y2={barTop + barPlotH}
+                  stroke={tokens.color.chart.gridLine}
+                  strokeWidth={1}
+                />
+
+                {points.map((point, index) => {
+                  const cx = 14 + colStep * index + colStep / 2;
+                  const bx = cx - barW / 2;
+                  const hasData = point.value > 0;
+                  const active = index === points.length - 1;
+                  const bh = hasData
+                    ? Math.max(8, (point.value / niceBarMax) * barPlotH)
+                    : 4;
+                  const by = barTop + barPlotH - bh;
+                  const fillColor = hasData
+                    ? active
+                      ? tokens.color.accent.ember
+                      : tokens.color.text.secondary
+                    : tokens.color.border.control;
+
+                  return (
+                    <React.Fragment key={point.id}>
+                      <Rect
+                        x={bx}
+                        y={by}
+                        width={barW}
+                        height={bh}
+                        rx={hasData ? 6 : 2}
+                        fill={fillColor}
+                        opacity={hasData ? 1 : 0.45}
+                      />
+                      {hasData && (
+                        <SvgText
+                          x={cx}
+                          y={Math.max(12, by - 5)}
+                          fill={active ? tokens.color.accent.ember : tokens.color.text.primary}
+                          fontSize={11}
+                          fontWeight="700"
+                          textAnchor="middle"
+                        >
+                          {Math.round(point.value)}
+                        </SvgText>
+                      )}
+                      <SvgText
+                        x={cx}
+                        y={height - 8}
+                        fill={active ? tokens.color.text.primary : tokens.color.text.muted}
+                        fontSize={10.5}
+                        fontWeight={active ? '700' : '500'}
+                        textAnchor="middle"
+                      >
+                        {formatChartDate(point.dateKey)}
+                      </SvgText>
+                    </React.Fragment>
+                  );
+                })}
+              </Svg>
+            </View>
+          );
+        })() : (
           <GestureDetector gesture={scrubGesture}>
             <View style={{ height: renderedHeight, width: '100%' }}>
               {skiaPlot ?? (
@@ -357,24 +440,43 @@ export function WeeklyVolumeChart({
                   );
                 })}
 
-                {/* Bare 2.2 dp crisp line (zero gradient fill, zero glow) */}
+                {/* Tonal area wash beneath line */}
+                {areaPath ? (
+                  <SvgPath
+                    d={areaPath}
+                    fill={tokens.color.accent.emberTint}
+                    opacity={0.45}
+                  />
+                ) : null}
+
+                {/* Crisp 2.4 dp trajectory line */}
                 {linePath ? (
                   <SvgPath
                     d={linePath}
                     fill="none"
                     stroke={strokeColor}
-                    strokeWidth={2.2}
+                    strokeWidth={2.4}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
                 ) : null}
 
-                {/* Single 6 dp Ember LED dot on latest point when idle */}
+                {coords.map((pt, idx) => (
+                  <Circle
+                    key={`nd_${idx}`}
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={2.5}
+                    fill={tokens.color.bg.surface2}
+                  />
+                ))}
+
+                {/* Single 7 dp Ember LED dot on latest point when idle */}
                 {latestCoord && !activeCoord && (
                   <Circle
                     cx={latestCoord.x}
                     cy={latestCoord.y}
-                    r={3}
+                    r={3.5}
                     fill={tokens.color.accent.ember}
                   />
                   )}
@@ -498,38 +600,8 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
-  barPlot: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingTop: 18,
-    paddingBottom: 14,
-    gap: 10,
-  },
-  barColumn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 8,
-  },
-  barArea: {
-    flex: 1,
+  barChartWrap: {
     width: '100%',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-  barFill: {
-    width: 24,
-    maxWidth: 28,
-    borderTopLeftRadius: 6,
-    borderTopRightRadius: 6,
-  },
-  barLabel: {
-    width: '100%',
-    textAlign: 'center',
-    fontSize: 10,
-    fontVariant: ['tabular-nums'],
-    includeFontPadding: false,
+    justifyContent: 'center',
   },
 });

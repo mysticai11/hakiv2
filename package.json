@@ -13,7 +13,8 @@
     "lint": "eslint src app tests scripts app.config.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "verify": "npm run typecheck && npm run lint && npm run test"
+    "test:components": "jest --config jest.config.js",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run test:components"
   },
   "dependencies": {
     "@expo/metro-runtime": "^58.0.18",
@@ -57,10 +58,13 @@
   },
   "devDependencies": {
     "@eslint/js": "8.57.1",
+    "@testing-library/react-native": "^14.1.1",
     "@types/node": "22.15.3",
     "@types/react": "19.3.3",
     "babel-preset-expo": "58.0.28",
     "eslint": "8.57.1",
+    "jest": "^30.5.2",
+    "jest-expo": "^58.0.16",
     "typescript": "5.9.3",
     "typescript-eslint": "8.74.0",
     "vitest": "5.1.2"

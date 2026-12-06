@@ -102,12 +102,19 @@ export function RecapSheet({
         themeMode: posterTheme,
         action,
       });
-      haptics.workoutSaved();
-      if (action === 'save') {
-        setToastMsg(res.savedToGallery ? 'Saved to Gallery' : res.fallbackMessage ?? 'Recap ready');
-      } else if (res.fallbackMessage) {
-        setToastMsg(res.fallbackMessage);
+      if (res.status === 'written') {
+        haptics.workoutSaved();
+      } else {
+        haptics.destructiveConfirm();
       }
+      setToastMsg(
+        res.fallbackMessage ??
+          (res.status === 'written'
+            ? action === 'save'
+              ? 'Saved to Gallery.'
+              : 'Share sheet opened.'
+            : 'Unable to export recap.')
+      );
     } catch (err) {
       setToastMsg(err instanceof Error ? err.message : 'Unable to export recap.');
     } finally {

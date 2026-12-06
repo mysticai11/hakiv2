@@ -1,5 +1,0 @@
-- Product: Offline-first strength training logger for serious lifters on Android.
-- Character: Calm, exact, tactile — like a physical gym timing instrument.
-- World: Matte charcoal hardware, milled dial detents, night-shift legibility under harsh gym lights.
-- Moments: Max 1–2 focal points per screen (active set + keypad; odometer load; anatomical heatmap).
-- Signature: Unwrapped two-line exercise names, ember-orange hardware LED switches, custom plate-step + RIR numpad.

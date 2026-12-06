@@ -21,7 +21,7 @@ export const HAKI_SALT_BYTES = 16;
 export const HAKI_IV_BYTES = 12;
 export const HAKI_KEY_LENGTH_BITS = 256;
 export const HAKI_TAG_LENGTH_BITS = 128;
-export const HAKI_MIN_PASSPHRASE_LENGTH = 6;
+export const HAKI_MIN_PASSPHRASE_LENGTH = 8;
 
 export interface HakiEncryptedContainer {
   readonly format: typeof HAKI_ENCRYPTED_FORMAT_ID;
@@ -154,7 +154,7 @@ export async function encryptHakiVault(
   }
 
   const jsonBytes = textEncoder.encode(JSON.stringify(payload));
-  let payloadBytes = jsonBytes;
+  let payloadBytes: Uint8Array = jsonBytes;
   let compressed = false;
 
   if (options.compress !== false && cryptoPort.gzip) {

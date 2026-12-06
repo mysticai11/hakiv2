@@ -1,0 +1,265 @@
+import { jest } from '@jest/globals';
+
+jest.mock('react-native-worklets', () => ({
+  scheduleOnRN: (fn: (...args: unknown[]) => unknown, ...args: unknown[]) => fn(...args),
+  scheduleOnUI: (fn: (...args: unknown[]) => unknown, ...args: unknown[]) => fn(...args),
+  runOnJS: (fn: (...args: unknown[]) => unknown) => fn,
+  runOnUI: (fn: (...args: unknown[]) => unknown) => fn,
+  runOnUISync: (fn: (...args: unknown[]) => unknown, ...args: unknown[]) => fn(...args),
+  isWorkletFunction: () => false,
+}));
+
+jest.mock('react-native-reanimated', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const ReactMod = require('react');
+  const { Image, Pressable, ScrollView, Text, View } = require('react-native');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  const makeWrap = (Comp: unknown) =>
+    ReactMod.forwardRef((props: Record<string, unknown>, ref: unknown) =>
+      ReactMod.createElement(Comp, { ...(props as object), ref })
+    );
+
+  const AnimatedView = makeWrap(View);
+  const AnimatedText = makeWrap(Text);
+  const AnimatedScrollView = makeWrap(ScrollView);
+  const AnimatedImage = makeWrap(Image);
+  const AnimatedPressable = makeWrap(Pressable);
+
+  const makeLayoutAnim = () => {
+    const builder = {
+      duration: () => builder,
+      delay: () => builder,
+      springify: () => builder,
+      damping: () => builder,
+      stiffness: () => builder,
+    };
+    return builder;
+  };
+
+  return {
+    __esModule: true,
+    default: {
+      View: AnimatedView,
+      Text: AnimatedText,
+      ScrollView: AnimatedScrollView,
+      Image: AnimatedImage,
+      Pressable: AnimatedPressable,
+      createAnimatedComponent: (Comp: unknown) => Comp,
+    },
+    View: AnimatedView,
+    Text: AnimatedText,
+    ScrollView: AnimatedScrollView,
+    Image: AnimatedImage,
+    Pressable: AnimatedPressable,
+    createAnimatedComponent: (Comp: unknown) => Comp,
+    useSharedValue: <T,>(initial: T) => {
+      const box = {
+        value: initial,
+        get: () => box.value,
+        set: (next: T) => {
+          box.value = next;
+        },
+      };
+      return box;
+    },
+    useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
+    useAnimatedReaction: () => undefined,
+    useDerivedValue: <T,>(updater: () => T) => ({ value: updater(), get: updater }),
+    useReducedMotion: () => false,
+    withSpring: <T,>(toValue: T) => toValue,
+    withTiming: <T,>(toValue: T) => toValue,
+    withDecay: () => 0,
+    withDelay: <T,>(_delay: number, anim: T) => anim,
+    withRepeat: <T,>(anim: T) => anim,
+    withSequence: <T,>(...anims: T[]) => anims[anims.length - 1],
+    LinearTransition: makeLayoutAnim(),
+    FadeIn: makeLayoutAnim(),
+    FadeOut: makeLayoutAnim(),
+    FadeInDown: makeLayoutAnim(),
+    FadeOutDown: makeLayoutAnim(),
+    FadeInUp: makeLayoutAnim(),
+    FadeOutUp: makeLayoutAnim(),
+    cancelAnimation: () => undefined,
+    Easing: {
+      linear: (v: number) => v,
+      ease: (v: number) => v,
+      bezier: () => (v: number) => v,
+      out: (fn: (v: number) => number) => fn,
+      inOut: (fn: (v: number) => number) => fn,
+    },
+  };
+});
+
+jest.mock('expo-haptics', () => ({
+  impactAsync: jest.fn(async () => undefined),
+  selectionAsync: jest.fn(async () => undefined),
+  notificationAsync: jest.fn(async () => undefined),
+  ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+  NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
+}));
+
+jest.mock('expo-audio', () => ({
+  setAudioModeAsync: jest.fn(async () => undefined),
+  createAudioPlayer: jest.fn(() => ({
+    play: jest.fn(),
+    pause: jest.fn(),
+    remove: jest.fn(),
+    seekTo: jest.fn(async () => undefined),
+  })),
+}));
+
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => undefined),
+  deleteItemAsync: jest.fn(async () => undefined),
+}));
+
+jest.mock('expo-file-system/legacy', () => ({
+  documentDirectory: 'file:///mock-docs/',
+  cacheDirectory: 'file:///mock-cache/',
+  readAsStringAsync: jest.fn(async () => ''),
+  writeAsStringAsync: jest.fn(async () => undefined),
+  makeDirectoryAsync: jest.fn(async () => undefined),
+  deleteAsync: jest.fn(async () => undefined),
+  StorageAccessFramework: {
+    requestDirectoryPermissionsAsync: jest.fn(async () => ({ granted: false })),
+    readDirectoryAsync: jest.fn(async () => []),
+    createFileAsync: jest.fn(async () => 'content://mock/file'),
+    deleteAsync: jest.fn(async () => undefined),
+  },
+}));
+
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: jest.fn(async () => false),
+  shareAsync: jest.fn(async () => undefined),
+}));
+
+jest.mock('expo-sqlite', () => ({
+  openDatabaseAsync: jest.fn(async () => ({
+    execAsync: jest.fn(async () => undefined),
+    runAsync: jest.fn(async () => ({ changes: 0, lastInsertRowId: 0 })),
+    getAllAsync: jest.fn(async () => []),
+    getFirstAsync: jest.fn(async () => null),
+    closeAsync: jest.fn(async () => undefined),
+  })),
+}));
+
+jest.mock('@shopify/flash-list', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const ReactMod = require('react');
+  const { ScrollView, View } = require('react-native');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  return {
+    FlashList: ReactMod.forwardRef(
+      (
+        props: {
+          data?: readonly unknown[];
+          renderItem?: (info: { item: unknown; index: number }) => React.ReactNode;
+          keyExtractor?: (item: unknown, index: number) => string;
+          ListHeaderComponent?: React.ReactNode;
+          ListFooterComponent?: React.ReactNode;
+        },
+        _ref: unknown
+      ) =>
+        ReactMod.createElement(
+          ScrollView,
+          null,
+          props.ListHeaderComponent ?? null,
+          ...(props.data ?? []).map((item, index) =>
+            ReactMod.createElement(
+              View,
+              { key: props.keyExtractor ? props.keyExtractor(item, index) : String(index) },
+              props.renderItem ? props.renderItem({ item, index }) : null
+            )
+          ),
+          props.ListFooterComponent ?? null
+        )
+    ),
+  };
+});
+
+jest.mock('@lodev09/react-native-true-sheet', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const ReactMod = require('react');
+  const { View } = require('react-native');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  return {
+    TrueSheet: ReactMod.forwardRef(
+      (
+        props: {
+          children?: React.ReactNode;
+          footer?: React.ReactNode;
+          onDidDismiss?: () => void;
+        },
+        ref: unknown
+      ) => {
+        const [isPresented, setIsPresented] = ReactMod.useState(false);
+        ReactMod.useImperativeHandle(ref, () => ({
+          present: async () => {
+            setIsPresented(true);
+          },
+          dismiss: async () => {
+            setIsPresented(false);
+            props.onDidDismiss?.();
+          },
+        }));
+        if (!isPresented) return null;
+        return ReactMod.createElement(View, null, props.children, props.footer ?? null);
+      }
+    ),
+  };
+});
+
+jest.mock('react-native-gesture-handler', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const ReactMod = require('react');
+  const { View } = require('react-native');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const makeChain = (): Record<string, unknown> => {
+    const chain: Record<string, unknown> = {};
+    for (const method of [
+      'enabled',
+      'activeOffsetX',
+      'activeOffsetY',
+      'failOffsetX',
+      'failOffsetY',
+      'minDuration',
+      'runOnJS',
+      'onBegin',
+      'onStart',
+      'onUpdate',
+      'onEnd',
+      'onFinalize',
+    ]) {
+      chain[method] = () => chain;
+    }
+    return chain;
+  };
+  return {
+    GestureHandlerRootView: ({ children, ...rest }: Record<string, unknown>) =>
+      ReactMod.createElement(View, rest, children),
+    GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    Gesture: {
+      Pan: makeChain,
+      Tap: makeChain,
+      LongPress: makeChain,
+      Race: makeChain,
+      Simultaneous: makeChain,
+    },
+  };
+});
+
+jest.mock('react-native-keyboard-controller', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const ReactMod = require('react');
+  const { ScrollView, View } = require('react-native');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  return {
+    KeyboardProvider: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    KeyboardAwareScrollView: ({ children, ...rest }: Record<string, unknown>) =>
+      ReactMod.createElement(ScrollView, rest, children),
+    KeyboardStickyView: ({ children, ...rest }: Record<string, unknown>) =>
+      ReactMod.createElement(View, rest, children),
+  };
+});

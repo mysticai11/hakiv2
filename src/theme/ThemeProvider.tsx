@@ -8,8 +8,8 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  tokens: getThemeTokens('dark'),
-  mode: 'dark',
+  tokens: getThemeTokens('light'),
+  mode: 'light',
 });
 
 export function ThemeProvider({

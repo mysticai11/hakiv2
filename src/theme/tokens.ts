@@ -21,13 +21,20 @@ export type HakiBoxShadow = string | readonly BoxShadowValue[];
 // ============================================================================
 
 export const SHADOW_SURFACE_DARK: readonly BoxShadowValue[] = [];
-export const SHADOW_SURFACE_LIGHT: readonly BoxShadowValue[] = [];
+export const SHADOW_SURFACE_LIGHT: readonly BoxShadowValue[] = [
+  { offsetX: 0, offsetY: 1, blurRadius: 3, color: 'rgba(20, 21, 24, 0.06)' },
+  { offsetX: 0, offsetY: 6, blurRadius: 18, color: 'rgba(20, 21, 24, 0.06)' },
+];
 export const SHADOW_WELL_DARK: readonly BoxShadowValue[] = [];
 export const SHADOW_WELL_LIGHT: readonly BoxShadowValue[] = [];
 export const SHADOW_CTA_DARK: readonly BoxShadowValue[] = [];
-export const SHADOW_CTA_LIGHT: readonly BoxShadowValue[] = [];
+export const SHADOW_CTA_LIGHT: readonly BoxShadowValue[] = [
+  { offsetX: 0, offsetY: 2, blurRadius: 6, color: 'rgba(184, 67, 22, 0.18)' },
+];
 export const SHADOW_SHEET_DARK: readonly BoxShadowValue[] = [];
-export const SHADOW_SHEET_LIGHT: readonly BoxShadowValue[] = [];
+export const SHADOW_SHEET_LIGHT: readonly BoxShadowValue[] = [
+  { offsetX: 0, offsetY: -4, blurRadius: 20, color: 'rgba(20, 21, 24, 0.10)' },
+];
 
 export function serializeBoxShadow(values: readonly BoxShadowValue[]): string {
   return values
@@ -182,6 +189,18 @@ export interface HakiColorTokens {
     readonly inkMuted: string;
     readonly accent: string;
   };
+  readonly plates: {
+    readonly p25: string;
+    readonly p20: string;
+    readonly p15: string;
+    readonly p10: string;
+    readonly p5: string;
+    readonly p5Border: string;
+    readonly p2_5: string;
+    readonly p1_25: string;
+    readonly collar: string;
+    readonly bar: string;
+  };
 }
 
 export interface HakiShadowTokens {
@@ -241,6 +260,21 @@ export interface HakiMotionTokens {
       readonly damping: number;
       readonly overshootClamping: boolean;
     };
+    readonly snappy: {
+      readonly damping: number;
+      readonly stiffness: number;
+      readonly mass: number;
+    };
+    readonly smooth: {
+      readonly damping: number;
+      readonly stiffness: number;
+      readonly mass: number;
+    };
+    readonly bouncy: {
+      readonly damping: number;
+      readonly stiffness: number;
+      readonly mass: number;
+    };
   };
 }
 
@@ -295,7 +329,6 @@ export interface HakiTokens {
       readonly h3: number;
       readonly exercise: number;
       readonly cell: number;
-      readonly keypad: number;
       readonly cta: number;
       readonly body: number;
       readonly label: number;
@@ -315,7 +348,6 @@ export interface HakiTokens {
       readonly h3: number;
       readonly exercise: number;
       readonly cell: number;
-      readonly keypad: number;
       readonly body: number;
       readonly label: number;
       readonly caption: number;
@@ -326,7 +358,6 @@ export interface HakiTokens {
   readonly touch: {
     readonly minTarget: number;
     readonly rowHeight: number;
-    readonly keypadHeight: number;
     readonly datumRailWidth: number;
     readonly hairlineWidth: number;
   };
@@ -335,58 +366,71 @@ export interface HakiTokens {
 export type HakiThemeTokens = HakiTokens;
 
 // ============================================================================
-// 3. PURE OLED OBSIDIAN + EDITORIAL PAPER PALETTES
+// 3. HYBRID CHALK (LIGHT-FIRST) + WARM SLATE (NIGHT) + IPF PLATE PALETTES
 // ============================================================================
+
+const IPF_PLATE_COLORS = {
+  p25: '#C93B3B',
+  p20: '#2563EB',
+  p15: '#CA9A16',
+  p10: '#1E8E5A',
+  p5: '#E8E5DD',
+  p5Border: '#C7C3B8',
+  p2_5: '#3A3D44',
+  p1_25: '#787D86',
+  collar: '#9CA3AF',
+  bar: '#6B7280',
+} as const;
 
 export const DARK_COLORS: HakiColorTokens = {
   bg: {
-    canvas: '#000000',
-    poster: '#0B0B0D',
-    well: '#09090B',
-    dock: '#0C0C0E',
-    surface1: '#121215',
-    surface2: '#1C1C21',
-    card: '#121215',
-    deck: '#121215',
-    sheet: '#0E0E11',
-    scrim: 'rgba(0, 0, 0, 0.76)',
-    completedWash: 'rgba(248, 248, 250, 0.025)',
+    canvas: '#111214',
+    poster: '#111214',
+    well: '#15171A',
+    dock: '#16181C',
+    surface1: '#191B1E',
+    surface2: '#23262B',
+    card: '#191B1E',
+    deck: '#191B1E',
+    sheet: '#1B1D21',
+    scrim: 'rgba(0, 0, 0, 0.72)',
+    completedWash: 'rgba(229, 106, 58, 0.09)',
   },
   gradient: {
-    surface1: { start: '#121215', end: '#121215' },
-    surface2: { start: '#1C1C21', end: '#1C1C21' },
-    emberFill: { start: '#FF5A1F', end: '#FF5A1F' },
+    surface1: { start: '#22252D', end: '#16181D' },
+    surface2: { start: '#2C303A', end: '#202329' },
+    emberFill: { start: '#F07E50', end: '#CE5326' },
   },
   border: {
     hairline: 'rgba(255, 255, 255, 0.085)',
     subtle: 'rgba(255, 255, 255, 0.085)',
-    control: '#3F3F46',
-    strong: '#66666F',
-    selected: '#66666F',
-    accent: '#FF5A1F',
+    control: '#484B54',
+    strong: '#72757F',
+    selected: '#72757F',
+    accent: '#E56A3A',
   },
   specular: {
-    top: 'rgba(255, 255, 255, 0.20)',
-    ctaTop: 'rgba(255, 255, 255, 0.20)',
+    top: 'rgba(255, 255, 255, 0.10)',
+    ctaTop: 'rgba(255, 255, 255, 0.18)',
   },
   text: {
-    primary: '#F8F8FA',
-    secondary: '#A1A1AA',
-    muted: '#82828C',
-    dimmed: 'rgba(130, 130, 140, 0.62)',
-    inverse: '#09090B',
+    primary: '#F5F4F0',
+    secondary: '#AEAEB6',
+    muted: '#8C8D96',
+    dimmed: 'rgba(140, 141, 150, 0.68)',
+    inverse: '#111214',
   },
   accent: {
-    ember: '#FF5A1F',
-    emberFill: '#FF5A1F',
-    onEmber: '#09090B',
-    emberTint: 'rgba(255, 90, 31, 0.13)',
-    emberBorder: 'rgba(255, 90, 31, 0.24)',
-    coachTint: 'rgba(255, 90, 31, 0.04)',
-    emberInk: '#09090B',
-    emberSoft: 'rgba(255, 90, 31, 0.13)',
-    live: '#FF5A1F',
-    paused: '#FF5A1F',
+    ember: '#E56A3A',
+    emberFill: '#E56A3A',
+    onEmber: '#111214',
+    emberTint: 'rgba(229, 106, 58, 0.14)',
+    emberBorder: 'rgba(229, 106, 58, 0.28)',
+    coachTint: 'rgba(229, 106, 58, 0.06)',
+    emberInk: '#111214',
+    emberSoft: 'rgba(229, 106, 58, 0.14)',
+    live: '#E56A3A',
+    paused: '#E56A3A',
     success: '#22C55E',
     warning: '#F59E0B',
     danger: '#EF4444',
@@ -401,114 +445,115 @@ export const DARK_COLORS: HakiColorTokens = {
     amber: '#F59E0B',
   },
   heat: {
-    level0: '#1B1B20',
-    level1: '#451C12',
-    level2: '#852E16',
-    level3: '#C74218',
-    level4: '#FF5A1F',
+    level0: '#202227',
+    level1: '#492216',
+    level2: '#89361B',
+    level3: '#BD4F27',
+    level4: '#E56A3A',
   },
   recovery: {
-    freshFill: '#1E1E24',
+    freshFill: '#202227',
     freshText: '#D4D4D8',
-    freshTint: 'rgba(161, 161, 170, 0.12)',
+    freshTint: 'rgba(174, 174, 182, 0.12)',
     recoveringFill: '#6B441A',
     recoveringText: '#E0A358',
     recoveringTint: 'rgba(107, 68, 26, 0.24)',
-    fatiguedFill: '#FF5A1F',
-    fatiguedText: '#FF7A4D',
-    fatiguedTint: 'rgba(255, 90, 31, 0.14)',
+    fatiguedFill: '#E56A3A',
+    fatiguedText: '#F0885E',
+    fatiguedTint: 'rgba(229, 106, 58, 0.14)',
   },
   chart: {
-    anatomyBase: '#1B1B20',
-    anatomyOutline: 'rgba(255, 255, 255, 0.24)',
-    axisText: '#82828C',
-    gridLine: 'rgba(255, 255, 255, 0.085)',
-    linePrimary: '#F8F8FA',
-    heatLow: '#451C12',
-    heatMid: '#852E16',
-    heatHigh: '#C74218',
-    heatTarget: '#FF5A1F',
+    anatomyBase: '#202227',
+    anatomyOutline: 'rgba(245, 244, 240, 0.22)',
+    axisText: '#8C8D96',
+    gridLine: 'rgba(255, 255, 255, 0.07)',
+    linePrimary: '#F5F4F0',
+    heatLow: '#492216',
+    heatMid: '#89361B',
+    heatHigh: '#BD4F27',
+    heatTarget: '#E56A3A',
   },
   control: {
-    primaryBg: '#F8F8FA',
-    primaryInk: '#09090B',
-    logSetBg: '#FF5A1F',
-    logSetInk: '#09090B',
-    selectedBg: '#1C1C21',
-    selectedBorder: '#66666F',
-    selectedInk: '#F8F8FA',
-    secondaryBg: '#1C1C21',
-    secondaryBorder: 'rgba(255, 255, 255, 0.085)',
-    secondaryInk: '#F8F8FA',
-    disabledBg: '#1C1C21',
-    disabledInk: '#82828C',
+    primaryBg: '#E56A3A',
+    primaryInk: '#111214',
+    logSetBg: '#E56A3A',
+    logSetInk: '#111214',
+    selectedBg: '#23262B',
+    selectedBorder: '#72757F',
+    selectedInk: '#F5F4F0',
+    secondaryBg: '#23262B',
+    secondaryBorder: 'rgba(255, 255, 255, 0.075)',
+    secondaryInk: '#F5F4F0',
+    disabledBg: '#1E2025',
+    disabledInk: '#8C8D96',
     destructiveBg: '#EF4444',
     destructiveBorder: '#EF4444',
-    destructiveInk: '#09090B',
+    destructiveInk: '#111214',
   },
   posterSelfie: {
-    cardBg: 'rgba(11, 11, 13, 0.88)',
+    cardBg: 'rgba(17, 18, 20, 0.90)',
     cardBorder: 'rgba(255, 255, 255, 0.14)',
-    topBadgeBg: 'rgba(11, 11, 13, 0.72)',
+    topBadgeBg: 'rgba(17, 18, 20, 0.76)',
     topBadgeBorder: 'rgba(255, 255, 255, 0.14)',
     topScrim: 'rgba(0, 0, 0, 0.56)',
     bottomScrim: 'rgba(0, 0, 0, 0.80)',
-    inkPrimary: '#F8F8FA',
+    inkPrimary: '#F5F4F0',
     inkSecondary: '#D4D4D8',
-    inkMuted: '#A1A1AA',
-    accent: '#FF5A1F',
+    inkMuted: '#AEAEB6',
+    accent: '#E56A3A',
   },
+  plates: IPF_PLATE_COLORS,
 };
 
 export const LIGHT_COLORS: HakiColorTokens = {
   bg: {
-    canvas: '#F6F5F1',
-    poster: '#F6F5F1',
-    well: '#E7E4DC',
-    dock: '#FAF9F6',
+    canvas: '#F5F3EE',
+    poster: '#F5F3EE',
+    well: '#E6E1D6',
+    dock: '#FAF8F4',
     surface1: '#FFFFFF',
-    surface2: '#ECEAE3',
+    surface2: '#ECE8DF',
     card: '#FFFFFF',
     deck: '#FFFFFF',
-    sheet: '#FFFFFF',
-    scrim: 'rgba(18, 18, 20, 0.44)',
-    completedWash: 'rgba(18, 18, 20, 0.025)',
+    sheet: '#FAF8F4',
+    scrim: 'rgba(20, 21, 24, 0.42)',
+    completedWash: 'rgba(184, 67, 22, 0.06)',
   },
   gradient: {
-    surface1: { start: '#FFFFFF', end: '#FFFFFF' },
-    surface2: { start: '#ECEAE3', end: '#ECEAE3' },
-    emberFill: { start: '#C2410C', end: '#C2410C' },
+    surface1: { start: '#FFFFFF', end: '#F7F5F0' },
+    surface2: { start: '#F2EFE8', end: '#E6E1D6' },
+    emberFill: { start: '#CA4E1E', end: '#A33910' },
   },
   border: {
-    hairline: 'rgba(18, 18, 20, 0.10)',
-    subtle: 'rgba(18, 18, 20, 0.10)',
-    control: '#A19E95',
-    strong: '#8A877F',
-    selected: '#8A877F',
-    accent: '#C2410C',
+    hairline: 'rgba(20, 21, 24, 0.09)',
+    subtle: 'rgba(20, 21, 24, 0.09)',
+    control: '#A39E93',
+    strong: '#8A857B',
+    selected: '#8A857B',
+    accent: '#B84316',
   },
   specular: {
-    top: 'rgba(18, 18, 20, 0.18)',
-    ctaTop: 'rgba(18, 18, 20, 0.18)',
+    top: 'rgba(255, 255, 255, 0.72)',
+    ctaTop: 'rgba(255, 255, 255, 0.24)',
   },
   text: {
-    primary: '#121214',
-    secondary: '#52525B',
-    muted: '#63636B',
-    dimmed: 'rgba(99, 99, 107, 0.62)',
+    primary: '#141518',
+    secondary: '#4D4F56',
+    muted: '#62646C',
+    dimmed: 'rgba(98, 100, 108, 0.68)',
     inverse: '#FFFFFF',
   },
   accent: {
-    ember: '#C2410C',
-    emberFill: '#C2410C',
+    ember: '#B84316',
+    emberFill: '#B84316',
     onEmber: '#FFFFFF',
-    emberTint: 'rgba(194, 65, 12, 0.10)',
-    emberBorder: 'rgba(194, 65, 12, 0.24)',
-    coachTint: 'rgba(194, 65, 12, 0.04)',
+    emberTint: 'rgba(184, 67, 22, 0.10)',
+    emberBorder: 'rgba(184, 67, 22, 0.22)',
+    coachTint: 'rgba(184, 67, 22, 0.05)',
     emberInk: '#FFFFFF',
-    emberSoft: 'rgba(194, 65, 12, 0.10)',
-    live: '#C2410C',
-    paused: '#C2410C',
+    emberSoft: 'rgba(184, 67, 22, 0.10)',
+    live: '#B84316',
+    paused: '#B84316',
     success: '#15803D',
     warning: '#B45309',
     danger: '#B91C1C',
@@ -523,75 +568,76 @@ export const LIGHT_COLORS: HakiColorTokens = {
     amber: '#B45309',
   },
   heat: {
-    level0: '#E2DFD7',
-    level1: '#F0CCB8',
-    level2: '#E39A74',
-    level3: '#CF632D',
-    level4: '#C2410C',
+    level0: '#E4DFD4',
+    level1: '#F1CBB8',
+    level2: '#DF9772',
+    level3: '#CB6031',
+    level4: '#B84316',
   },
   recovery: {
-    freshFill: '#E2DFD7',
+    freshFill: '#E4DFD4',
     freshText: '#3F3F46',
     freshTint: 'rgba(63, 63, 70, 0.08)',
     recoveringFill: '#DFC5A4',
     recoveringText: '#854D0E',
     recoveringTint: 'rgba(133, 77, 14, 0.10)',
-    fatiguedFill: '#C2410C',
+    fatiguedFill: '#B84316',
     fatiguedText: '#9A3412',
     fatiguedTint: 'rgba(154, 52, 18, 0.10)',
   },
   chart: {
-    anatomyBase: '#E2DFD7',
-    anatomyOutline: 'rgba(18, 18, 20, 0.26)',
-    axisText: '#63636B',
-    gridLine: 'rgba(18, 18, 20, 0.10)',
-    linePrimary: '#121214',
-    heatLow: '#F0CCB8',
-    heatMid: '#E39A74',
-    heatHigh: '#CF632D',
-    heatTarget: '#C2410C',
+    anatomyBase: '#E4DFD4',
+    anatomyOutline: 'rgba(20, 21, 24, 0.24)',
+    axisText: '#62646C',
+    gridLine: 'rgba(20, 21, 24, 0.08)',
+    linePrimary: '#141518',
+    heatLow: '#F1CBB8',
+    heatMid: '#DF9772',
+    heatHigh: '#CB6031',
+    heatTarget: '#B84316',
   },
   control: {
-    primaryBg: '#121214',
+    primaryBg: '#B84316',
     primaryInk: '#FFFFFF',
-    logSetBg: '#C2410C',
+    logSetBg: '#B84316',
     logSetInk: '#FFFFFF',
-    selectedBg: '#ECEAE3',
-    selectedBorder: '#8A877F',
-    selectedInk: '#121214',
-    secondaryBg: '#FFFFFF',
-    secondaryBorder: 'rgba(18, 18, 20, 0.10)',
-    secondaryInk: '#121214',
-    disabledBg: '#ECEAE3',
-    disabledInk: '#63636B',
+    selectedBg: '#ECE8DF',
+    selectedBorder: '#8A857B',
+    selectedInk: '#141518',
+    secondaryBg: '#ECE8DF',
+    secondaryBorder: 'rgba(20, 21, 24, 0.08)',
+    secondaryInk: '#141518',
+    disabledBg: '#ECE8DF',
+    disabledInk: '#62646C',
     destructiveBg: '#B91C1C',
     destructiveBorder: '#B91C1C',
     destructiveInk: '#FFFFFF',
   },
   posterSelfie: {
-    cardBg: 'rgba(246, 245, 241, 0.94)',
-    cardBorder: 'rgba(18, 18, 20, 0.12)',
-    topBadgeBg: 'rgba(246, 245, 241, 0.94)',
-    topBadgeBorder: 'rgba(18, 18, 20, 0.12)',
-    topScrim: 'rgba(246, 245, 241, 0.32)',
-    bottomScrim: 'rgba(18, 18, 20, 0.28)',
-    inkPrimary: '#121214',
-    inkSecondary: '#3F3F46',
-    inkMuted: '#63636B',
-    accent: '#C2410C',
+    cardBg: 'rgba(245, 243, 238, 0.94)',
+    cardBorder: 'rgba(20, 21, 24, 0.12)',
+    topBadgeBg: 'rgba(245, 243, 238, 0.94)',
+    topBadgeBorder: 'rgba(20, 21, 24, 0.12)',
+    topScrim: 'rgba(245, 243, 238, 0.32)',
+    bottomScrim: 'rgba(20, 21, 24, 0.28)',
+    inkPrimary: '#141518',
+    inkSecondary: '#4D4F56',
+    inkMuted: '#62646C',
+    accent: '#B84316',
   },
+  plates: IPF_PLATE_COLORS,
 };
 
 const SHARED_MOTION: HakiMotionTokens = {
   durationMs: {
     pressDown: 90,
     instant: 90,
-    fast: 120,
+    fast: 150,
     snap: 140,
     crossFade: 180,
-    standard: 220,
-    sheet: 240,
-    collapse: 200,
+    standard: 250,
+    sheet: 260,
+    collapse: 220,
     prTraverse: 280,
     plateFlash: 400,
     autoAdvanceBanner: 450,
@@ -604,6 +650,9 @@ const SHARED_MOTION: HakiMotionTokens = {
     snap: { stiffness: 420, damping: 36, mass: 0.7, overshootClamping: true },
     keyRelease: { stiffness: 520, damping: 38, mass: 0.45, overshootClamping: true },
     checkPop: { stiffness: 380, damping: 28, overshootClamping: true },
+    snappy: { damping: 18, stiffness: 260, mass: 0.8 },
+    smooth: { damping: 22, stiffness: 180, mass: 1 },
+    bouncy: { damping: 12, stiffness: 200, mass: 0.9 },
   },
 };
 
@@ -615,20 +664,20 @@ const SHARED_SPACING = {
   lg: 20,
   xl: 24,
   xxl: 32,
-  section: 28,
+  section: 32,
   touchMin: 48,
-  touchCompact: 40,
+  touchCompact: 44,
 } as const;
 
 const SHARED_RADIUS = {
-  xs: 6,
-  sm: 8,
-  md: 10,
-  lg: 12,
-  cta: 14,
-  card: 14,
-  hero: 22,
-  sheet: 22,
+  xs: 8,
+  sm: 12,
+  md: 14,
+  lg: 16,
+  cta: 16,
+  card: 20,
+  hero: 24,
+  sheet: 28,
   pill: 999,
   full: 999,
 } as const;
@@ -667,47 +716,44 @@ const SHARED_TYPOGRAPHY = {
         bold: '700',
       } as const),
   size: {
-    display: 42,
-    screenTitle: 28,
-    heroTitle: 22,
-    telemetry: 24,
-    h1: 28,
-    h2: 21,
-    h3: 18,
-    exercise: 20,
-    cell: 16,
-    keypad: 21,
+    display: 52,
+    screenTitle: 32,
+    heroTitle: 24,
+    telemetry: 26,
+    h1: 32,
+    h2: 22,
+    h3: 20,
+    exercise: 22,
+    cell: 20,
     cta: 16,
-    body: 15,
+    body: 16,
     label: 14,
     caption: 13,
-    date: 12.5,
-    meta: 12.5,
-    micro: 10.5,
-    tab: 11,
+    date: 13,
+    meta: 13,
+    micro: 12,
+    tab: 12,
   },
   lineHeight: {
-    display: 46,
-    screenTitle: 34,
-    heroTitle: 33,
-    telemetry: 33,
-    h1: 34,
-    h2: 26,
-    h3: 24,
-    exercise: 26,
-    cell: 20,
-    keypad: 26,
-    body: 21,
-    label: 18,
-    caption: 17,
-    micro: 14,
+    display: 56,
+    screenTitle: 38,
+    heroTitle: 30,
+    telemetry: 32,
+    h1: 38,
+    h2: 28,
+    h3: 26,
+    exercise: 28,
+    cell: 24,
+    body: 22,
+    label: 19,
+    caption: 18,
+    micro: 15,
   },
 } as const;
 
 const SHARED_TOUCH = {
   minTarget: 48,
-  rowHeight: 52,
-  keypadHeight: 288,
+  rowHeight: 64,
   datumRailWidth: 3,
   hairlineWidth: 1,
 } as const;

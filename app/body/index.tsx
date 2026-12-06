@@ -42,8 +42,6 @@ import {
   ChevronRightIcon,
   PlusIcon,
 } from '../../src/ui/icons/HakiIcons';
-import { CustomKeypad } from '../../src/ui/keypad/CustomKeypad';
-import type { KeypadDraftState } from '../../src/ui/keypad/keypadLogic';
 import { Button } from '../../src/ui/primitives/Button';
 import { ChartLowData } from '../../src/ui/primitives/ChartLowData';
 import { SegmentedControl } from '../../src/ui/primitives/SegmentedControl';
@@ -435,8 +433,8 @@ export function BodyScreen(): React.JSX.Element {
   const [weighInSheetVisible, setWeighInSheetVisible] = useState(false);
   const [weightDispVal, setWeightDispVal] = useState<number>(defaultWeightDisp);
   const [weightBuffer, setWeightBuffer] = useState<string>('');
-  const [weightOverwrite, setWeightOverwrite] = useState<boolean>(true);
-  const [weightKeypadOpen, setWeightKeypadOpen] = useState<boolean>(false);
+  const [weightInputFocused, setWeightInputFocused] = useState<boolean>(false);
+  const weightInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [dateChip, setDateChip] = useState<DateChipMode>('today');
   const [customDateKey, setCustomDateKey] = useState(todayKey);
   const [weightNoteExpanded, setWeightNoteExpanded] = useState(false);
@@ -453,8 +451,8 @@ export function BodyScreen(): React.JSX.Element {
   const [siteSheetMode, setSiteSheetMode] = useState<SiteSheetMode>('detail');
   const [measureVal, setMeasureVal] = useState<number>(80.0);
   const [measureBuffer, setMeasureBuffer] = useState<string>('80.0');
-  const [measureOverwrite, setMeasureOverwrite] = useState<boolean>(true);
-  const [measureKeypadOpen, setMeasureKeypadOpen] = useState<boolean>(false);
+  const [measureInputFocused, setMeasureInputFocused] = useState<boolean>(false);
+  const measureInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [bilateralSide, setBilateralSide] = useState<'none' | 'left' | 'right'>('none');
   const [measureDateChip, setMeasureDateChip] = useState<DateChipMode>('today');
   const [measureCustomDate, setMeasureCustomDate] = useState(todayKey);
@@ -485,8 +483,7 @@ export function BodyScreen(): React.JSX.Element {
     haptics.lightTick();
     setWeightDispVal(defaultWeightDisp);
     setWeightBuffer(formatBodyweightNumber(unitToKg(defaultWeightDisp, unit), unit));
-    setWeightOverwrite(true);
-    setWeightKeypadOpen(false);
+    setWeightInputFocused(false);
     setDateChip('today');
     setCustomDateKey(todayKey);
     setWeightNote('');
@@ -529,7 +526,7 @@ export function BodyScreen(): React.JSX.Element {
   };
 
   const weightValidation = useMemo(() => {
-    const rawStr = weightKeypadOpen ? weightBuffer.trim() : String(weightDispVal);
+    const rawStr = weightInputFocused ? weightBuffer.trim() : String(weightDispVal);
     if (!rawStr) return { valid: false, message: '' };
     const parsed = Number(rawStr);
     if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -543,63 +540,16 @@ export function BodyScreen(): React.JSX.Element {
       };
     }
     return { valid: true, message: '' };
-  }, [weightKeypadOpen, weightBuffer, weightDispVal, unit]);
+  }, [weightInputFocused, weightBuffer, weightDispVal, unit]);
 
-  const handleWeightDigit = (key: string): void => {
-    if (key === '.' && !weightOverwrite && weightBuffer.includes('.')) return;
-    const raw = weightOverwrite ? (key === '.' ? '0.' : key) : weightBuffer + key;
+  const handleWeightTextChange = (raw: string): void => {
     if (raw.length > 6) return;
-    setWeightOverwrite(false);
     setWeightBuffer(raw);
-    const parsed = Number(raw);
+    const parsed = Number(raw.trim());
     if (Number.isFinite(parsed) && parsed >= minWeightDisp && parsed <= maxWeightDisp) {
       setWeightDispVal(snapVernierValue(parsed, minWeightDisp, maxWeightDisp, 0.1));
     }
   };
-
-  const handleWeightBackspace = (clearAll?: boolean): void => {
-    if (clearAll) {
-      setWeightBuffer('');
-      setWeightOverwrite(false);
-      return;
-    }
-    const next = weightOverwrite ? '' : weightBuffer.slice(0, -1);
-    setWeightOverwrite(false);
-    setWeightBuffer(next);
-    const parsed = Number(next);
-    if (Number.isFinite(parsed) && parsed >= minWeightDisp && parsed <= maxWeightDisp) {
-      setWeightDispVal(snapVernierValue(parsed, minWeightDisp, maxWeightDisp, 0.1));
-    }
-  };
-
-  const handleWeightStep = (direction: 1 | -1, overrideStep?: number): void => {
-    const delta = overrideStep ?? 0.1;
-    const next = snapVernierValue(
-      weightDispVal + direction * delta,
-      minWeightDisp,
-      maxWeightDisp,
-      0.1
-    );
-    setWeightDispVal(next);
-    setWeightBuffer(formatBodyweightNumber(unitToKg(next, unit), unit));
-    setWeightOverwrite(true);
-  };
-
-  const weightKeypadDraft = useMemo<KeypadDraftState>(
-    () => ({
-      exerciseIndex: 0,
-      setIndex: 0,
-      field: 'weight',
-      weightText: weightBuffer,
-      repsText: '',
-      freshWeight: weightOverwrite,
-      freshReps: false,
-      isBodyweight: false,
-      rir: null,
-      validationBanner: null,
-    }),
-    [weightBuffer, weightOverwrite]
-  );
 
   const resolvedWeighDate =
     dateChip === 'today'
@@ -611,9 +561,9 @@ export function BodyScreen(): React.JSX.Element {
           : todayKey;
 
   const currentWeightKg = useMemo(() => {
-    const raw = weightKeypadOpen ? Number(weightBuffer.trim()) : weightDispVal;
+    const raw = weightInputFocused ? Number(weightBuffer.trim()) : weightDispVal;
     return Number.isFinite(raw) && raw > 0 ? unitToKg(raw, unit) : unitToKg(weightDispVal, unit);
-  }, [weightKeypadOpen, weightBuffer, weightDispVal, unit]);
+  }, [weightInputFocused, weightBuffer, weightDispVal, unit]);
 
   const handleSaveWeighIn = async (): Promise<void> => {
     if (!weightValidation.valid) return;
@@ -669,8 +619,7 @@ export function BodyScreen(): React.JSX.Element {
     const snapped = snapVernierValue(baseVal, summary.spec.min, summary.spec.max, 0.1);
     setMeasureVal(snapped);
     setMeasureBuffer(formatLoadNumber(snapped, 'kg'));
-    setMeasureOverwrite(true);
-    setMeasureKeypadOpen(false);
+    setMeasureInputFocused(false);
     setBilateralSide('none');
     setMeasureDateChip('today');
     setMeasureCustomDate(todayKey);
@@ -681,7 +630,7 @@ export function BodyScreen(): React.JSX.Element {
   };
 
   const measureValidation = useMemo(() => {
-    const rawStr = measureKeypadOpen ? measureBuffer.trim() : String(measureVal);
+    const rawStr = measureInputFocused ? measureBuffer.trim() : String(measureVal);
     if (!rawStr) return { valid: false, message: '' };
     const parsed = Number(rawStr);
     if (!Number.isFinite(parsed) || parsed < activeSiteSpec.min || parsed > activeSiteSpec.max) {
@@ -691,68 +640,21 @@ export function BodyScreen(): React.JSX.Element {
       };
     }
     return { valid: true, message: '' };
-  }, [measureKeypadOpen, measureBuffer, measureVal, activeSiteSpec]);
+  }, [measureInputFocused, measureBuffer, measureVal, activeSiteSpec]);
 
-  const handleMeasureDigit = (key: string): void => {
-    if (key === '.' && !measureOverwrite && measureBuffer.includes('.')) return;
-    const raw = measureOverwrite ? (key === '.' ? '0.' : key) : measureBuffer + key;
+  const handleMeasureTextChange = (raw: string): void => {
     if (raw.length > 5) return;
-    setMeasureOverwrite(false);
     setMeasureBuffer(raw);
-    const parsed = Number(raw);
+    const parsed = Number(raw.trim());
     if (Number.isFinite(parsed) && parsed >= activeSiteSpec.min && parsed <= activeSiteSpec.max) {
       setMeasureVal(snapVernierValue(parsed, activeSiteSpec.min, activeSiteSpec.max, 0.1));
     }
   };
-
-  const handleMeasureBackspace = (clearAll?: boolean): void => {
-    if (clearAll) {
-      setMeasureBuffer('');
-      setMeasureOverwrite(false);
-      return;
-    }
-    const next = measureOverwrite ? '' : measureBuffer.slice(0, -1);
-    setMeasureOverwrite(false);
-    setMeasureBuffer(next);
-    const parsed = Number(next);
-    if (Number.isFinite(parsed) && parsed >= activeSiteSpec.min && parsed <= activeSiteSpec.max) {
-      setMeasureVal(snapVernierValue(parsed, activeSiteSpec.min, activeSiteSpec.max, 0.1));
-    }
-  };
-
-  const handleMeasureStep = (direction: 1 | -1, overrideStep?: number): void => {
-    const delta = overrideStep ?? 0.5;
-    const next = snapVernierValue(
-      measureVal + direction * delta,
-      activeSiteSpec.min,
-      activeSiteSpec.max,
-      0.1
-    );
-    setMeasureVal(next);
-    setMeasureBuffer(formatLoadNumber(next, 'kg'));
-    setMeasureOverwrite(true);
-  };
-
-  const measureKeypadDraft = useMemo<KeypadDraftState>(
-    () => ({
-      exerciseIndex: 0,
-      setIndex: 0,
-      field: 'weight',
-      weightText: measureBuffer,
-      repsText: '',
-      freshWeight: measureOverwrite,
-      freshReps: false,
-      isBodyweight: false,
-      rir: null,
-      validationBanner: null,
-    }),
-    [measureBuffer, measureOverwrite]
-  );
 
   const handleSaveMeasurement = async (): Promise<void> => {
     if (!measureValidation.valid) return;
     setMeasureSaveError(null);
-    const rawVal = measureKeypadOpen ? Number(measureBuffer.trim()) : measureVal;
+    const rawVal = measureInputFocused ? Number(measureBuffer.trim()) : measureVal;
     const snappedVal = Math.round(rawVal * 10) / 10;
     const dateKey =
       measureDateChip === 'today'
@@ -786,17 +688,9 @@ export function BodyScreen(): React.JSX.Element {
     }
   };
 
-  const weighInHeroDisplay = weightKeypadOpen
-    ? weightBuffer.length > 0
-      ? weightBuffer
-      : EMPTY_METRIC
-    : formatBodyweightNumber(unitToKg(weightDispVal, unit), unit);
+  const weighInHeroDisplay = formatBodyweightNumber(unitToKg(weightDispVal, unit), unit);
 
-  const measureHeroDisplay = measureKeypadOpen
-    ? measureBuffer.length > 0
-      ? measureBuffer
-      : EMPTY_METRIC
-    : formatLoadNumber(measureVal, 'kg');
+  const measureHeroDisplay = formatLoadNumber(measureVal, 'kg');
 
   return (
     <SafeAreaView
@@ -1453,17 +1347,15 @@ export function BodyScreen(): React.JSX.Element {
         <View style={styles.formStack}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Tap to type bodyweight with keypad"
+            accessibilityLabel={`Enter bodyweight in ${unit}`}
             onPress={() => {
               haptics.lightTick();
-              setWeightBuffer(formatBodyweightNumber(unitToKg(weightDispVal, unit), unit));
-              setWeightOverwrite(true);
-              setWeightKeypadOpen((prev) => !prev);
+              weightInputRef.current?.focus();
             }}
             style={({ pressed }) => [
               styles.heroDialBtn,
               {
-                backgroundColor: weightKeypadOpen
+                backgroundColor: weightInputFocused
                   ? tokens.color.bg.surface2
                   : pressed
                     ? tokens.color.bg.well
@@ -1473,18 +1365,35 @@ export function BodyScreen(): React.JSX.Element {
             ]}
           >
             <View style={styles.heroDialValueRow}>
-              <Text
+              <TextInput
+                ref={weightInputRef}
+                accessibilityLabel={`Bodyweight in ${unit}`}
+                inputMode="decimal"
+                keyboardType="decimal-pad"
+                selectTextOnFocus
+                maxLength={6}
+                value={weightInputFocused ? weightBuffer : weighInHeroDisplay}
+                placeholder="—"
+                placeholderTextColor={tokens.color.text.muted}
+                onFocus={() => {
+                  setWeightInputFocused(true);
+                  setWeightBuffer(weighInHeroDisplay);
+                }}
+                onChangeText={handleWeightTextChange}
+                onEndEditing={() => {
+                  setWeightInputFocused(false);
+                  setWeightBuffer(formatBodyweightNumber(unitToKg(weightDispVal, unit), unit));
+                }}
                 style={[
                   styles.dialHeroNum,
+                  styles.dialHeroInput,
                   {
                     color: tokens.color.text.primary,
                     fontFamily: tokens.typography.family.monoBold,
                     fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
-              >
-                {weighInHeroDisplay}
-              </Text>
+              />
               <Text
                 style={[
                   styles.dialHeroUnit,
@@ -1498,12 +1407,12 @@ export function BodyScreen(): React.JSX.Element {
               style={[
                 styles.dialTapHint,
                 {
-                  color: weightKeypadOpen ? tokens.color.accent.ember : tokens.color.text.muted,
+                  color: weightInputFocused ? tokens.color.accent.ember : tokens.color.text.muted,
                   fontFamily: tokens.typography.family.mono,
                 },
               ]}
             >
-              {weightKeypadOpen ? 'KEYPAD ACTIVE' : 'DRAG SCALE OR TAP VALUE'}
+              {weightInputFocused ? 'TYPING VALUE' : 'DRAG SCALE OR TAP VALUE'}
             </Text>
           </Pressable>
 
@@ -1520,33 +1429,8 @@ export function BodyScreen(): React.JSX.Element {
             onChange={(nextVal) => {
               setWeightDispVal(nextVal);
               setWeightBuffer(formatBodyweightNumber(unitToKg(nextVal, unit), unit));
-              setWeightOverwrite(true);
             }}
           />
-
-          {weightKeypadOpen && (
-            <View style={[styles.inlineKeypadWrap, { borderRadius: tokens.radius.md }]}>
-              <CustomKeypad
-                draft={weightKeypadDraft}
-                unit={unit}
-                stepValue={0.5}
-                isSetAlreadyLogged={false}
-                hideRirBar
-                confirmLabel="SET"
-                setBadgeLabel={unit.toUpperCase()}
-                onDigit={handleWeightDigit}
-                onBackspace={handleWeightBackspace}
-                onStep={handleWeightStep}
-                onSwitchField={() => undefined}
-                onSelectRir={() => undefined}
-                onLogSet={() => {
-                  haptics.lightTick();
-                  setWeightKeypadOpen(false);
-                }}
-                onDismiss={() => setWeightKeypadOpen(false)}
-              />
-            </View>
-          )}
 
           <View style={styles.validationSlot}>
             {(weighInSaveError || weightValidation.message.length > 0) && (
@@ -1670,8 +1554,7 @@ export function BodyScreen(): React.JSX.Element {
                 const snapped = snapVernierValue(base, activeSiteSpec.min, activeSiteSpec.max, 0.1);
                 setMeasureVal(snapped);
                 setMeasureBuffer(formatLoadNumber(snapped, 'kg'));
-                setMeasureOverwrite(true);
-                setMeasureKeypadOpen(false);
+                setMeasureInputFocused(false);
                 setSiteSheetMode('log');
               }}
               style={({ pressed }) => [
@@ -1838,17 +1721,15 @@ export function BodyScreen(): React.JSX.Element {
           <View style={styles.formStack}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Tap to type ${activeSiteSpec.label} value`}
+              accessibilityLabel={`Enter ${activeSiteSpec.label} value`}
               onPress={() => {
                 haptics.lightTick();
-                setMeasureBuffer(formatLoadNumber(measureVal, 'kg'));
-                setMeasureOverwrite(true);
-                setMeasureKeypadOpen((prev) => !prev);
+                measureInputRef.current?.focus();
               }}
               style={({ pressed }) => [
                 styles.heroDialBtn,
                 {
-                  backgroundColor: measureKeypadOpen
+                  backgroundColor: measureInputFocused
                     ? tokens.color.bg.surface2
                     : pressed
                       ? tokens.color.bg.well
@@ -1858,18 +1739,35 @@ export function BodyScreen(): React.JSX.Element {
               ]}
             >
               <View style={styles.heroDialValueRow}>
-                <Text
+                <TextInput
+                  ref={measureInputRef}
+                  accessibilityLabel={`${activeSiteSpec.label} value in ${activeSiteSpec.unitLabel}`}
+                  inputMode="decimal"
+                  keyboardType="decimal-pad"
+                  selectTextOnFocus
+                  maxLength={5}
+                  value={measureInputFocused ? measureBuffer : measureHeroDisplay}
+                  placeholder="—"
+                  placeholderTextColor={tokens.color.text.muted}
+                  onFocus={() => {
+                    setMeasureInputFocused(true);
+                    setMeasureBuffer(measureHeroDisplay);
+                  }}
+                  onChangeText={handleMeasureTextChange}
+                  onEndEditing={() => {
+                    setMeasureInputFocused(false);
+                    setMeasureBuffer(formatLoadNumber(measureVal, 'kg'));
+                  }}
                   style={[
                     styles.dialHeroNum,
+                    styles.dialHeroInput,
                     {
                       color: tokens.color.text.primary,
                       fontFamily: tokens.typography.family.monoBold,
                       fontWeight: tokens.typography.weight.bold,
                     },
                   ]}
-                >
-                  {measureHeroDisplay}
-                </Text>
+                />
                 <Text
                   style={[
                     styles.dialHeroUnit,
@@ -1883,12 +1781,12 @@ export function BodyScreen(): React.JSX.Element {
                 style={[
                   styles.dialTapHint,
                   {
-                    color: measureKeypadOpen ? tokens.color.accent.ember : tokens.color.text.muted,
+                    color: measureInputFocused ? tokens.color.accent.ember : tokens.color.text.muted,
                     fontFamily: tokens.typography.family.mono,
                   },
                 ]}
               >
-                {measureKeypadOpen ? 'KEYPAD ACTIVE' : 'DRAG SCALE OR TAP VALUE'}
+                {measureInputFocused ? 'TYPING VALUE' : 'DRAG SCALE OR TAP VALUE'}
               </Text>
             </Pressable>
 
@@ -1905,33 +1803,8 @@ export function BodyScreen(): React.JSX.Element {
               onChange={(nextVal) => {
                 setMeasureVal(nextVal);
                 setMeasureBuffer(formatLoadNumber(nextVal, 'kg'));
-                setMeasureOverwrite(true);
               }}
             />
-
-            {measureKeypadOpen && (
-              <View style={[styles.inlineKeypadWrap, { borderRadius: tokens.radius.md }]}>
-                <CustomKeypad
-                  draft={measureKeypadDraft}
-                  unit="kg"
-                  stepValue={0.5}
-                  isSetAlreadyLogged={false}
-                  hideRirBar
-                  confirmLabel="SET"
-                  setBadgeLabel={activeSiteSpec.unitLabel.toUpperCase()}
-                  onDigit={handleMeasureDigit}
-                  onBackspace={handleMeasureBackspace}
-                  onStep={handleMeasureStep}
-                  onSwitchField={() => undefined}
-                  onSelectRir={() => undefined}
-                  onLogSet={() => {
-                    haptics.lightTick();
-                    setMeasureKeypadOpen(false);
-                  }}
-                  onDismiss={() => setMeasureKeypadOpen(false)}
-                />
-              </View>
-            )}
 
             <View style={styles.validationSlot}>
               {(measureSaveError || measureValidation.message.length > 0) && (
@@ -2225,15 +2098,18 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     letterSpacing: -1,
   },
+  dialHeroInput: {
+    minWidth: 112,
+    minHeight: 48,
+    textAlign: 'center',
+    paddingVertical: 0,
+  },
   dialHeroUnit: {
     fontSize: 16,
   },
   dialTapHint: {
     fontSize: 10,
     letterSpacing: 0.9,
-  },
-  inlineKeypadWrap: {
-    overflow: 'hidden',
   },
   validationSlot: {
     height: 18,

@@ -228,7 +228,7 @@ describe('Share Poster Overhaul & Selfie Dark/Light Tokens', () => {
     ],
   };
 
-  it('builds 4:5 summary model with setsRepsSummary, lifts count, and 6-row cap + overflow', () => {
+  it('builds 4:5 summary model with setsRepsSummary, lifts count, and all 7 exercises visible without overflow', () => {
     const model = buildWorkoutPosterModel({
       workout: sampleWorkout,
       unit: 'kg',
@@ -237,13 +237,13 @@ describe('Share Poster Overhaul & Selfie Dark/Light Tokens', () => {
     });
 
     expect(model.totalLiftsCount).toBe(7);
-    expect(model.rows).toHaveLength(6);
-    expect(model.overflowCount).toBe(1);
-    expect(model.overflowLabel).toBe('+1 more lift');
+    expect(model.rows).toHaveLength(7);
+    expect(model.overflowCount).toBe(0);
+    expect(model.overflowLabel).toBeNull();
     expect(model.rows[0]?.setsRepsSummary).toBe('3×8 · 80 kg');
   });
 
-  it('caps 9:16 selfie model to top 3 lifts and exposes Dark & Light posterSelfie tokens', () => {
+  it('shows up to 7 exercises cleanly in 9:16 selfie model and exposes Dark & Light posterSelfie tokens', () => {
     const model = buildWorkoutPosterModel({
       workout: sampleWorkout,
       unit: 'kg',
@@ -252,9 +252,9 @@ describe('Share Poster Overhaul & Selfie Dark/Light Tokens', () => {
       hasBackgroundPhoto: true,
     });
 
-    expect(model.rows).toHaveLength(3);
-    expect(model.overflowCount).toBe(4);
-    expect(model.overflowLabel).toBe('+4 more lifts');
+    expect(model.rows).toHaveLength(7);
+    expect(model.overflowCount).toBe(0);
+    expect(model.overflowLabel).toBeNull();
 
     const darkSelfie = getThemeTokens('dark').color.posterSelfie;
     const lightSelfie = getThemeTokens('light').color.posterSelfie;

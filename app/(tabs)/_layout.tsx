@@ -1,17 +1,25 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   createBottomTabNavigator,
   type BottomTabBarProps,
 } from '@react-navigation/bottom-tabs';
 import type { NavigationProp } from '@react-navigation/native';
+import Animated, {
+  FadeInDown,
+  FadeOutDown,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { haptics } from '../../src/native/haptics';
 import type { MainTabParamList, RootStackParamList } from '../../src/navigation/types';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
-import { HistoryIcon, TodayIcon, TrainIcon } from '../../src/ui/icons/HakiIcons';
+import { ChevronRightIcon, HistoryIcon, TodayIcon, TrainIcon } from '../../src/ui/icons/HakiIcons';
 import { HistoryScreen } from './history';
 import { TodayScreen } from './today';
 import { TrainScreen } from './train';
@@ -24,17 +32,12 @@ const TAB_LABELS: Record<keyof MainTabParamList, string> = {
   History: 'History',
 };
 
+const DOCK_INNER_PAD = 5;
+
 /**
- * Flush Hardware Bottom Dock (HAKI 2026 — `DESIGN_SYSTEM_2026.md` §5.1):
- * - Full-bleed `bg.surface1` strip (`60 dp + bottom safe-area inset`).
- * - Single `0.75 dp` `border.hairline` top edge, zero side/bottom borders.
- * - 3 equal slots (`Today | Train | History`), `>= 48 dp` tall, `20 dp` monoline icons,
- *   `10.5 sp` labels (`maxFontSizeMultiplier={1.25}`).
- * - Active tab switches ink to `text.primary` + `16×2 dp` `accent.ember` Hardware LED Bar
- *   flush against the top inner edge of the active slot (zero gray pill boxes).
- * - Center `Train` slot morphs in-place (`0 px` shift) into a Recessed Capsule (`bg.well`,
- *   radius `12`, height `40 dp`, `6 dp` Ember pip / hollow paused ring + `14 sp` mono elapsed clock)
- *   when a workout is active; tapping jumps straight to `WorkoutLogger`.
+ * Floating 2026 Precision Capsule Dock + Active-Session Live Pill:
+ * - Tonal floating capsule with a Reanimated spring-sliding active pill indicator.
+ * - Sleek floating Live Workout Pill above the dock whenever a session is active.
  */
 function HardwareBottomDock({
   state,
@@ -42,98 +45,175 @@ function HardwareBottomDock({
 }: BottomTabBarProps): React.JSX.Element {
   const tokens = useTheme();
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const activeSession = useActiveSessionStore((s) => s.activeSession);
-  const bottomInset = Math.max(insets.bottom, 6);
+  const bottomInset = Math.max(insets.bottom, 8);
+  const [capsuleWidth, setCapsuleWidth] = useState(0);
 
   const rootNav = useMemo(
     () => navigation.getParent<NavigationProp<RootStackParamList>>(),
     [navigation]
   );
 
+  const routeCount = Math.max(1, state.routes.length);
+  const innerWidth = Math.max(0, capsuleWidth - DOCK_INNER_PAD * 2);
+  const slotWidth = innerWidth / routeCount;
+  const indicatorX = useSharedValue(0);
+
+  useEffect(() => {
+    if (slotWidth <= 0) return;
+    const targetX = state.index * slotWidth;
+    if (reducedMotion) {
+      indicatorX.value = targetX;
+    } else {
+      indicatorX.value = withSpring(targetX, tokens.motion.spring.snappy);
+    }
+  }, [state.index, slotWidth, reducedMotion, indicatorX, tokens.motion.spring.snappy]);
+
+  const indicatorStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: indicatorX.value }],
+  }));
+
+  const activeRouteName = state.routes[state.index]?.name;
+  const showResumeBar = Boolean(activeSession) && activeRouteName !== 'Today';
+
   return (
     <View
       style={[
-        styles.dock,
+        styles.dockOuter,
         {
-          backgroundColor: tokens.color.bg.dock,
-          borderTopColor: tokens.color.border.hairline,
+          backgroundColor: tokens.color.bg.canvas,
           paddingBottom: bottomInset,
-          height: 70 + bottomInset,
         },
       ]}
     >
-      {state.routes.map((route, idx) => {
-        const routeName = route.name as keyof MainTabParamList;
-        const isFocused = state.index === idx;
-        const isCenterLiveSlot = routeName === 'Train' && Boolean(activeSession);
-
-        const inkColor = isFocused
-          ? tokens.color.text.primary
-          : tokens.color.text.muted;
-
-        const onPress = (): void => {
-          haptics.lightTick();
-          if (isCenterLiveSlot && activeSession) {
-            rootNav?.navigate('WorkoutLogger', { id: activeSession.id });
-            return;
-          }
-          const event = navigation.emit({
-            type: 'tabPress',
-            target: route.key,
-            canPreventDefault: true,
-          });
-          if (!isFocused && !event.defaultPrevented) {
-            navigation.navigate(route.name);
-          }
-        };
-
-        const renderIcon = (): React.JSX.Element => {
-          if (routeName === 'Today') {
-            return <TodayIcon size={21} color={inkColor} />;
-          }
-          if (routeName === 'Train') {
-            return <TrainIcon size={21} color={inkColor} />;
-          }
-          return <HistoryIcon size={21} color={inkColor} />;
-        };
-
-        return (
+      {showResumeBar && activeSession && (
+        <Animated.View
+          entering={reducedMotion ? undefined : FadeInDown.springify()}
+          exiting={reducedMotion ? undefined : FadeOutDown.springify()}
+        >
           <Pressable
-            key={route.key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: isFocused }}
-            accessibilityLabel={
-              isCenterLiveSlot && activeSession
-                ? `Resume ${activeSession.name}`
-                : TAB_LABELS[routeName]
-            }
-            onPress={onPress}
-            style={styles.tabSlot}
+            accessibilityRole="button"
+            accessibilityLabel={`Resume ${activeSession.name}`}
+            onPress={() => {
+              haptics.lightTick();
+              rootNav?.navigate('WorkoutLogger', { id: activeSession.id });
+            }}
+            style={({ pressed }) => [
+              styles.resumeBar,
+              {
+                backgroundColor: pressed ? tokens.color.bg.surface2 : tokens.color.bg.surface1,
+                borderRadius: tokens.radius.pill,
+                boxShadow: tokens.shadow.surface,
+              },
+            ]}
           >
-            {/* Flush top 20×2.5 dp Ember Hardware LED Bar for active tab */}
-            {isFocused && (
-              <View
+            <View style={styles.resumeLeft}>
+              <LiveSessionClock compact fontSize={13} />
+              <Text
+                numberOfLines={1}
                 style={[
-                  styles.activeLedBar,
-                  { backgroundColor: tokens.color.accent.ember },
-                ]}
-              />
-            )}
-
-            {isCenterLiveSlot ? (
-              <View
-                style={[
-                  styles.liveCapsule,
+                  styles.resumeTitle,
                   {
-                    backgroundColor: tokens.color.bg.surface1,
-                    borderRadius: tokens.radius.pill,
-                    borderColor: tokens.color.border.hairline,
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
-                <LiveSessionClock variant="capsule" />
-              </View>
-            ) : (
+                {activeSession.name}
+              </Text>
+            </View>
+            <View style={styles.resumeRight}>
+              <Text
+                style={[
+                  styles.resumeAction,
+                  {
+                    color: tokens.color.accent.ember,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                Resume
+              </Text>
+              <ChevronRightIcon size={16} color={tokens.color.accent.ember} />
+            </View>
+          </Pressable>
+        </Animated.View>
+      )}
+
+      <View
+        onLayout={(event) => {
+          const w = event.nativeEvent.layout.width;
+          if (Math.abs(w - capsuleWidth) > 1) {
+            setCapsuleWidth(w);
+          }
+        }}
+        style={[
+          styles.dockCapsule,
+          {
+            backgroundColor: tokens.color.bg.dock,
+            borderRadius: tokens.radius.pill,
+            boxShadow: tokens.shadow.sheet,
+          },
+        ]}
+      >
+        {slotWidth > 0 && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.activeCapsulePill,
+              indicatorStyle,
+              {
+                width: slotWidth,
+                backgroundColor: tokens.color.bg.surface2,
+                borderRadius: tokens.radius.pill,
+              },
+            ]}
+          />
+        )}
+
+        {state.routes.map((route, idx) => {
+          const routeName = route.name as keyof MainTabParamList;
+          const isFocused = state.index === idx;
+          const iconColor = isFocused ? tokens.color.accent.ember : tokens.color.text.muted;
+          const labelColor = isFocused ? tokens.color.text.primary : tokens.color.text.muted;
+
+          const onPress = (): void => {
+            haptics.lightTick();
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+            if (!isFocused && !event.defaultPrevented) {
+              navigation.navigate(route.name);
+            }
+          };
+
+          const renderIcon = (): React.JSX.Element => {
+            if (routeName === 'Today') {
+              return <TodayIcon size={20} color={iconColor} />;
+            }
+            if (routeName === 'Train') {
+              return <TrainIcon size={20} color={iconColor} />;
+            }
+            return <HistoryIcon size={20} color={iconColor} />;
+          };
+
+          return (
+            <Pressable
+              key={route.key}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: isFocused }}
+              accessibilityLabel={TAB_LABELS[routeName]}
+              onPress={onPress}
+              style={({ pressed }) => [
+                styles.tabSlot,
+                pressed && styles.tabSlotPressed,
+              ]}
+            >
               <View style={styles.tabInner}>
                 {renderIcon()}
                 <Text
@@ -142,7 +222,7 @@ function HardwareBottomDock({
                   style={[
                     styles.tabLabel,
                     {
-                      color: inkColor,
+                      color: labelColor,
                       fontSize: tokens.typography.size.tab,
                       fontFamily: isFocused
                         ? tokens.typography.family.heading
@@ -156,10 +236,10 @@ function HardwareBottomDock({
                   {TAB_LABELS[routeName]}
                 </Text>
               </View>
-            )}
-          </Pressable>
-        );
-      })}
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -179,41 +259,72 @@ export function MainTabsLayout(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  dock: {
+  dockOuter: {
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    gap: 8,
+  },
+  resumeBar: {
+    minHeight: 48,
+    paddingHorizontal: 16,
     flexDirection: 'row',
-    alignItems: 'stretch',
-    borderTopWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  resumeLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  resumeTitle: {
+    flex: 1,
+    fontSize: 14,
+    includeFontPadding: false,
+  },
+  resumeRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    flexShrink: 0,
+  },
+  resumeAction: {
+    fontSize: 13,
+    includeFontPadding: false,
+  },
+  dockCapsule: {
+    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: DOCK_INNER_PAD,
+    height: 62,
     width: '100%',
+  },
+  activeCapsulePill: {
+    position: 'absolute',
+    top: DOCK_INNER_PAD,
+    bottom: DOCK_INNER_PAD,
+    left: DOCK_INNER_PAD,
   },
   tabSlot: {
     flex: 1,
-    minHeight: 56,
+    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
+    zIndex: 1,
   },
-  activeLedBar: {
-    position: 'absolute',
-    top: 0,
-    width: 20,
-    height: 2,
-    borderBottomLeftRadius: 2,
-    borderBottomRightRadius: 2,
+  tabSlotPressed: {
+    transform: [{ scale: 0.96 }],
   },
   tabInner: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+    gap: 3,
   },
   tabLabel: {
-    letterSpacing: 0.15,
+    letterSpacing: 0.1,
     includeFontPadding: false,
-  },
-  liveCapsule: {
-    height: 42,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
   },
 });

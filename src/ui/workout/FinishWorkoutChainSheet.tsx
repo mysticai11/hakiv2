@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   computeWorkoutVolumeKg,
@@ -26,8 +26,6 @@ import { usePreferencesStore } from '../../state/preferencesStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { VernierRuler } from '../controls/VernierRuler';
 import { CheckIcon, PlusIcon, ShareIcon } from '../icons/HakiIcons';
-import { CustomKeypad } from '../keypad/CustomKeypad';
-import type { KeypadDraftState } from '../keypad/keypadLogic';
 import { SharePosterContent } from '../posters/SharePosterSheet';
 import { SheetScaffold } from '../primitives/SheetScaffold';
 
@@ -60,9 +58,9 @@ export function FinishWorkoutChainSheet({
 
   const [stage, setStage] = useState<SheetStage>('review');
   const [durationMinutes, setDurationMinutes] = useState<number>(1);
-  const [keypadOpen, setKeypadOpen] = useState<boolean>(false);
+  const [durationEditing, setDurationEditing] = useState<boolean>(false);
   const [durationBuffer, setDurationBuffer] = useState<string>('1');
-  const [durationOverwrite, setDurationOverwrite] = useState<boolean>(true);
+  const durationInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [notesExpanded, setNotesExpanded] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
   const [sessionEffort, setSessionEffort] = useState<number | null>(null);
@@ -81,8 +79,7 @@ export function FinishWorkoutChainSheet({
       setStage('review');
       setDurationMinutes(computed);
       setDurationBuffer(String(computed));
-      setDurationOverwrite(true);
-      setKeypadOpen(false);
+      setDurationEditing(false);
       setNotes(activeSession.notes ?? '');
       setSessionEffort(null);
       setNotesExpanded(Boolean(activeSession.notes && activeSession.notes.trim().length > 0));
@@ -105,53 +102,15 @@ export function FinishWorkoutChainSheet({
     setDurationBuffer(String(clamped));
   };
 
-  const handleKeypadDigit = (key: string): void => {
-    if (key === '.') return;
-    const nextBuf = durationOverwrite ? key : (durationBuffer + key).slice(0, 3);
-    setDurationOverwrite(false);
-    setDurationBuffer(nextBuf);
-    const parsed = Number(nextBuf);
+  const handleDurationTextChange = (raw: string): void => {
+    const trimmed = raw.trim();
+    if (trimmed.length > 3) return;
+    setDurationBuffer(trimmed);
+    const parsed = Number(trimmed);
     if (Number.isFinite(parsed) && parsed >= 1) {
       setDurationMinutes(Math.min(240, Math.floor(parsed)));
     }
   };
-
-  const handleKeypadBackspace = (clearAll?: boolean): void => {
-    if (clearAll) {
-      setDurationBuffer('');
-      setDurationOverwrite(false);
-      return;
-    }
-    const nextBuf = durationOverwrite ? '' : durationBuffer.slice(0, -1);
-    setDurationOverwrite(false);
-    setDurationBuffer(nextBuf);
-    const parsed = Number(nextBuf);
-    if (Number.isFinite(parsed) && parsed >= 1) {
-      setDurationMinutes(Math.min(240, Math.floor(parsed)));
-    }
-  };
-
-  const handleKeypadStep = (direction: 1 | -1): void => {
-    const next = direction === 1 ? snapDurationPlus5(durationMinutes) : snapDurationMinus5(durationMinutes);
-    setDuration(next);
-    setDurationOverwrite(true);
-  };
-
-  const durationKeypadDraft = useMemo<KeypadDraftState>(
-    () => ({
-      exerciseIndex: 0,
-      setIndex: 0,
-      field: 'reps',
-      weightText: '',
-      repsText: durationBuffer,
-      freshWeight: false,
-      freshReps: durationOverwrite,
-      isBodyweight: true,
-      rir: null,
-      validationBanner: null,
-    }),
-    [durationBuffer, durationOverwrite]
-  );
 
   if (!visible) return null;
 
@@ -160,7 +119,7 @@ export function FinishWorkoutChainSheet({
     setSaving(true);
     setSaveError(null);
     setDiscardArmed(false);
-    setKeypadOpen(false);
+    setDurationEditing(false);
     try {
       const result = await finishWorkout({
         overrideDurationMinutes: durationMinutes,
@@ -670,17 +629,15 @@ export function FinishWorkoutChainSheet({
 
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Edit duration with keypad"
+                accessibilityLabel="Edit session duration in minutes"
                 onPress={() => {
                   haptics.lightTick();
-                  setDurationBuffer(String(durationMinutes));
-                  setDurationOverwrite(true);
-                  setKeypadOpen((prev) => !prev);
+                  durationInputRef.current?.focus();
                 }}
                 style={({ pressed }) => [
                   styles.durationReadoutBtn,
                   {
-                    backgroundColor: keypadOpen
+                    backgroundColor: durationEditing
                       ? tokens.color.bg.surface2
                       : pressed
                         ? tokens.color.bg.well
@@ -689,23 +646,62 @@ export function FinishWorkoutChainSheet({
                   },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.durationReadoutNum,
-                    {
-                      color: tokens.color.text.primary,
-                      fontFamily: tokens.typography.family.monoBold,
-                      fontWeight: tokens.typography.weight.bold,
-                    },
-                  ]}
-                >
-                  {formatDuration(durationMinutes)}
-                </Text>
+                {durationEditing ? (
+                  <TextInput
+                    ref={durationInputRef}
+                    accessibilityLabel="Duration in minutes"
+                    inputMode="numeric"
+                    keyboardType="number-pad"
+                    selectTextOnFocus
+                    maxLength={3}
+                    value={durationBuffer}
+                    onChangeText={handleDurationTextChange}
+                    onEndEditing={() => {
+                      setDurationEditing(false);
+                      setDurationBuffer(String(durationMinutes));
+                    }}
+                    style={[
+                      styles.durationReadoutNum,
+                      styles.durationInput,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.monoBold,
+                        fontWeight: tokens.typography.weight.bold,
+                      },
+                    ]}
+                  />
+                ) : (
+                  <>
+                    <TextInput
+                      ref={durationInputRef}
+                      accessibilityLabel="Duration in minutes"
+                      inputMode="numeric"
+                      keyboardType="number-pad"
+                      selectTextOnFocus
+                      maxLength={3}
+                      value={formatDuration(durationMinutes)}
+                      onFocus={() => {
+                        setDurationBuffer(String(durationMinutes));
+                        setDurationEditing(true);
+                      }}
+                      onChangeText={handleDurationTextChange}
+                      style={[
+                        styles.durationReadoutNum,
+                        styles.durationInput,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
+                        },
+                      ]}
+                    />
+                  </>
+                )}
                 <Text
                   style={[
                     styles.durationHint,
                     {
-                      color: keypadOpen
+                      color: durationEditing
                         ? tokens.color.accent.ember
                         : tokens.color.text.muted,
                       fontFamily: tokens.typography.family.mono,
@@ -713,7 +709,7 @@ export function FinishWorkoutChainSheet({
                     },
                   ]}
                 >
-                  {keypadOpen ? 'KEYPAD ACTIVE' : 'SLIDE OR TAP'}
+                  {durationEditing ? 'TYPING MINUTES' : 'SLIDE OR TAP'}
                 </Text>
               </Pressable>
 
@@ -760,38 +756,8 @@ export function FinishWorkoutChainSheet({
               accessibilityLabel="Session duration vernier dial in minutes"
               onChange={(nextVal) => {
                 setDuration(nextVal);
-                setDurationOverwrite(true);
               }}
             />
-
-            {keypadOpen && (
-              <View
-                style={[
-                  styles.inlineKeypadWrap,
-                  { borderRadius: tokens.radius.md },
-                ]}
-              >
-                <CustomKeypad
-                  draft={durationKeypadDraft}
-                  unit={unit}
-                  stepValue={5}
-                  isSetAlreadyLogged={false}
-                  hideRirBar
-                  confirmLabel="SET"
-                  setBadgeLabel="MIN"
-                  onDigit={handleKeypadDigit}
-                  onBackspace={handleKeypadBackspace}
-                  onStep={handleKeypadStep}
-                  onSwitchField={() => undefined}
-                  onSelectRir={() => undefined}
-                  onLogSet={() => {
-                    haptics.lightTick();
-                    setKeypadOpen(false);
-                  }}
-                  onDismiss={() => setKeypadOpen(false)}
-                />
-              </View>
-            )}
 
             {/* Quiet non-blocking < 10 min caption strip (no orange alert box) */}
             {shortSession && (
@@ -1194,15 +1160,16 @@ const styles = StyleSheet.create({
   effortChoices: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 3,
+    gap: 6,
   },
   effortChoice: {
-    width: 29,
-    height: 32,
+    minWidth: 44,
+    height: 44,
+    paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: 22,
   },
   effortChoiceText: {
     fontSize: 12,
@@ -1235,6 +1202,11 @@ const styles = StyleSheet.create({
   durationReadoutNum: {
     fontSize: 22,
     fontVariant: ['tabular-nums'],
+  },
+  durationInput: {
+    minWidth: 72,
+    textAlign: 'center',
+    paddingVertical: 0,
   },
   durationHint: {
     fontSize: 10,

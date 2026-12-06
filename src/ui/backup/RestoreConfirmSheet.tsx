@@ -95,13 +95,7 @@ export function RestoreConfirmSheet({
           setBusy(false);
           return;
         }
-        const nativePlain = await vaultBackupService.decryptNative(sourceText, pass);
-        if (!nativePlain) {
-          throw new Error(
-            'Native Android decryption is required to unlock .haki files on this device.'
-          );
-        }
-        inputForRepo = nativePlain;
+        inputForRepo = await vaultBackupService.decryptHaki(sourceText, pass);
       }
 
       const res = await repo.previewRestore({
@@ -248,7 +242,7 @@ export function RestoreConfirmSheet({
               label={busy ? 'Decrypting…' : 'Preview backup'}
               tier="secondary"
               fullWidth
-              disabled={busy || passphrase.trim().length < 4}
+              disabled={busy || passphrase.trim().length === 0}
               onPress={() => rawBackupText && void runDryRun(rawBackupText, mode, passphrase)}
             />
           </View>

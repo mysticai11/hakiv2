@@ -101,8 +101,8 @@ export function SheetScaffold({
       cornerRadius={tokens.radius.sheet}
       backgroundColor={tokens.color.bg.sheet}
       grabber={false}
-      dimmed={!persistentBackdrop ? true : true}
-      dismissible
+      dimmed={!persistentBackdrop}
+      dismissible={!persistentBackdrop}
       onDidDismiss={handleNativeDidDismiss}
       footer={
         footer ? (

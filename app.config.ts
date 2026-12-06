@@ -33,12 +33,7 @@ const config: ExpoConfig = {
     ],
   },
   plugins: [
-    [
-      'expo-sqlite',
-      {
-        useSQLCipher: true,
-      },
-    ],
+    'expo-sqlite',
     [
       'expo-splash-screen',
       {

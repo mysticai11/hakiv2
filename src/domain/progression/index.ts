@@ -16,6 +16,9 @@ import {
   formatPrescriptionSummary,
   formatRepDelta,
   formatSetSummary,
+  KG_TO_LB,
+  kgToUnit,
+  unitToKg,
 } from '../formatters';
 import type {
   EquipmentType,
@@ -224,8 +227,12 @@ export function evaluateExerciseProgression(params: EvaluateProgressionParams): 
   const latest = history[history.length - 1]!;
   const latestWorking = latest.sets.filter(isWorkingSet);
   const latestTopSet = getBestWorkingSet(latestWorking);
-  const lastWeightUnits = kgToQuarterUnits(latestTopSet?.weightKg ?? latest.topWeightKg ?? 0);
-  const lastWeightKg = quarterUnitsToKg(lastWeightUnits);
+  const rawLastWeightKg = Math.max(0, latestTopSet?.weightKg ?? latest.topWeightKg ?? 0);
+  const lastWeightUnits = kgToQuarterUnits(rawLastWeightKg);
+  const lastWeightKg =
+    unit === 'lb'
+      ? unitToKg(Math.round(kgToUnit(rawLastWeightKg, 'lb') * 2) / 2, 'lb')
+      : quarterUnitsToKg(lastWeightUnits);
   const lastReps = Math.max(1, latestTopSet?.reps ?? latest.topReps ?? minReps);
   const latestAvgRir = getAverageRir(latestWorking);
   const latestTopRir =
@@ -248,10 +255,15 @@ export function evaluateExerciseProgression(params: EvaluateProgressionParams): 
     isPlateau = noLoadGain && noRepGain && highEffort;
   }
 
-  // Deload week override: reduce load by 10% (snapped to quarter-kg)
+  // Deload week override: reduce load by 10% (snapped cleanly to unit step)
   if (isDeloadWeek) {
     const deloadUnits = Math.max(0, Math.round(lastWeightUnits * 0.9));
-    const deloadKg = isBodyweight && lastWeightUnits === 0 ? null : quarterUnitsToKg(deloadUnits);
+    const deloadKg =
+      isBodyweight && lastWeightUnits === 0
+        ? null
+        : unit === 'lb'
+          ? unitToKg(Math.round(kgToUnit(lastWeightKg, 'lb') * 0.9 * 2) / 2, 'lb')
+          : quarterUnitsToKg(deloadUnits);
     const deloadReps = Math.max(minReps, Math.min(maxReps, lastReps));
     const deltaLabel = '−10%';
     return {
@@ -282,10 +294,18 @@ export function evaluateExerciseProgression(params: EvaluateProgressionParams): 
     explicitIncrementKg: exercise.incrementKg,
   });
   const stepUnits = kgToQuarterUnits(stepKg);
+  const stepLb =
+    stepKg <= 1.25
+      ? 2.5
+      : stepKg <= 2.5
+        ? 5
+        : Math.max(2.5, Math.round((stepKg * KG_TO_LB) / 2.5) * 2.5);
 
   const allClearedMax = latestWorking.length > 0 && latestWorking.every((s) => s.reps >= maxReps);
   const anyBelowMin = latestWorking.some((s) => s.reps < minReps);
-  const hasRirHeadroomForLoad = latestAvgRir === null || latestAvgRir >= targetRir;
+  // In Recover mode (targetRir >= 3), unrated (null RIR) sets stay cautious instead of bumping load.
+  const hasRirHeadroomForLoad =
+    latestAvgRir !== null ? latestAvgRir >= targetRir : targetRir <= 2;
   const hitFailure = latestTopRir !== null && latestTopRir <= 0;
 
   // RIR 0 (failure) or 3-session plateau: hold weight & consolidate technique
@@ -338,7 +358,7 @@ export function evaluateExerciseProgression(params: EvaluateProgressionParams): 
   // Case 1: Double-progression load bump — cleared top of rep range with RIR headroom
   if (allClearedMax && hasRirHeadroomForLoad) {
     if (isBodyweight && lastWeightUnits === 0) {
-      const nextKg = quarterUnitsToKg(stepUnits);
+      const nextKg = unit === 'lb' ? unitToKg(stepLb, 'lb') : quarterUnitsToKg(stepUnits);
       const deltaLabel = formatLoadDelta(nextKg, unit);
       return {
         status: 'progress_load',
@@ -362,8 +382,15 @@ export function evaluateExerciseProgression(params: EvaluateProgressionParams): 
     }
 
     if (lastWeightUnits > 0) {
-      const nextKg = quarterUnitsToKg(lastWeightUnits + stepUnits);
-      const deltaLabel = formatLoadDelta(stepKg, unit);
+      const currentLb = Math.round(kgToUnit(rawLastWeightKg, 'lb') * 2) / 2;
+      const nextKg =
+        unit === 'lb'
+          ? unitToKg(currentLb + stepLb, 'lb')
+          : quarterUnitsToKg(lastWeightUnits + stepUnits);
+      const deltaLabel = formatLoadDelta(
+        unit === 'lb' ? unitToKg(stepLb, 'lb') : stepKg,
+        unit
+      );
       return {
         status: 'progress_load',
         targetKg: nextKg,

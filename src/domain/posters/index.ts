@@ -6,8 +6,8 @@
  * - Strict font floors on 1080px canvas:
  *   - Metadata / captions >= 22 px (`POSTER_MIN_META_PX`)
  *   - Headlines & exercise rows >= 28 px (`POSTER_MIN_ROW_PX`)
- * - Deterministic exercise row capping (`4:5`: up to 6 lifts in 2-col manifest;
- *   `9:16` photo story: top 3 lifts) + `+N more` overflow badge.
+ * - Deterministic exercise row capping (up to 7 lifts visibly rendered on BOTH `4:5` and `9:16`
+ *   before `+N more` overflow badge).
  * - Live Plate Strip model for the heaviest plate-loaded barbell lift in the session.
  * - Session muscle-set distribution map for 14-group anatomical heatmap rendering.
  */
@@ -221,13 +221,17 @@ export interface StorySelfieCardLayout {
   readonly overflowY: number;
   readonly footerY: number;
   readonly visibleLiftsCount: number;
+  readonly isCompactList: boolean;
+  readonly liftNameFontPx: number;
+  readonly liftMetaFontPx: number;
   readonly hasOverflow: boolean;
 }
 
 /**
  * Pure dynamic layout calculator for the 1080×1920 9:16 Selfie bottom telemetry card.
- * Uses full-width stacked 2-line lift rows (lift name + mono metric sub-line below) so
- * exercise names never truncate prematurely, and anchors `cardBottom` safely at `1920 - 64`.
+ * - Up to 3 lifts: spacious 2-line editorial rows (name + mono metric sub-line).
+ * - 4–7 lifts: crisp single-line ledger rows (name left, mono metric right) so every exercise
+ *   up to 7 stays legible while anchoring `cardBottom` cleanly at `1920 - 64`.
  */
 export function computeStorySelfieCardLayout(params: {
   readonly title: string;
@@ -238,7 +242,8 @@ export function computeStorySelfieCardLayout(params: {
 }): StorySelfieCardLayout {
   const canvasWidth = params.canvasWidth ?? POSTER_CANVAS['9:16'].width;
   const canvasHeight = params.canvasHeight ?? POSTER_CANVAS['9:16'].height;
-  const visibleLiftsCount = Math.max(0, Math.min(3, Math.floor(params.visibleLiftsCount)));
+  const visibleLiftsCount = Math.max(0, Math.min(7, Math.floor(params.visibleLiftsCount)));
+  const isCompactList = visibleLiftsCount > 3;
   const hasOverflow = params.overflowCount > 0;
 
   const cardLeft = 56;
@@ -249,17 +254,19 @@ export function computeStorySelfieCardLayout(params: {
   const bottomMargin = 64;
 
   const titleLines = wrapPosterTitleLines(params.title, 26, 2);
-  const titleLineHeight = 50;
+  const titleLineHeight = isCompactList ? 46 : 50;
 
-  const topPad = 40;
-  const titleBlockHeight = titleLines.length * titleLineHeight + 16;
-  const statRowHeight = 76;
-  const dividerGap = visibleLiftsCount > 0 ? 36 : 14;
-  const rowHeight = 68;
-  const liftMetricOffsetY = 30;
-  const overflowRowHeight = 30;
-  const footerBlockHeight = 36;
-  const bottomPad = 32;
+  const topPad = isCompactList ? 34 : 40;
+  const titleBlockHeight = titleLines.length * titleLineHeight + (isCompactList ? 14 : 16);
+  const statRowHeight = isCompactList ? 68 : 76;
+  const dividerGap = visibleLiftsCount > 0 ? (isCompactList ? 28 : 36) : 14;
+  const rowHeight = isCompactList ? 48 : 68;
+  const liftMetricOffsetY = isCompactList ? 0 : 30;
+  const liftNameFontPx = isCompactList ? 25 : 28;
+  const liftMetaFontPx = isCompactList ? 22 : 23;
+  const overflowRowHeight = isCompactList ? 28 : 30;
+  const footerBlockHeight = isCompactList ? 32 : 36;
+  const bottomPad = isCompactList ? 28 : 32;
 
   const cardHeight =
     topPad +
@@ -275,11 +282,11 @@ export function computeStorySelfieCardLayout(params: {
   const cardBottom = cardTop + cardHeight;
 
   const titleStartY = cardTop + topPad + 36;
-  const statLabelY = cardTop + topPad + titleBlockHeight + 18;
-  const statValueY = statLabelY + 40;
-  const dividerY = cardTop + topPad + titleBlockHeight + statRowHeight + 8;
-  const liftsStartY = dividerY + 36;
-  const overflowY = liftsStartY + visibleLiftsCount * rowHeight - 6;
+  const statLabelY = cardTop + topPad + titleBlockHeight + 16;
+  const statValueY = statLabelY + (isCompactList ? 36 : 40);
+  const dividerY = cardTop + topPad + titleBlockHeight + statRowHeight + 6;
+  const liftsStartY = dividerY + (isCompactList ? 32 : 36);
+  const overflowY = liftsStartY + visibleLiftsCount * rowHeight - (isCompactList ? 4 : 6);
   const footerY = cardBottom - bottomPad;
 
   return {
@@ -303,6 +310,9 @@ export function computeStorySelfieCardLayout(params: {
     overflowY,
     footerY,
     visibleLiftsCount,
+    isCompactList,
+    liftNameFontPx,
+    liftMetaFontPx,
     hasOverflow,
   };
 }
@@ -388,8 +398,8 @@ export function buildWorkoutPosterModel(params: {
   const dims = POSTER_CANVAS[aspect];
   const typography = getPosterTypographySpec(aspect);
 
-  // 4:5 Summary shows up to 6 lifts; 9:16 Selfie Story shows top 3 lifts cleanly
-  const maxRows = aspect === '9:16' ? 3 : 6;
+  // Both 4:5 Summary and 9:16 Selfie Story render up to 7 exercises visibly before overflow
+  const maxRows = 7;
 
   const activeExercises: PosterExerciseRow[] = [];
   let prCount = 0;

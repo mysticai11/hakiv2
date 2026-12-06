@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -21,6 +21,7 @@ import {
 import { Button } from '../../src/ui/primitives/Button';
 import { ScreenStateFrame } from '../../src/ui/primitives/ChartLowData';
 import { ForgedSurface } from '../../src/ui/primitives/ForgedSurface';
+import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
 
 /**
  * HAKI 2026 Train Screen (`DESIGN_SYSTEM_2026.md` §5.3):
@@ -40,6 +41,11 @@ export function TrainScreen(): React.JSX.Element {
   const profile = useActiveSessionStore((s) => s.profile);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
+  const swapActiveSessionToProgramDay = useActiveSessionStore(
+    (s) => s.swapActiveSessionToProgramDay
+  );
+
+  const [pendingSwitchDay, setPendingSwitchDay] = useState<ProgramDay | null>(null);
 
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const program = profile?.program ?? null;
@@ -75,6 +81,40 @@ export function TrainScreen(): React.JSX.Element {
   const handleStartDay = async (day: ProgramDay): Promise<void> => {
     const session = await startProgramDaySession(day, todayKey);
     navigation.navigate('WorkoutLogger', { id: session.id });
+  };
+
+  const completedSetsInActiveSession = useMemo(() => {
+    if (!activeSession) return 0;
+    let count = 0;
+    for (const ex of activeSession.exercises) {
+      for (const s of ex.sets) {
+        if (s.isCompleted) count += 1;
+      }
+    }
+    return count;
+  }, [activeSession]);
+
+  const handleSelectTemplateDay = async (day: ProgramDay): Promise<void> => {
+    if (!activeSession) {
+      await handleStartDay(day);
+      return;
+    }
+    const isActiveMatch =
+      activeSession.programDayId === day.id || activeSession.name === day.title;
+    if (isActiveMatch) {
+      haptics.lightTick();
+      navigation.navigate('WorkoutLogger', { id: activeSession.id });
+      return;
+    }
+    // 0 sets logged -> swap template directly; >=1 set logged -> ask confirmation
+    if (completedSetsInActiveSession === 0) {
+      haptics.confirm();
+      const switched = await swapActiveSessionToProgramDay(day, todayKey);
+      navigation.navigate('WorkoutLogger', { id: switched.id });
+      return;
+    }
+    haptics.lightTick();
+    setPendingSwitchDay(day);
   };
 
   return (
@@ -127,7 +167,6 @@ export function TrainScreen(): React.JSX.Element {
           {activeSession && (
             <ForgedSurface
               variant="surface1"
-              showcase
               radius={tokens.radius.hero}
               style={styles.heroCard}
             >
@@ -222,18 +261,11 @@ export function TrainScreen(): React.JSX.Element {
                   accessibilityLabel={
                     isActiveMatch
                       ? `Open active ${day.title}`
-                      : `Start ${day.title}`
+                      : activeSession
+                        ? `Switch to ${day.title}`
+                        : `Start ${day.title}`
                   }
-                  onPress={() => {
-                    if (isActiveMatch && activeSession) {
-                      haptics.lightTick();
-                      navigation.navigate('WorkoutLogger', { id: activeSession.id });
-                      return;
-                    }
-                    if (!activeSession) {
-                      void handleStartDay(day);
-                    }
-                  }}
+                  onPress={() => void handleSelectTemplateDay(day)}
                   style={[
                     styles.templateRow,
                     idx > 0 && {
@@ -296,15 +328,13 @@ export function TrainScreen(): React.JSX.Element {
                         ACTIVE
                       </Text>
                     </View>
-                  ) : !activeSession ? (
+                  ) : (
                     <Button
-                      label="Start"
+                      label={activeSession ? 'Switch' : 'Start'}
                       tier={isNext ? 'primary' : 'secondary'}
                       compact
-                      onPress={() => void handleStartDay(day)}
+                      onPress={() => void handleSelectTemplateDay(day)}
                     />
-                  ) : (
-                    <ChevronRightIcon size={18} color={tokens.color.text.muted} />
                   )}
                 </Pressable>
               );
@@ -452,12 +482,66 @@ export function TrainScreen(): React.JSX.Element {
           </View>
         </ScrollView>
       </ScreenStateFrame>
+
+      <SheetScaffold
+        visible={pendingSwitchDay !== null}
+        title={pendingSwitchDay ? `Switch to ${pendingSwitchDay.title}?` : 'Switch template?'}
+        subtitle="Your active session already has logged sets"
+        onClose={() => setPendingSwitchDay(null)}
+        footer={
+          <View style={styles.switchSheetFooter}>
+            <Button
+              label="Keep current"
+              tier="secondary"
+              style={styles.switchSheetBtn}
+              onPress={() => setPendingSwitchDay(null)}
+            />
+            <Button
+              label="Switch template"
+              tier="destructive"
+              style={styles.switchSheetBtn}
+              onPress={() => {
+                const target = pendingSwitchDay;
+                setPendingSwitchDay(null);
+                if (!target) return;
+                void (async () => {
+                  haptics.destructiveConfirm();
+                  const switched = await swapActiveSessionToProgramDay(target, todayKey);
+                  navigation.navigate('WorkoutLogger', { id: switched.id });
+                })();
+              }}
+            />
+          </View>
+        }
+      >
+        <Text
+          style={{
+            color: tokens.color.text.secondary,
+            fontFamily: tokens.typography.family.body,
+            fontSize: 14,
+            lineHeight: 20,
+          }}
+        >
+          {`You have ${completedSetsInActiveSession} logged ${
+            completedSetsInActiveSession === 1 ? 'set' : 'sets'
+          } in ${activeSession?.name ?? 'your current workout'}. Switching replaces the active workout draft with ${
+            pendingSwitchDay?.title ?? 'the new day'
+          }.`}
+        </Text>
+      </SheetScaffold>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
+    flex: 1,
+  },
+  switchSheetFooter: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  switchSheetBtn: {
     flex: 1,
   },
   scrollContent: {

@@ -379,7 +379,7 @@ export interface ExerciseHistoryPoint {
   readonly sets: readonly WorkoutSet[];
 }
 
-function matchesExerciseKey(
+export function matchesExerciseKey(
   ex: WorkoutExercise,
   targetIdOrName: string,
   customExercises: readonly ExerciseDefinition[]
@@ -803,4 +803,80 @@ export function computeBodyWeightProgress(
         ? 'Bodyweight trend is holding steady near maintenance.'
         : 'Bodyweight trend shifted slightly from maintenance range.',
   };
+}
+
+export interface ExerciseSummaryIndexEntry {
+  readonly exerciseKey: string;
+  readonly bestE1rmKg: number | null;
+  readonly sessionCount: number;
+  readonly lastDateKey: string | null;
+  readonly workingSetsCount: number;
+}
+
+/**
+ * Single-pass O(total_sets) index over all workouts keyed by canonical catalog id (when
+ * resolvable) and exact/normalized exercise key for instant lookup across large histories.
+ */
+export function buildExerciseSummaryIndex(
+  workouts: readonly WorkoutRecord[],
+  customExercises: readonly ExerciseDefinition[] = []
+): ReadonlyMap<string, ExerciseSummaryIndexEntry> {
+  const index = new Map<
+    string,
+    {
+      bestE1rmKg: number | null;
+      sessionCount: number;
+      lastDateKey: string | null;
+      workingSetsCount: number;
+    }
+  >();
+
+  for (const w of workouts) {
+    for (const ex of w.exercises) {
+      let workingCount = 0;
+      let sessionBestE1rm: number | null = null;
+      for (const s of ex.sets) {
+        if (!isWorkingSet(s)) continue;
+        workingCount += 1;
+        const e1rm = computeE1RM(s.weightKg ?? 0, s.reps ?? 0);
+        if (e1rm !== null && (sessionBestE1rm === null || e1rm > sessionBestE1rm)) {
+          sessionBestE1rm = e1rm;
+        }
+      }
+      if (workingCount === 0) continue;
+
+      const cat = getExerciseById(ex.exerciseId || ex.name, customExercises);
+      const primaryKey = cat?.id ?? (ex.exerciseId || normalizeExerciseName(ex.name));
+      const existing = index.get(primaryKey);
+      if (existing) {
+        existing.sessionCount += 1;
+        existing.workingSetsCount += workingCount;
+        if (sessionBestE1rm !== null && (existing.bestE1rmKg === null || sessionBestE1rm > existing.bestE1rmKg)) {
+          existing.bestE1rmKg = sessionBestE1rm;
+        }
+        if (!existing.lastDateKey || w.dateKey > existing.lastDateKey) {
+          existing.lastDateKey = w.dateKey;
+        }
+      } else {
+        index.set(primaryKey, {
+          bestE1rmKg: sessionBestE1rm,
+          sessionCount: 1,
+          lastDateKey: w.dateKey,
+          workingSetsCount: workingCount,
+        });
+      }
+    }
+  }
+
+  const out = new Map<string, ExerciseSummaryIndexEntry>();
+  for (const [key, acc] of index.entries()) {
+    out.set(key, {
+      exerciseKey: key,
+      bestE1rmKg: acc.bestE1rmKg,
+      sessionCount: acc.sessionCount,
+      lastDateKey: acc.lastDateKey,
+      workingSetsCount: acc.workingSetsCount,
+    });
+  }
+  return out;
 }

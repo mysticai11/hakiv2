@@ -101,7 +101,7 @@ function sanitizeDisplayName(name?: string): string {
 }
 
 export const usePreferencesStore = create<PreferencesState>((set, get) => ({
-  theme: 'dark',
+  theme: 'light',
   unit: 'kg',
   weightIncrementKg: 2.5,
   weightIncrementLb: 5,

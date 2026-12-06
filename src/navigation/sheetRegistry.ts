@@ -2,7 +2,7 @@
  * Active Sheet Stack Registry
  *
  * Synchronizes mounted modal sheets (including native Android `TrueSheet` instances)
- * with the 5-level Android Back Arbiter (`keypad -> sheet -> stack -> tab -> exit`).
+ * with the 4-level Android Back Arbiter (`sheet -> stack -> tab -> exit`).
  */
 
 interface SheetEntry {

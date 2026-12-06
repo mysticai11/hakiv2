@@ -26,6 +26,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
+import type { ExportResultStatus } from '../../native/exportResult';
 import {
   computeStorySelfieCardLayout,
   wrapPosterTitleLines,
@@ -76,6 +77,7 @@ function wrapTextLines(text: string, maxCharsPerLine: number, maxLines: number):
 }
 
 export interface RenderedPosterResult {
+  readonly status: ExportResultStatus;
   readonly uri: string | null;
   readonly savedToGallery: boolean;
   readonly width: number;
@@ -123,8 +125,16 @@ async function persistBase64Png(
   base64: string,
   filePrefix: string,
   action: 'save' | 'share'
-): Promise<{ uri: string; savedToGallery: boolean }> {
+): Promise<{ status: ExportResultStatus; uri: string | null; savedToGallery: boolean; message?: string }> {
   const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? '';
+  if (!dir) {
+    return {
+      status: 'unsupported',
+      uri: null,
+      savedToGallery: false,
+      message: 'Local file directory is unavailable for poster output.',
+    };
+  }
   const fileUri = `${dir}${filePrefix}-${Date.now()}.png`;
   await FileSystem.writeAsStringAsync(fileUri, base64, {
     encoding: FileSystem.EncodingType.Base64,
@@ -132,21 +142,32 @@ async function persistBase64Png(
 
   if (action === 'share') {
     const canShare = await Sharing.isAvailableAsync();
-    if (canShare) {
-      await Sharing.shareAsync(fileUri, {
-        mimeType: 'image/png',
-        dialogTitle: 'Share HAKI poster',
-      });
+    if (!canShare) {
+      return {
+        status: 'unsupported',
+        uri: fileUri,
+        savedToGallery: false,
+        message: 'System share sheet is unavailable on this device.',
+      };
     }
-    return { uri: fileUri, savedToGallery: false };
+    await Sharing.shareAsync(fileUri, {
+      mimeType: 'image/png',
+      dialogTitle: 'Share HAKI poster',
+    });
+    return { status: 'written', uri: fileUri, savedToGallery: false, message: 'Share sheet opened.' };
   }
 
   const perm = await MediaLibrary.requestPermissionsAsync();
   if (perm.granted) {
     await MediaLibrary.saveToLibraryAsync(fileUri);
-    return { uri: fileUri, savedToGallery: true };
+    return { status: 'written', uri: fileUri, savedToGallery: true, message: 'Saved to Gallery.' };
   }
-  return { uri: fileUri, savedToGallery: false };
+  return {
+    status: 'cancelled',
+    uri: fileUri,
+    savedToGallery: false,
+    message: 'Gallery permission not granted.',
+  };
 }
 
 /**
@@ -269,14 +290,12 @@ export async function renderAndExportWorkoutPoster(params: {
 
   if (Platform.OS === 'web' || !isSkiaGpuAvailable()) {
     return {
+      status: 'unsupported',
       uri: null,
-      savedToGallery: action === 'save',
+      savedToGallery: false,
       width: model.width,
       height: model.height,
-      fallbackMessage:
-        action === 'save'
-          ? 'Saved to Gallery.'
-          : 'Ready to share.',
+      fallbackMessage: 'High-res PNG poster export requires native Android Skia.',
     };
   }
 
@@ -386,7 +405,7 @@ export async function renderAndExportWorkoutPoster(params: {
         }
       }
 
-      const visibleRows = model.rows.slice(0, 3);
+      const visibleRows = model.rows.slice(0, 7);
       const cardLayout = computeStorySelfieCardLayout({
         title: model.title,
         visibleLiftsCount: visibleRows.length,
@@ -439,8 +458,8 @@ export async function renderAndExportWorkoutPoster(params: {
       const statLblFont = makeFont(fonts.monoRegular, 22);
       const statValFont = makeFont(fonts.monoBold, 36);
       const statValCompactFont = makeFont(fonts.monoBold, 30);
-      const liftNameFont = makeFont(fonts.sansBold, 28);
-      const liftMetaFont = makeFont(fonts.monoRegular, 23);
+      const liftNameFont = makeFont(fonts.sansBold, cardLayout.liftNameFontPx);
+      const liftMetaFont = makeFont(fonts.monoRegular, cardLayout.liftMetaFontPx);
       const footerFont = makeFont(fonts.monoRegular, 22);
 
       // Top Brand Badge (`| HAKI · DATE`) — Mineral Paper pill in Light, crisp stamp over scrim in Dark
@@ -527,10 +546,43 @@ export async function renderAndExportWorkoutPoster(params: {
         );
       }
 
-      // Top 3 Lifts — full-width stacked 2-line rows (name on line 1, muted mono metric right below)
+      // Visible Lifts (up to 7): 1–3 use spacious 2-line rows; 4–7 switch to crisp 1-line ledger rows
       visibleRows.forEach((row, idx) => {
         const rowY = cardLayout.liftsStartY + idx * cardLayout.rowHeight;
         const prOffset = row.hasPR ? 14 : 0;
+        if (cardLayout.isCompactList) {
+          if (idx > 0) {
+            canvas.drawLine(
+              contentX,
+              rowY - 26,
+              contentX + innerContentWidth,
+              rowY - 26,
+              hairlinePaint
+            );
+          }
+          if (row.hasPR) {
+            canvas.drawRect(Skia.XYWHRect(contentX, rowY - 19, 4, 24), accentPaint);
+          }
+          const summaryW = measureTextWidth(liftMetaFont, row.setsRepsSummary, 13.2);
+          const maxNameW = Math.max(120, innerContentWidth - prOffset - summaryW - 24);
+          const safeName = fitTextToWidth(liftNameFont, row.name, maxNameW, 14.8);
+          canvas.drawText(
+            safeName,
+            contentX + prOffset,
+            rowY,
+            inkPrimary,
+            liftNameFont
+          );
+          canvas.drawText(
+            row.setsRepsSummary,
+            contentX + innerContentWidth - summaryW,
+            rowY,
+            row.hasPR ? accentPaint : inkMuted,
+            liftMetaFont
+          );
+          return;
+        }
+
         const maxFullWidth = Math.max(120, innerContentWidth - prOffset);
         const safeName = fitTextToWidth(liftNameFont, row.name, maxFullWidth, 16.5);
         const safeSummary = fitTextToWidth(liftMetaFont, row.setsRepsSummary, maxFullWidth, 13.8);
@@ -730,21 +782,22 @@ export async function renderAndExportWorkoutPoster(params: {
       canvas.drawLine(x0, cursorY, x0 + contentW, cursorY, hairlinePaint);
       cursorY += 42;
 
-      // SESSION LOG Single-Column Crisp Table (up to 6 rows, full name truncated only >30 chars)
+      // SESSION LOG Single-Column Crisp Table (up to 7 rows)
       canvas.drawText('SESSION LOG', x0, cursorY, mutedInk, sectionLblFont);
       cursorY += 22;
 
-      const rowH = 68;
-      model.rows.slice(0, 6).forEach((row, idx) => {
+      const specVisibleRows = model.rows.slice(0, 7);
+      const rowH = specVisibleRows.length >= 7 ? 58 : 68;
+      specVisibleRows.forEach((row, idx) => {
         const ry = cursorY + idx * rowH;
         if (idx % 2 === 0) {
           canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(x0, ry + 6, contentW, rowH - 8), 12, 12), surfacePaint);
         }
         if (row.hasPR) {
-          canvas.drawRect(Skia.XYWHRect(x0, ry + 18, 4, rowH - 32), emberInk);
+          canvas.drawRect(Skia.XYWHRect(x0, ry + 16, 4, rowH - 28), emberInk);
         }
         const safeName = row.name.length > 30 ? `${row.name.slice(0, 29)}…` : row.name;
-        const textBaselineY = ry + 45;
+        const textBaselineY = ry + (specVisibleRows.length >= 7 ? 39 : 45);
         canvas.drawText(safeName, x0 + 20, textBaselineY, primaryInk, rowNameFont);
 
         const rightLabel = row.hasPR ? `PR · ${row.setsRepsSummary}` : row.setsRepsSummary;
@@ -758,7 +811,7 @@ export async function renderAndExportWorkoutPoster(params: {
         );
       });
 
-      const logBottomY = cursorY + Math.min(6, model.rows.length) * rowH + 22;
+      const logBottomY = cursorY + specVisibleRows.length * rowH + 20;
       if (model.overflowLabel) {
         canvas.drawText(model.overflowLabel, x0 + 20, logBottomY, mutedInk, footerFont);
       }
@@ -787,10 +840,12 @@ export async function renderAndExportWorkoutPoster(params: {
     const saved = await persistBase64Png(base64, 'haki-workout', action);
 
     return {
+      status: saved.status,
       uri: saved.uri,
       savedToGallery: saved.savedToGallery,
       width: model.width,
       height: model.height,
+      fallbackMessage: saved.message,
     };
   } finally {
     safeDispose(disposables);
@@ -813,14 +868,12 @@ export async function renderAndExportRecapPoster(params: {
 
   if (Platform.OS === 'web' || !isSkiaGpuAvailable()) {
     return {
+      status: 'unsupported',
       uri: null,
-      savedToGallery: action === 'save',
+      savedToGallery: false,
       width,
       height,
-      fallbackMessage:
-        action === 'save'
-          ? 'Saved to Gallery.'
-          : 'Ready to share.',
+      fallbackMessage: 'High-res PNG recap export requires native Android Skia.',
     };
   }
 
@@ -956,10 +1009,12 @@ export async function renderAndExportRecapPoster(params: {
     const saved = await persistBase64Png(base64, `haki-${kind}-recap`, action);
 
     return {
+      status: saved.status,
       uri: saved.uri,
       savedToGallery: saved.savedToGallery,
       width,
       height,
+      fallbackMessage: saved.message,
     };
   } finally {
     safeDispose(disposables);
