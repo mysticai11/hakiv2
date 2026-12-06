@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { scheduleOnRN } from 'react-native-worklets';
 import * as ImagePicker from 'expo-image-picker';
 import Svg, { Path as SvgPath } from 'react-native-svg';
-import { formatLoadNumber } from '../../domain/formatters';
+import { getWorkingSetsCount } from '../../domain/analytics';
+import { formatDateShort, formatLoadNumber } from '../../domain/formatters';
 import { getPlateHeightRatio } from '../../domain/plates';
 import {
   buildWorkoutPosterModel,
@@ -31,7 +34,6 @@ import { SheetScaffold } from '../primitives/SheetScaffold';
 
 export interface SharePosterContentProps {
   readonly workout: WorkoutRecord;
-  readonly onDone?: () => void;
 }
 
 function MiniPosterAnatomy({
@@ -82,12 +84,11 @@ function MiniPosterAnatomy({
  * HAKI 2026 Share Poster Studio (embedded in FinishWorkoutChainSheet Stage 2 AND standalone):
  * - Live `220 dp` preview rendering the exact Swiss Technical Spec Sheet (`4:5`) with Front+Back
  *   mini SVG anatomy + Live Plate Strip, OR Leica Frame Selfie Story (`9:16`).
- * - Recessed `4:5 Summary | 9:16 Selfie` switcher + Dark Obsidian / Light Ceramic Stone toggle.
- * - Bottom action bar: `Share` (`accent.emberFill`), `Save` (`bg.surface2`), and `Done` text key.
+ * - Recessed `4:5 Summary | 9:16 Selfie` switcher + Dark / Light toggle.
+ * - Bottom action bar: primary `Share` and secondary `Save`.
  */
 export function SharePosterContent({
   workout,
-  onDone,
 }: SharePosterContentProps): React.JSX.Element {
   const tokens = useTheme();
   const unit = usePreferencesStore((s) => s.unit);
@@ -165,11 +166,27 @@ export function SharePosterContent({
     }
   };
 
-  const isSelfiePreview = aspect === '9:16' && Boolean(photoUri);
+  const isSelfiePreview = aspect === '9:16';
+  const setAspectFromSwipe = (translationX: number): void => {
+    const next: PosterAspect = translationX < 0 ? '9:16' : '4:5';
+    if (next !== aspect) {
+      haptics.clockTick();
+      setAspect(next);
+    }
+  };
+  const aspectSwipeGesture = Gesture.Pan()
+    .activeOffsetX([-20, 20])
+    .failOffsetY([-12, 12])
+    .onEnd((event) => {
+      if (Math.abs(event.translationX) >= 56) {
+        scheduleOnRN(setAspectFromSwipe, event.translationX);
+      }
+    });
 
   return (
     <View style={styles.root}>
       {/* Live `220 dp` Preview Stage */}
+      <GestureDetector gesture={aspectSwipeGesture}>
       <View
         style={[
           styles.previewStage,
@@ -227,9 +244,9 @@ export function SharePosterContent({
             >
               <View style={styles.storyBottomLeft}>
                 <Text
-                  numberOfLines={1}
+                  numberOfLines={2}
                   style={[
-                    styles.miniTitle,
+                    styles.storyTitle,
                     {
                       color: darkTokens.color.text.primary,
                       fontFamily: tokens.typography.family.heading,
@@ -241,8 +258,10 @@ export function SharePosterContent({
                 </Text>
                 <Text
                   numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
                   style={[
-                    styles.miniEmberStat,
+                    styles.storyStats,
                     {
                       color: darkTokens.color.accent.ember,
                       fontFamily: tokens.typography.family.monoBold,
@@ -250,14 +269,14 @@ export function SharePosterContent({
                     },
                   ]}
                 >
-                  {model.stats.map((s) => s.value).join(' · ')}
+                  {`${model.stats[0]?.value ?? 0} sets · ${model.stats[1]?.value ?? '—'} · ${model.stats[2]?.value ?? '—'}`}
                 </Text>
                 {model.rows.slice(0, 3).map((r) => (
                   <Text
                     key={r.id}
-                    numberOfLines={1}
+                    numberOfLines={2}
                     style={[
-                      styles.miniLiftLine,
+                      styles.storyLiftLine,
                       {
                         color: darkTokens.color.text.secondary,
                         fontFamily: tokens.typography.family.mono,
@@ -268,24 +287,6 @@ export function SharePosterContent({
                     {`${r.name} · ${r.topSetLabel}`}
                   </Text>
                 ))}
-              </View>
-              <View style={styles.miniAnatomyPair}>
-                <MiniPosterAnatomy
-                  side="front"
-                  telemetry={telemetry}
-                  posterTokens={darkTokens}
-                  strokeColor={darkTokens.color.text.primary}
-                  fillBg={null}
-                  height={62}
-                />
-                <MiniPosterAnatomy
-                  side="back"
-                  telemetry={telemetry}
-                  posterTokens={darkTokens}
-                  strokeColor={darkTokens.color.text.primary}
-                  fillBg={null}
-                  height={62}
-                />
               </View>
             </View>
           </View>
@@ -529,8 +530,9 @@ export function SharePosterContent({
           </View>
         )}
       </View>
+      </GestureDetector>
 
-      {/* Recessed Aspect Switcher + Dark Obsidian / Light Ceramic Stone Toggle */}
+      {/* Recessed Aspect Switcher + Dark / Light Toggle */}
       <SegmentedControl<PosterAspect>
         compact
         value={aspect}
@@ -548,8 +550,8 @@ export function SharePosterContent({
             value={posterTheme}
             onChange={setPosterTheme}
             options={[
-              { value: 'dark', label: 'Obsidian' },
-              { value: 'light', label: 'Ceramic' },
+              { value: 'dark', label: 'Dark' },
+              { value: 'light', label: 'Light' },
             ]}
           />
         </View>
@@ -630,11 +632,11 @@ export function SharePosterContent({
         </View>
       )}
 
-      {/* Bottom Action Row: Share (`accent.emberFill`) + Save (`bg.surface2`) + Done text key */}
+      {/* Bottom Action Row: primary Share + secondary Save */}
       <View style={styles.actionRow}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Share 1080px workout poster"
+          accessibilityLabel="Share workout poster"
           disabled={exporting}
           onPress={() => void handleExport('share')}
           style={({ pressed }) => [
@@ -643,8 +645,8 @@ export function SharePosterContent({
               backgroundColor: exporting
                 ? tokens.color.bg.surface2
                 : pressed
-                  ? tokens.color.accent.ember
-                  : tokens.color.accent.emberFill,
+                  ? tokens.color.bg.surface2
+                  : tokens.color.control.primaryBg,
               borderRadius: tokens.radius.md,
               boxShadow: tokens.shadow.surface,
             },
@@ -652,13 +654,13 @@ export function SharePosterContent({
         >
           <ShareIcon
             size={16}
-            color={exporting ? tokens.color.text.muted : tokens.color.accent.onEmber}
+            color={exporting ? tokens.color.text.muted : tokens.color.control.primaryInk}
           />
           <Text
             style={[
               styles.sharePrimaryText,
               {
-                color: exporting ? tokens.color.text.muted : tokens.color.accent.onEmber,
+                color: exporting ? tokens.color.text.muted : tokens.color.control.primaryInk,
                 fontFamily: tokens.typography.family.heading,
                 fontWeight: tokens.typography.weight.bold,
               },
@@ -670,7 +672,7 @@ export function SharePosterContent({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Save 1080px poster PNG to gallery"
+          accessibilityLabel="Save workout poster to gallery"
           disabled={exporting}
           onPress={() => void handleExport('save')}
           style={({ pressed }) => [
@@ -678,6 +680,8 @@ export function SharePosterContent({
             {
               backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
               borderRadius: tokens.radius.md,
+              borderColor: tokens.color.border.hairline,
+              borderWidth: 1,
             },
           ]}
         >
@@ -695,30 +699,6 @@ export function SharePosterContent({
           </Text>
         </Pressable>
 
-        {onDone && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Done"
-            onPress={() => {
-              haptics.lightTick();
-              onDone();
-            }}
-            style={styles.doneTextBtn}
-          >
-            <Text
-              style={[
-                styles.doneText,
-                {
-                  color: tokens.color.text.secondary,
-                  fontFamily: tokens.typography.family.heading,
-                  fontWeight: tokens.typography.weight.semibold,
-                },
-              ]}
-            >
-              Done
-            </Text>
-          </Pressable>
-        )}
       </View>
     </View>
   );
@@ -740,10 +720,10 @@ export function SharePosterSheet({
     <SheetScaffold
       visible={visible}
       title="Share Poster"
-      subtitle="1080px Skia PNG"
+      subtitle={`${formatDateShort(workout.dateKey)} · ${getWorkingSetsCount(workout)} sets`}
       onClose={onClose}
     >
-      <SharePosterContent workout={workout} onDone={onClose} />
+      <SharePosterContent workout={workout} />
     </SheetScaffold>
   );
 }
@@ -751,9 +731,6 @@ export function SharePosterSheet({
 const styles = StyleSheet.create({
   root: {
     gap: 12,
-  },
-  flexOne: {
-    flex: 1,
   },
   previewStage: {
     height: 224,
@@ -786,20 +763,32 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
   storyBottomOverlay: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    padding: 6,
+    width: '100%',
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    padding: 7,
     borderRadius: 6,
-    gap: 4,
+    gap: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.22)',
   },
   storyBottomLeft: {
-    flex: 1,
+    width: '100%',
     gap: 2,
   },
-  miniAnatomyPair: {
-    flexDirection: 'row',
-    gap: 2,
+  storyTitle: {
+    fontSize: 8.5,
+    lineHeight: 10,
+    letterSpacing: -0.1,
+  },
+  storyStats: {
+    fontSize: 6.5,
+    fontVariant: ['tabular-nums'],
+  },
+  storyLiftLine: {
+    fontSize: 6.2,
+    lineHeight: 7.5,
+    flexWrap: 'wrap',
   },
   specHeadRow: {
     flexDirection: 'row',
@@ -952,7 +941,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   sharePrimaryBtn: {
-    flex: 5,
+    flex: 1,
     minHeight: 50,
     flexDirection: 'row',
     alignItems: 'center',
@@ -964,23 +953,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   saveSecondaryBtn: {
-    flex: 3,
+    flex: 1,
     minHeight: 50,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12,
   },
   saveSecondaryText: {
-    fontSize: 14,
-  },
-  doneTextBtn: {
-    minHeight: 50,
-    minWidth: 54,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 8,
-  },
-  doneText: {
     fontSize: 14,
   },
 });

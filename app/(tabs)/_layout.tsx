@@ -125,9 +125,9 @@ function HardwareBottomDock({
                 style={[
                   styles.liveCapsule,
                   {
-                    backgroundColor: tokens.color.bg.well,
-                    borderRadius: tokens.radius.lg,
-                    boxShadow: tokens.shadow.well,
+                    backgroundColor: tokens.color.bg.surface1,
+                    borderRadius: tokens.radius.pill,
+                    borderColor: tokens.color.border.hairline,
                   },
                 ]}
               >
@@ -182,7 +182,7 @@ const styles = StyleSheet.create({
   dock: {
     flexDirection: 'row',
     alignItems: 'stretch',
-    borderTopWidth: 0.75,
+    borderTopWidth: 1,
     width: '100%',
   },
   tabSlot: {
@@ -196,7 +196,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     width: 20,
-    height: 2.5,
+    height: 2,
     borderBottomLeftRadius: 2,
     borderBottomRightRadius: 2,
   },
@@ -214,5 +214,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
   },
 });

@@ -179,6 +179,7 @@ export function SplitManagerScreen(): React.JSX.Element {
         style={styles.flexOne}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
       >
         <View style={styles.editorialHeader}>
           <Text

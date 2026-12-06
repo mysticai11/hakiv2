@@ -25,6 +25,7 @@ export interface WeeklyVolumeChartProps {
   readonly valueFormatter?: (value: number) => string;
   readonly height?: number;
   readonly accentLine?: boolean;
+  readonly displayMode?: 'trend' | 'weekly-bars';
 }
 
 function computeNiceAxis(
@@ -77,6 +78,7 @@ export function WeeklyVolumeChart({
   valueFormatter,
   height = 176,
   accentLine = false,
+  displayMode = 'trend',
 }: WeeklyVolumeChartProps): React.JSX.Element {
   const tokens = useTheme();
   const [chartWidth, setChartWidth] = useState(300);
@@ -89,9 +91,10 @@ export function WeeklyVolumeChart({
   const padStart = 12;
   const padEnd = 46; // right-aligned 11 sp mono Y-axis ticks
   const padTop = 14;
-  const padBottom = 26;
+  const renderedHeight = displayMode === 'trend' ? height + 12 : height;
+  const padBottom = displayMode === 'trend' ? 38 : 26;
   const plotW = Math.max(120, chartWidth - padStart - padEnd);
-  const plotH = Math.max(84, height - padTop - padBottom);
+  const plotH = Math.max(84, renderedHeight - padTop - padBottom);
 
   const { axis, coords, linePath } = useMemo(() => {
     if (points.length === 0) {
@@ -168,7 +171,8 @@ export function WeeklyVolumeChart({
     ? formatChartDate(displayPoint.dateKey).toUpperCase()
     : null;
   const readoutValue = displayPoint ? formatVal(displayPoint.value) : null;
-  const readoutBadge = displayPoint?.label ?? null;
+  const readoutBadge =
+    displayMode === 'weekly-bars' ? 'THIS WEEK' : displayPoint?.label ?? null;
 
   const strokeColor = accentLine
     ? tokens.color.accent.ember
@@ -282,9 +286,49 @@ export function WeeklyVolumeChart({
           },
         ]}
       >
-        <GestureDetector gesture={scrubGesture}>
-          <View style={{ height, width: '100%' }}>
-            {skiaPlot ?? (
+        {displayMode === 'weekly-bars' ? (
+          <View style={[styles.barPlot, { height, width: '100%' }]}>
+            {points.map((point, index) => {
+              const maxValue = Math.max(1, ...points.map((entry) => entry.value));
+              const ratio = Math.max(0, Math.min(1, point.value / maxValue));
+              const active = index === points.length - 1;
+              return (
+                <View key={point.id} style={styles.barColumn}>
+                  <View style={styles.barArea}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        {
+                          height: `${Math.max(point.value > 0 ? 6 : 2, ratio * 100)}%`,
+                          backgroundColor: active
+                            ? tokens.color.accent.ember
+                            : tokens.color.bg.surface2,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={[
+                      styles.barLabel,
+                      {
+                        color: active ? tokens.color.text.primary : tokens.color.text.muted,
+                        fontFamily: tokens.typography.family.mono,
+                      },
+                    ]}
+                  >
+                    {formatChartDate(point.dateKey)}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : (
+          <GestureDetector gesture={scrubGesture}>
+            <View style={{ height: renderedHeight, width: '100%' }}>
+              {skiaPlot ?? (
               <Svg width={chartWidth} height={height}>
                 {/* 4 horizontal 0.75 dp border.hairline gridlines */}
                 {axis.ticks.map((tickVal, idx) => {
@@ -323,7 +367,7 @@ export function WeeklyVolumeChart({
                     r={3}
                     fill={tokens.color.accent.ember}
                   />
-                )}
+                  )}
 
                 {/* Active vertical 1px crosshair + 8 dp knockout ring */}
                 {activeCoord && (
@@ -398,8 +442,9 @@ export function WeeklyVolumeChart({
                 </Text>
               </View>
             )}
-          </View>
-        </GestureDetector>
+            </View>
+          </GestureDetector>
+        )}
       </View>
     </ChartLowData>
   );
@@ -429,6 +474,41 @@ const styles = StyleSheet.create({
   },
   xTick: {
     fontSize: 11,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  barPlot: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingTop: 16,
+    paddingBottom: 12,
+    gap: 8,
+  },
+  barColumn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  barArea: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  barFill: {
+    width: '58%',
+    minWidth: 18,
+    maxWidth: 30,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+  },
+  barLabel: {
+    width: '100%',
+    textAlign: 'center',
+    fontSize: 9.5,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },

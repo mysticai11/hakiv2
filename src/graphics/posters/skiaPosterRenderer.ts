@@ -3,7 +3,7 @@
  *
  * Implements:
  * 1. `4:5` Swiss Technical Spec Sheet (`1080×1350 px`):
- *    - Dark Obsidian & Light Ceramic Stone palette via `getThemeTokens(themeMode)`.
+ *    - Dark / Light palette via `getThemeTokens(themeMode)`.
  *    - `16 px` corner vernier registration crosshairs.
  *    - Header (`HAKI` mono + date + duration + `64 px` title).
  *    - Hairline-split middle: left `48%` real Front+Back 14-group session anatomical heatmap
@@ -295,8 +295,8 @@ export async function renderAndExportWorkoutPoster(params: {
       height: model.height,
       fallbackMessage:
         action === 'save'
-          ? 'Saved to Gallery (native Android build writes 1080px Skia PNG).'
-          : 'Share ready on Android build.',
+          ? 'Saved to Gallery.'
+          : 'Ready to share.',
     };
   }
 
@@ -339,7 +339,7 @@ export async function renderAndExportWorkoutPoster(params: {
       // ============================================================
       // 9:16 LEICA FRAME SELFIE STORY (1080 × 1920 px)
       // ============================================================
-      canvas.drawColor(Skia.Color(darkTokens.color.bg.canvas));
+      canvas.drawColor(Skia.Color(darkTokens.color.bg.poster));
 
       try {
         const photoData = await Skia.Data.fromURI(photoUri);
@@ -362,7 +362,7 @@ export async function renderAndExportWorkoutPoster(params: {
           );
         }
       } catch {
-        // Proceed over Obsidian canvas if image fails to decode
+        // Continue over the dark canvas if image decoding fails.
       }
 
       // Clean bottom 36% linear dark gradient scrim (zero frosted glass blur)
@@ -390,10 +390,10 @@ export async function renderAndExportWorkoutPoster(params: {
       const mutedInk = makePaint(darkTokens.color.text.secondary);
 
       const stampFont = makeFont(fonts.monoBold, 24);
-      const titleFont = makeFont(fonts.sansBold, 58);
-      const statValFont = makeFont(fonts.monoBold, 34);
-      const liftNameFont = makeFont(fonts.sansBold, 30);
-      const liftMetaFont = makeFont(fonts.monoRegular, 28);
+      const titleFont = makeFont(fonts.sansBold, 46);
+      const statValFont = makeFont(fonts.monoBold, 23);
+      const liftNameFont = makeFont(fonts.sansBold, 19);
+      const liftMetaFont = makeFont(fonts.monoRegular, 16);
 
       canvas.drawRect(Skia.XYWHRect(padX, safeTopY - 22, 4, 28), emberPaint);
       canvas.drawText(
@@ -404,103 +404,57 @@ export async function renderAndExportWorkoutPoster(params: {
         stampFont
       );
 
-      // Bottom-left content (above 340 px bottom Story UI safe zone -> anchor bottom at y = 1560)
+      // Dark telemetry card sits above the Story UI safe zone.
       const bottomLimitY = model.height - 348;
-      let cursorY = bottomLimitY - 370;
+      const cardTop = Math.round(model.height * 0.61);
+      const cardLeft = padX;
+      const cardWidth = model.width - padX * 2;
+      const cardHeight = bottomLimitY - cardTop;
+      const cardPaint = makePaint(darkTokens.color.bg.scrim);
+      canvas.drawRRect(
+        Skia.RRectXY(
+          Skia.XYWHRect(cardLeft, cardTop, cardWidth, cardHeight),
+          28,
+          28
+        ),
+        cardPaint
+      );
 
-      const titleLines = wrapTextLines(model.title, 18, 2);
+      const contentX = cardLeft + 30;
+      let cursorY = cardTop + 54;
+
+      const titleLines = wrapTextLines(model.title, 28, 2);
       for (const line of titleLines) {
-        canvas.drawText(line, padX, cursorY, whiteInk, titleFont);
-        cursorY += 66;
+        canvas.drawText(line, contentX, cursorY, whiteInk, titleFont);
+        cursorY += 48;
       }
-      cursorY += 12;
+      cursorY += 4;
 
-      const inlineStats = model.stats.map((s) => s.value).join('  ·  ');
-      canvas.drawText(inlineStats, padX, cursorY, emberPaint, statValFont);
-      cursorY += 54;
+      const inlineStats = `${model.stats[0]?.value ?? '0'} sets · ${model.stats[1]?.value ?? '0'} · ${model.stats[2]?.value ?? '0m'}`;
+      canvas.drawText(inlineStats, contentX, cursorY, emberPaint, statValFont);
+      cursorY += 30;
 
-      // Top 3 lifts
       for (const row of model.rows.slice(0, 3)) {
-        const safeName = row.name.length > 22 ? `${row.name.slice(0, 21)}…` : row.name;
-        canvas.drawText(safeName, padX, cursorY, whiteInk, liftNameFont);
+        const nameLines = wrapTextLines(row.name, 56, 2);
+        for (const line of nameLines) {
+          canvas.drawText(line, contentX, cursorY, whiteInk, liftNameFont);
+          cursorY += 21;
+        }
         canvas.drawText(
           `${row.workingSetsCount}× · ${row.topSetLabel}`,
-          padX,
-          cursorY + 34,
+          contentX,
+          cursorY + 1,
           row.hasPR ? emberPaint : mutedInk,
           liftMetaFont
         );
-        cursorY += 80;
+        cursorY += 25;
       }
-
-      // Bottom-right transparent white-stroke + matte-Ember muscle silhouette
-      const figH = 300;
-      const figW = Math.round((ANATOMY_VIEWBOX_WIDTH / ANATOMY_VIEWBOX_HEIGHT) * figH);
-      drawSkiaAnatomyFigure({
-        Skia,
-        canvas,
-        side: 'front',
-        x: model.width - padX - figW * 2 - 14,
-        y: bottomLimitY - figH - 12,
-        height: figH,
-        telemetry,
-        posterTokens: darkTokens,
-        silhouetteFillColor: null,
-        silhouetteStrokeColor: darkTokens.color.text.primary,
-        disposables,
-      });
-      drawSkiaAnatomyFigure({
-        Skia,
-        canvas,
-        side: 'back',
-        x: model.width - padX - figW,
-        y: bottomLimitY - figH - 12,
-        height: figH,
-        telemetry,
-        posterTokens: darkTokens,
-        silhouetteFillColor: null,
-        silhouetteStrokeColor: darkTokens.color.text.primary,
-        disposables,
-      });
     } else {
       // ============================================================
       // 4:5 SWISS TECHNICAL SPEC SHEET (1080 × 1350 px)
       // (Also serves as non-photo 9:16 editorial vertical spec sheet)
       // ============================================================
-      canvas.drawColor(Skia.Color(tokens.color.bg.canvas));
-
-      // Iron Ledger warm forged vertical gradient + 2.5% matte mineral grain
-      try {
-        const bgGradShader = Skia.Shader.MakeLinearGradient(
-          { x: 0, y: 0 },
-          { x: 0, y: model.height },
-          [
-            Skia.Color(tokens.color.gradient.surface1.start),
-            Skia.Color(tokens.color.bg.canvas),
-          ],
-          null,
-          0
-        );
-        if (bgGradShader) {
-          disposables.push(bgGradShader);
-          const bgGradPaint = Skia.Paint();
-          bgGradPaint.setShader(bgGradShader);
-          disposables.push(bgGradPaint);
-          canvas.drawRect(Skia.XYWHRect(0, 0, model.width, model.height), bgGradPaint);
-        }
-
-        const noiseShader = Skia.Shader.MakeFractalNoise(0.45, 0.45, 2, 0, 0, 0);
-        if (noiseShader) {
-          disposables.push(noiseShader);
-          const noisePaint = Skia.Paint();
-          noisePaint.setShader(noiseShader);
-          noisePaint.setAlphaf(0.025);
-          disposables.push(noisePaint);
-          canvas.drawRect(Skia.XYWHRect(0, 0, model.width, model.height), noisePaint);
-        }
-      } catch {
-        // Fallback cleanly to flat canvas fill if shader creation is unavailable
-      }
+      canvas.drawColor(Skia.Color(tokens.color.bg.poster));
 
       const margin = model.frameMode === 'framed' ? 68 : 48;
       const x0 = margin + 16;
@@ -766,8 +720,8 @@ export async function renderAndExportRecapPoster(params: {
       height,
       fallbackMessage:
         action === 'save'
-          ? 'Saved to Gallery (native Android build writes 1080×1350 Skia PNG).'
-          : 'Share ready on Android build.',
+          ? 'Saved to Gallery.'
+          : 'Ready to share.',
     };
   }
 
@@ -796,7 +750,7 @@ export async function renderAndExportRecapPoster(params: {
       return p;
     };
 
-    canvas.drawColor(Skia.Color(tokens.color.bg.canvas));
+    canvas.drawColor(Skia.Color(tokens.color.bg.poster));
     const margin = 56;
     const x0 = margin + 16;
     const innerW = width - x0 * 2;

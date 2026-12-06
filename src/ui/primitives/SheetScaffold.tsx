@@ -30,7 +30,7 @@ const HIT_SLOP_48 = { top: 8, bottom: 8, left: 8, right: 8 } as const;
  * Native Bottom Sheet Scaffold (HAKI 2026 — `@lodev09/react-native-true-sheet`):
  * - Wraps content & sticky footer in `<GestureHandlerRootView style={{ flexGrow: 1 }}>`
  *   so interactive controls inside native Android `BottomSheetDialog` windows receive every touch.
- * - Uses `bg.surface1` + `24 dp` top corners + `36x4 dp` recessed handle + monoline `XIcon`.
+ * - Uses the theme sheet surface, a crisp top rule, and a neutral `36x4 dp` grabber.
  * - Synchronizes native Android dismiss events with the 5-level Back Arbiter registry.
  */
 export function SheetScaffold({
@@ -97,7 +97,7 @@ export function SheetScaffold({
       ref={sheetRef}
       detents={['auto', 0.92]}
       cornerRadius={tokens.radius.sheet}
-      backgroundColor={tokens.color.bg.surface1}
+      backgroundColor={tokens.color.bg.sheet}
       grabber={false}
       dimmed={!persistentBackdrop ? true : true}
       dismissible
@@ -111,7 +111,7 @@ export function SheetScaffold({
                 styles.footer,
                 {
                   borderTopColor: tokens.color.border.hairline,
-                  backgroundColor: tokens.color.bg.surface1,
+                  backgroundColor: tokens.color.bg.sheet,
                   paddingBottom: Math.max(insets.bottom, tokens.spacing.md),
                 },
               ]}
@@ -123,11 +123,16 @@ export function SheetScaffold({
       }
     >
       <GestureHandlerRootView style={styles.nativeGestureRoot}>
-        <View style={styles.handleZone}>
+        <View
+          style={[
+            styles.handleZone,
+            { borderTopColor: tokens.color.border.hairline },
+          ]}
+        >
           <View
             style={[
               styles.handleBar,
-              { backgroundColor: tokens.color.bg.well },
+              { backgroundColor: tokens.color.specular.top },
             ]}
           />
           <View style={styles.headerRow}>
@@ -184,6 +189,7 @@ export function SheetScaffold({
           contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomScrollPad }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
         >
           {children}
         </ScrollView>
@@ -200,6 +206,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingHorizontal: 20,
     paddingBottom: 14,
+    borderTopWidth: 1,
   },
   handleBar: {
     width: 36,

@@ -10,8 +10,11 @@ import {
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
+  addDaysToDateKey,
   computeE1RM,
   computePeriodAnalytics,
   computeWorkoutVolumeKg,
@@ -20,12 +23,14 @@ import {
   getTopMuscles,
   getWorkingSetsCount,
   hasCompletedWorkingSets,
+  getIsoWeekStartKey,
   isWorkingSet,
   type MonthlyRollup,
 } from '../../src/domain/analytics';
 import {
-  computeAnatomy14Recovery,
   computeSystemicFatigueReport,
+  getSystemicReadiness,
+  getWeeklyMuscleTargets,
 } from '../../src/domain/fatigue';
 import {
   formatDateShort,
@@ -36,10 +41,15 @@ import {
   formatSetCount,
   formatTonnage,
 } from '../../src/domain/formatters';
-import { getLocalDateKey, getScheduledProgramDay } from '../../src/domain/program';
+import {
+  getActiveProgramTargets,
+  getLocalDateKey,
+  getScheduledProgramDay,
+} from '../../src/domain/program';
 import type { CanonicalMuscleId, WorkoutRecord } from '../../src/domain/types';
 import { MuscleHeatmap, type AnatomyAtlasMode } from '../../src/graphics/anatomy/MuscleHeatmap';
 import { WeeklyVolumeChart, type ChartDataPoint } from '../../src/graphics/charts/WeeklyVolumeChart';
+import { selectSessionVolumeTrend } from '../../src/domain/selectors/history';
 import { haptics } from '../../src/native/haptics';
 import type {
   HistorySubTab,
@@ -120,6 +130,7 @@ export function HistoryScreen(): React.JSX.Element {
   const [calendarMonth, setCalendarMonth] = useState(() => todayKey.slice(0, 7));
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
   const [statsWindowDays, setStatsWindowDays] = useState<7 | 30 | 90>(30);
+  const [readinessNowMs] = useState(() => Date.now());
   const [recapVisible, setRecapVisible] = useState(false);
   const [focusedMuscle, setFocusedMuscle] = useState<CanonicalMuscleId | null>(
     route.params?.focusMuscle ?? null
@@ -133,6 +144,27 @@ export function HistoryScreen(): React.JSX.Element {
   } | null>(null);
 
   const statsScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  const swipeHistoryTab = (direction: -1 | 1): void => {
+    const tabs: readonly HistorySubTab[] = ['workouts', 'calendar', 'stats'];
+    const currentIndex = tabs.indexOf(subTab);
+    const nextIndex = Math.max(0, Math.min(tabs.length - 1, currentIndex + direction));
+    if (nextIndex === currentIndex) return;
+    haptics.clockTick();
+    setSubTab(tabs[nextIndex]!);
+  };
+  const historySwipeGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-20, 20])
+        .failOffsetY([-12, 12])
+        .onEnd((event) => {
+          if (Math.abs(event.translationX) >= 50) {
+            scheduleOnRN(swipeHistoryTab, event.translationX < 0 ? 1 : -1);
+          }
+        }),
+    [subTab]
+  );
 
   useEffect(() => {
     if (route.params?.initialTab) {
@@ -243,15 +275,11 @@ export function HistoryScreen(): React.JSX.Element {
     [workouts, statsWindowDays, todayKey, customExercises]
   );
 
-  const recoveryMap = useMemo(
-    () =>
-      computeAnatomy14Recovery({
-        workouts,
-        nowMs: Date.now(),
-        customExercises,
-      }),
-    [workouts, customExercises]
+  const systemicReadiness = useMemo(
+    () => getSystemicReadiness(workouts, readinessNowMs, volumeLandmarkPreset, customExercises),
+    [workouts, readinessNowMs, volumeLandmarkPreset, customExercises]
   );
+  const recoveryMap = systemicReadiness.recoveryMap;
 
   const fatigueReport = useMemo(
     () =>
@@ -267,18 +295,41 @@ export function HistoryScreen(): React.JSX.Element {
     [workouts, todayKey, volumeLandmarkPreset, customExercises, availablePlatesKg, unit]
   );
 
-  const volumeChartPoints = useMemo<ChartDataPoint[]>(() => {
-    return workouts
-      .slice()
-      .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
-      .slice(-14)
-      .map((w) => ({
-        id: w.id,
-        dateKey: w.dateKey,
-        value: computeWorkoutVolumeKg(w),
-        label: formatSetCount(getWorkingSetsCount(w)),
-      }));
-  }, [workouts]);
+  const volumeChartPoints = useMemo<ChartDataPoint[]>(
+    () => selectSessionVolumeTrend(workouts, statsWindowDays, todayKey),
+    [workouts, todayKey, statsWindowDays]
+  );
+
+  const muscleTargets = useMemo(
+    () =>
+      getWeeklyMuscleTargets(
+        getActiveProgramTargets(profile?.program, profile?.muscleTargets, customExercises),
+        volumeLandmarkPreset
+      ),
+    [profile?.program, profile?.muscleTargets, customExercises, volumeLandmarkPreset]
+  );
+
+  const weeklyHardSetPoints = useMemo<ChartDataPoint[]>(() => {
+    const currentWeek = getIsoWeekStartKey(todayKey);
+    return Array.from({ length: 8 }, (_, index) => {
+      const weekStart = addDaysToDateKey(currentWeek, (index - 7) * 7);
+      const weekEnd = addDaysToDateKey(weekStart, 6);
+      const sets = workouts
+        .filter(
+          (workout) =>
+            workout.dateKey >= weekStart &&
+            workout.dateKey <= weekEnd &&
+            hasCompletedWorkingSets(workout)
+        )
+        .reduce((sum, workout) => sum + getWorkingSetsCount(workout), 0);
+      return {
+        id: weekStart,
+        dateKey: weekStart,
+        value: sets,
+        label: formatSetCount(sets),
+      };
+    });
+  }, [workouts, todayKey]);
 
   const recentPRs = useMemo<RecentPRItem[]>(() => {
     const items: RecentPRItem[] = [];
@@ -309,7 +360,7 @@ export function HistoryScreen(): React.JSX.Element {
     }
     if (subTab === 'stats') {
       const vol = formatTonnage(periodStats.volumeKg, unit, { compactTonnes: true }).compact;
-      return `Last ${statsWindowDays}d · ${formatSessionCount(periodStats.sessions)} · ${vol}`;
+      return `${statsWindowDays}d · ${periodStats.sessions} sessions · ${vol}`;
     }
     return `${formatSessionCount(workouts.length)} logged`;
   }, [subTab, workouts, calendarMonth, periodStats, statsWindowDays, unit]);
@@ -346,6 +397,9 @@ export function HistoryScreen(): React.JSX.Element {
             History
           </Text>
           <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
             style={[
               styles.subtitle,
               {
@@ -391,6 +445,8 @@ export function HistoryScreen(): React.JSX.Element {
         </Pressable>
       </View>
 
+      <GestureDetector gesture={historySwipeGesture}>
+        <View style={styles.flexOne}>
       {/* Clean Underlined Text Tabs (Workouts | Calendar | Stats) */}
       <View
         style={[
@@ -525,6 +581,8 @@ export function HistoryScreen(): React.JSX.Element {
             <FlashList
               data={flatHistoryItems}
               keyExtractor={(item) => item.id}
+              showsVerticalScrollIndicator={false}
+              showsHorizontalScrollIndicator={false}
               getItemType={(item) => item.kind}
               contentContainerStyle={styles.listContent}
               renderItem={({ item }) => {
@@ -596,13 +654,7 @@ export function HistoryScreen(): React.JSX.Element {
                     style={({ pressed }) => [
                       styles.workoutRow,
                       {
-                        backgroundColor: pressed
-                          ? tokens.color.bg.surface2
-                          : item.isLatest
-                            ? tokens.color.bg.surface1
-                            : 'transparent',
-                        borderRadius: item.isLatest ? tokens.radius.card : 0,
-                        boxShadow: item.isLatest ? tokens.shadow.surface : undefined,
+                        backgroundColor: pressed ? tokens.color.bg.surface2 : 'transparent',
                       },
                       !item.isLatest &&
                         !item.isFirstInMonth && {
@@ -617,7 +669,7 @@ export function HistoryScreen(): React.JSX.Element {
                           styles.latestDatumRail,
                           styles.pointerNone,
                           {
-                            width: tokens.touch.datumRailWidth,
+                            width: 2.5,
                             backgroundColor: tokens.color.accent.ember,
                           },
                         ]}
@@ -626,20 +678,6 @@ export function HistoryScreen(): React.JSX.Element {
 
                     <View style={styles.rowTop}>
                       <View style={styles.rowTitleWrap}>
-                        {item.isLatest && (
-                          <Text
-                            style={[
-                              styles.latestLabel,
-                              {
-                                color: tokens.color.accent.ember,
-                                fontFamily: tokens.typography.family.monoBold,
-                                fontWeight: tokens.typography.weight.bold,
-                              },
-                            ]}
-                          >
-                            LATEST
-                          </Text>
-                        )}
                         <View style={styles.titleWithPrRow}>
                           <Text
                             numberOfLines={2}
@@ -721,6 +759,7 @@ export function HistoryScreen(): React.JSX.Element {
           style={styles.flexOne}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
         >
           <View
             style={[
@@ -1070,23 +1109,34 @@ export function HistoryScreen(): React.JSX.Element {
           style={styles.flexOne}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
         >
           <SegmentedControl<'7' | '30' | '90'>
             compact
             value={String(statsWindowDays) as '7' | '30' | '90'}
             onChange={(val) => setStatsWindowDays(Number(val) as 7 | 30 | 90)}
             options={[
-              { value: '7', label: '7 days' },
-              { value: '30', label: '30 days' },
-              { value: '90', label: '90 days' },
+              { value: '7', label: '7D' },
+              { value: '30', label: '30D' },
+              { value: '90', label: '90D' },
             ]}
           />
 
           <WeeklyVolumeChart
-            title="Session volume trend"
+            title="Weekly hard sets"
+            points={weeklyHardSetPoints}
+            unit={unit}
+            minRequired={2}
+            valueFormatter={(value) => `${Math.round(value)} sets`}
+            accentLine
+            displayMode="weekly-bars"
+          />
+
+          <WeeklyVolumeChart
+            title="Precision volume"
             points={volumeChartPoints}
             unit={unit}
-            minRequired={3}
+            minRequired={2}
           />
 
           {/* Strength & Fatigue Insights (borderless hairline section) */}
@@ -1124,7 +1174,7 @@ export function HistoryScreen(): React.JSX.Element {
                   },
                 ]}
               >
-                {`${fatigueReport.overallReadinessPct}%`}
+                {`${systemicReadiness.percentage}% · ${systemicReadiness.status.toUpperCase()}`}
               </Text>
             </View>
 
@@ -1206,7 +1256,7 @@ export function HistoryScreen(): React.JSX.Element {
 
           <MuscleHeatmap
             muscleSets={periodStats.muscleSets}
-            targets={statsWindowDays === 7 ? profile?.program?.targets ?? null : null}
+            targets={muscleTargets}
             workouts={workouts}
             customExercises={customExercises}
             anchorDateKey={todayKey}
@@ -1226,6 +1276,8 @@ export function HistoryScreen(): React.JSX.Element {
           />
         </ScrollView>
       )}
+        </View>
+      </GestureDetector>
 
       <RecapSheet visible={recapVisible} onClose={() => setRecapVisible(false)} />
 
@@ -1268,6 +1320,7 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 12,
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
   recapBtn: {
     height: 44,

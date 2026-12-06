@@ -102,6 +102,11 @@ export interface ActiveSessionStoreState {
     }
   ) => Promise<void>;
 
+  updateSetValues: (
+    exerciseIndex: number,
+    setIndex: number,
+    values: { readonly weightKg?: number | null; readonly reps?: number; readonly rir?: number | null }
+  ) => Promise<void>;
   toggleSetCompleted: (exerciseIndex: number, setIndex: number, nowMs?: number) => Promise<void>;
   updateSetType: (exerciseIndex: number, setIndex: number, setType: SetType) => Promise<void>;
   duplicateSet: (exerciseIndex: number, setIndex: number) => Promise<void>;
@@ -372,6 +377,32 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
             isCompleted: false,
           };
         }),
+      };
+    });
+    const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
+    set({ activeSession: nextSession });
+    await persistSessionWriteThrough(nextSession, nowMs);
+  },
+
+  updateSetValues: async (exerciseIndex, setIndex, values) => {
+    const current = get().activeSession;
+    const target = current?.exercises[exerciseIndex]?.sets[setIndex];
+    if (!current || !target) return;
+    const nowMs = Date.now();
+    const updatedExercises = current.exercises.map((exercise, eIdx) => {
+      if (eIdx !== exerciseIndex) return exercise;
+      return {
+        ...exercise,
+        sets: exercise.sets.map((set, sIdx) =>
+          sIdx === setIndex
+            ? {
+                ...set,
+                ...(values.weightKg !== undefined ? { weightKg: values.weightKg } : {}),
+                ...(values.reps !== undefined ? { reps: values.reps } : {}),
+                ...(values.rir !== undefined ? { rir: values.rir } : {}),
+              }
+            : set
+        ),
       };
     });
     const nextSession: ActiveSession = { ...current, exercises: updatedExercises };

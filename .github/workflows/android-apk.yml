@@ -1,4 +1,4 @@
-name: Build Android Release APK
+name: Build Android APK
 
 on:
   workflow_dispatch:
@@ -8,16 +8,26 @@ on:
         required: false
         default: 'arm64-v8a'
         type: string
+      build_variant:
+        description: Android APK build variant
+        required: true
+        type: choice
+        options:
+          - debug
+          - release
+        default: release
 
 concurrency:
   group: android-release-apk-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build-release-apk:
-    name: Assemble Release APK (Hermes V1 + R8)
+    name: Build Android ${{ inputs.build_variant }} APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m'
 
     steps:
       - name: Checkout repository
@@ -49,6 +59,7 @@ jobs:
 
       - name: Prepare Android release signing keystore
         id: keystore
+        if: inputs.build_variant == 'release'
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -83,26 +94,51 @@ jobs:
             echo "HAKI_UPLOAD_KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
           fi
 
-      - name: Assemble Release APK (Hermes V1 + R8)
+      - name: Show disk and memory before Gradle build
+        run: |
+          df -h
+          free -h
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+
+      - name: Assemble ${{ inputs.build_variant }} APK
         working-directory: android
+        env:
+          BUILD_VARIANT: ${{ inputs.build_variant }}
+          ARCHITECTURES: ${{ inputs.architectures }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease \
-            -PreactNativeArchitectures=${{ inputs.architectures || 'arm64-v8a' }} \
+          case "$BUILD_VARIANT" in
+            debug) GRADLE_TASK=assembleDebug ;;
+            release) GRADLE_TASK=assembleRelease ;;
+            *) echo "Unsupported Android build variant: $BUILD_VARIANT" >&2; exit 1 ;;
+          esac
+          ./gradlew "$GRADLE_TASK" \
+            -PreactNativeArchitectures="${ARCHITECTURES:-arm64-v8a}" \
             --max-workers=1 \
             --no-daemon \
             --stacktrace
 
-      - name: Verify APK output
+      - name: Show disk and memory after Gradle build
+        if: always()
         run: |
-          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          df -h
+          free -h
+
+      - name: Verify APK output
+        env:
+          BUILD_VARIANT: ${{ inputs.build_variant }}
+        run: |
+          APK_PATH="android/app/build/outputs/apk/${BUILD_VARIANT}/app-${BUILD_VARIANT}.apk"
           test -f "$APK_PATH"
           ls -lh "$APK_PATH"
 
-      - name: Upload signed Release APK artifact
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: haki-v2-android-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: haki-v2-android-${{ inputs.build_variant }}-apk
+          path: android/app/build/outputs/apk/${{ inputs.build_variant }}/app-${{ inputs.build_variant }}.apk
           retention-days: 14
           if-no-files-found: error

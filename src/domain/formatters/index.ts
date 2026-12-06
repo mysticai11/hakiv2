@@ -148,6 +148,10 @@ export function formatTonnage(
   };
 }
 
+export function formatVolume(kg: number, unit: WeightUnit = 'kg'): string {
+  return `${formatTonnage(kg, unit).compact} VOL`;
+}
+
 export function formatSetCount(
   count: number,
   variant: 'sets' | 'working' = 'sets'
