@@ -320,6 +320,7 @@ export function SettingsScreen(): React.JSX.Element {
         style={styles.flexOne}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
       >
         {statusBanner && (
           <View
@@ -711,8 +712,8 @@ export function SettingsScreen(): React.JSX.Element {
               value={theme}
               onChange={(m) => void setThemeMode(m)}
               options={[
-                { value: 'dark', label: 'Obsidian (Dark)' },
-                { value: 'light', label: 'Stone (Light)' },
+                { value: 'dark', label: 'Dark' },
+                { value: 'light', label: 'Light' },
               ]}
             />
           </View>
@@ -1020,7 +1021,7 @@ export function SettingsScreen(): React.JSX.Element {
                   },
                 ]}
               >
-                {`${APP_BUILD_TAG} · Skin: ${theme === 'dark' ? 'Matte Obsidian' : 'Anodized Stone'}`}
+                {`${APP_BUILD_TAG} · Theme: ${theme === 'dark' ? 'Dark' : 'Light'}`}
               </Text>
               {__DEV__ && (
                 <>

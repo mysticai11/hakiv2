@@ -226,6 +226,7 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
 
         <ScrollView
           horizontal
+          showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipRow}
         >
@@ -274,6 +275,7 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
         </ScrollView>
         <ScrollView
           horizontal
+          showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipRow}
         >
@@ -330,6 +332,8 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
         <FlashList
           data={filtered}
           keyExtractor={(item) => item.id}
+          showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.listContent}
           renderItem={({ item, index }) => {
             const bestE1rmKg = bestE1rmByExercise.get(item.id);

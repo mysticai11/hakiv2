@@ -158,21 +158,27 @@ export function SheetScaffold({
           style={[
             styles.sheet,
             {
-              backgroundColor: tokens.color.bg.surface1,
+              backgroundColor: tokens.color.bg.sheet,
               borderTopLeftRadius: tokens.radius.sheet,
               borderTopRightRadius: tokens.radius.sheet,
-              boxShadow: tokens.shadow.sheet,
+              borderTopWidth: 1,
+              borderTopColor: tokens.color.border.hairline,
               paddingBottom: Math.max(insets.bottom, tokens.spacing.md),
             },
             sheetAnimStyle,
           ]}
         >
           <GestureDetector gesture={panGesture}>
-            <View style={styles.handleZone}>
+            <View
+              style={[
+                styles.handleZone,
+                { borderBottomColor: tokens.color.border.hairline },
+              ]}
+            >
               <View
                 style={[
                   styles.handleBar,
-                  { backgroundColor: tokens.color.bg.well },
+                  { backgroundColor: tokens.color.specular.top },
                 ]}
               />
               <View style={styles.headerRow}>
@@ -229,6 +235,7 @@ export function SheetScaffold({
             contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomScrollPad }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
+            showsHorizontalScrollIndicator={false}
           >
             {children}
           </ScrollView>
@@ -240,7 +247,7 @@ export function SheetScaffold({
                 styles.footer,
                 {
                   borderTopColor: tokens.color.border.hairline,
-                  backgroundColor: tokens.color.bg.surface1,
+                  backgroundColor: tokens.color.bg.sheet,
                 },
               ]}
             >
@@ -266,6 +273,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingHorizontal: 20,
     paddingBottom: 14,
+    borderBottomWidth: 1,
   },
   handleBar: {
     width: 36,

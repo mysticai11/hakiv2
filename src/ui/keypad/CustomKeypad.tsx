@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
-  type ViewStyle,
   useWindowDimensions,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -31,7 +29,6 @@ import { haptics } from '../../native/haptics';
 import { useActiveSessionStore } from '../../state/activeSessionStore';
 import { usePreferencesStore } from '../../state/preferencesStore';
 import { useTheme } from '../../theme/ThemeProvider';
-import { webVerticalGradient } from '../../theme/tokens';
 import {
   BackspaceIcon,
   CheckIcon,
@@ -91,8 +88,7 @@ interface MachinedKeyProps {
 }
 
 /**
- * Tactile machined keycap (`bg.surface2` + Tier 2 `boxShadow` specular top, zero perimeter border).
- * Press-down `60 ms` (`scale: 0.97`), critically damped spring release.
+ * Flat matte keycap with a crisp boundary and tactile press feedback.
  */
 function MachinedKey({
   accessibilityLabel,
@@ -115,18 +111,7 @@ function MachinedKey({
   }));
 
   const bgColor =
-    variant === 'accent'
-      ? tokens.color.accent.emberFill
-      : tokens.color.bg.surface2;
-
-  const keyShadow =
-    variant === 'accent' ? tokens.shadow.cta : tokens.shadow.surface;
-
-  const keyWebGradient = webVerticalGradient(
-    variant === 'accent'
-      ? tokens.color.gradient.emberFill
-      : tokens.color.gradient.surface2
-  );
+    variant === 'accent' ? tokens.color.accent.ember : tokens.color.bg.surface2;
 
   const handlePressIn = (): void => {
     if (disabled) return;
@@ -178,12 +163,13 @@ function MachinedKey({
             height,
             backgroundColor: bgColor,
             borderRadius: tokens.radius.md,
-            boxShadow: keyShadow as ViewStyle['boxShadow'],
+            borderWidth: 1,
+            borderColor:
+              variant === 'accent'
+                ? tokens.color.accent.emberBorder
+                : tokens.color.border.hairline,
             opacity: disabled ? 0.45 : 1,
           },
-          Platform.OS === 'web' && keyWebGradient
-            ? ({ backgroundImage: keyWebGradient } as unknown as ViewStyle)
-            : undefined,
         ]}
       >
         {children}
@@ -288,11 +274,12 @@ export function CustomKeypad({
   const plateSolution = useMemo(() => {
     if (!isBarbell || !draft || draft.isBodyweight) return null;
     return computeBarbellPlates(parsedWeightKg, {
+      unit,
       barWeightKg,
       plateInventoryKg: availablePlatesKg,
       prevWeightKg,
     });
-  }, [isBarbell, draft, parsedWeightKg, barWeightKg, availablePlatesKg, prevWeightKg]);
+  }, [isBarbell, draft, parsedWeightKg, unit, barWeightKg, availablePlatesKg, prevWeightKg]);
 
   // Flash changed plates in Ember for 400ms whenever barbell weight changes
   useEffect(() => {
@@ -341,7 +328,7 @@ export function CustomKeypad({
   const restActive = restSnapshot.status !== 'idle';
   const restExpired = restSnapshot.status === 'expired';
   const primaryStepLabel = isWeight
-    ? formatLoadNumber(stepValue, 'kg')
+    ? formatLoadNumber(stepValue, unit)
     : '1';
   const microStep = 0.25;
   const canCopyPrev = Boolean(
@@ -419,7 +406,7 @@ export function CustomKeypad({
                   { backgroundColor: tokens.color.border.control },
                 ]}
               />
-              {plateSolution.sleeveDisks.length === 0 ? (
+              {plateSolution.displaySleeveDisks.length === 0 ? (
                 <Text
                   numberOfLines={1}
                   maxFontSizeMultiplier={1.2}
@@ -435,13 +422,13 @@ export function CustomKeypad({
                 </Text>
               ) : (
                 <View style={styles.disksRow}>
-                  {plateSolution.sleeveDisks.slice(0, 8).map((disk, dIdx) => {
-                    const h = Math.round(22 * getPlateHeightRatio(disk.weightKg));
-                    const w = disk.weightKg >= 15 ? 5 : disk.weightKg >= 5 ? 4 : 3;
+                  {plateSolution.displaySleeveDisks.slice(0, 8).map((disk, dIdx) => {
+                    const h = Math.round(22 * getPlateHeightRatio(disk.weight, unit));
+                    const w = disk.weight >= (unit === 'lb' ? 35 : 15) ? 5 : disk.weight >= (unit === 'lb' ? 10 : 5) ? 4 : 3;
                     const highlight = plateFlashActive && disk.isChanged;
                     return (
                       <View
-                        key={`${disk.weightKg}-${dIdx}`}
+                        key={`${disk.weight}-${dIdx}`}
                         style={[
                           styles.plateDisk,
                           {
@@ -470,15 +457,15 @@ export function CustomKeypad({
                 },
               ]}
             >
-              {plateSolution.perSide.length > 0
-                ? `${plateSolution.perSide
+              {plateSolution.displayPerSide.length > 0
+                ? `${plateSolution.displayPerSide
                     .map((p) =>
                       p.count > 1
-                        ? `${p.count}×${formatLoadNumber(p.weightKg, 'kg')}`
-                        : formatLoadNumber(p.weightKg, 'kg')
+                        ? `${p.count}×${formatLoadNumber(p.weight, unit)}`
+                        : formatLoadNumber(p.weight, unit)
                     )
                     .join(' + ')} /side${plateSolution.isExact ? '' : ' ≈'}`
-                : `${formatLoadNumber(plateSolution.barWeightKg, 'kg')} bar`}
+                : `${formatLoadNumber(plateSolution.displayBarWeight, unit)} ${unit} bar`}
             </Text>
 
             {restActive && (
@@ -683,10 +670,10 @@ export function CustomKeypad({
           </Pressable>
         )}
 
-        {/* Dismiss keypad chevron (48dp effective hitSlop) */}
+        {/* Dismiss the slide-up keypad */}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Hide keypad"
+          accessibilityLabel="Done; hide keypad"
           hitSlop={HIT_SLOP_48}
           onPress={() => {
             haptics.lightTick();
@@ -694,7 +681,18 @@ export function CustomKeypad({
           }}
           style={styles.dismissChevronBtn}
         >
-          <ChevronDownIcon size={18} color={tokens.color.text.secondary} />
+          <Text
+            style={[
+              styles.doneLabel,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.body,
+              },
+            ]}
+          >
+            Done
+          </Text>
+          <ChevronDownIcon size={16} color={tokens.color.text.secondary} />
         </Pressable>
       </View>
 
@@ -719,7 +717,8 @@ export function CustomKeypad({
               {
                 backgroundColor: tokens.color.bg.canvas,
                 borderRadius: tokens.radius.sm,
-                boxShadow: tokens.shadow.well,
+                borderWidth: 1,
+                borderColor: tokens.color.border.hairline,
               },
             ]}
           >
@@ -743,7 +742,8 @@ export function CustomKeypad({
                     selected && {
                       backgroundColor: tokens.color.bg.surface2,
                       borderRadius: tokens.radius.xs,
-                      boxShadow: tokens.shadow.surface,
+                      borderWidth: 1,
+                      borderColor: tokens.color.border.hairline,
                     },
                   ]}
                 >
@@ -1185,10 +1185,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   dismissChevronBtn: {
-    width: 32,
+    minWidth: 48,
     height: 28,
     alignItems: 'center',
     justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 2,
+  },
+  doneLabel: {
+    fontSize: 11,
+    includeFontPadding: false,
   },
   band2Rir: {
     height: 38,

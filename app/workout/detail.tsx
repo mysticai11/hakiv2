@@ -44,7 +44,7 @@ import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
  * Borderless 2026 Workout Detail Screen:
  * - Read-only by default (date/time/sets editing tucked behind `Edit` mode).
  * - Recessed 3-column summary well, unboxed muscle metadata, borderless `bg.surface1`
- *   exercise ledger panels with hairline set dividers (zero `borderCurve: 'continuous'`).
+ *   exercise ledger panels with hairline set dividers.
  * - Web-safe `KeyboardStickyView` guard so preview never throws.
  */
 export function WorkoutDetailScreen(): React.JSX.Element {
@@ -295,6 +295,7 @@ export function WorkoutDetailScreen(): React.JSX.Element {
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
       >
         {/* Title & Date */}
         <View style={styles.heroBlock}>

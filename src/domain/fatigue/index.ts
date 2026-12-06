@@ -78,6 +78,15 @@ export interface SystemicFatigueReport {
   readonly overallReadinessPct: number;
 }
 
+export type SystemicReadinessStatus = 'recover' | 'steady' | 'push';
+
+export interface SystemicReadiness {
+  readonly percentage: number;
+  readonly status: SystemicReadinessStatus;
+  readonly recoveryMap: Readonly<Record<FatigueRegionId, RegionRecoveryState>>;
+  readonly preset: VolumeLandmarkPreset;
+}
+
 const INTERMEDIATE_LANDMARKS: Readonly<Record<CanonicalMuscleId, VolumeLandmarkBand>> = {
   chest: { mev: 8, mav: 14, mrv: 20 },
   back: { mev: 10, mav: 16, mrv: 22 },
@@ -148,6 +157,22 @@ export function getVolumeLandmarksForPreset(
     out[muscle] = { mev, mav, mrv };
   }
   return out;
+}
+
+export function getWeeklyMuscleTargets(
+  plannedWeeklySets: Partial<Record<CanonicalMuscleId, number>> | null | undefined,
+  preset: VolumeLandmarkPreset = 'intermediate'
+): Readonly<Record<CanonicalMuscleId, number>> {
+  const landmarks = getVolumeLandmarksForPreset(preset);
+  const targets = {} as Record<CanonicalMuscleId, number>;
+  for (const muscle of CANONICAL_MUSCLE_ORDER) {
+    const planned = plannedWeeklySets?.[muscle];
+    targets[muscle] =
+      typeof planned === 'number' && Number.isFinite(planned) && planned > 0
+        ? Math.max(1, Math.round(planned))
+        : landmarks[muscle].mav;
+  }
+  return targets;
 }
 
 export function classifyVolumeLandmark(
@@ -428,6 +453,23 @@ export function computeAnatomy14Recovery(params: {
   return out;
 }
 
+export function getSystemicReadiness(
+  workouts: readonly WorkoutRecord[],
+  nowMs: number,
+  preset: VolumeLandmarkPreset = 'intermediate',
+  customExercises: readonly ExerciseDefinition[] = []
+): SystemicReadiness {
+  const recoveryMap = computeAnatomy14Recovery({ workouts, nowMs, customExercises });
+  const totalFreshness = FATIGUE_REGION_IDS.reduce(
+    (sum, regionId) => sum + recoveryMap[regionId].freshnessPct,
+    0
+  );
+  const percentage = Math.round(totalFreshness / FATIGUE_REGION_IDS.length);
+  const status: SystemicReadinessStatus =
+    percentage < 40 ? 'recover' : percentage < 80 ? 'steady' : 'push';
+  return { percentage, status, recoveryMap, preset };
+}
+
 /**
  * Evaluates systemic training fatigue across weekly volume landmarks, 3-session lift plateaus,
  * and aggregate 14-region muscular freshness.
@@ -511,12 +553,7 @@ export function computeSystemicFatigueReport(params: {
     }
   }
 
-  const recoveryMap = computeAnatomy14Recovery({ workouts, nowMs, customExercises });
-  let sumFresh = 0;
-  for (const regionId of FATIGUE_REGION_IDS) {
-    sumFresh += recoveryMap[regionId].freshnessPct;
-  }
-  const overallReadinessPct = Math.round(sumFresh / FATIGUE_REGION_IDS.length);
+  const systemicReadiness = getSystemicReadiness(workouts, nowMs, preset, customExercises);
 
   const hasPlateauTrigger = plateauedExercises.length >= 2;
   const hasVolumeTrigger = overMrvMuscles.length >= 2;
@@ -536,6 +573,6 @@ export function computeSystemicFatigueReport(params: {
     reason,
     plateauedExercises,
     overMrvMuscles,
-    overallReadinessPct,
+    overallReadinessPct: systemicReadiness.percentage,
   };
 }

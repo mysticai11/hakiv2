@@ -50,7 +50,7 @@ type SheetStage = 'review' | 'saved';
  *   quiet `< 10 min` emberTint caption strip, collapsed `+ Add session note`, and dual
  *   `30% Discard (2-tap confirm) / 70% Save Session (Ember)` footer.
  * - Stage 2: In-place morph to `✓ Session Saved` + PR rows + embedded `SharePosterContent`
- *   with live `220 dp` preview, `4:5 | 9:16` switcher, Dark/Light poster theme, and Share/Save/Done.
+ *   with live `220 dp` preview, `4:5 | 9:16` switcher, Dark/Light poster theme, and Share/Save.
  */
 export function FinishWorkoutChainSheet({
   visible,
@@ -72,6 +72,7 @@ export function FinishWorkoutChainSheet({
   const [durationOverwrite, setDurationOverwrite] = useState<boolean>(true);
   const [notesExpanded, setNotesExpanded] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
+  const [sessionEffort, setSessionEffort] = useState<number | null>(null);
   const [discardArmed, setDiscardArmed] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -87,6 +88,7 @@ export function FinishWorkoutChainSheet({
       setDurationOverwrite(true);
       setKeypadOpen(false);
       setNotes(activeSession.notes ?? '');
+      setSessionEffort(null);
       setNotesExpanded(Boolean(activeSession.notes && activeSession.notes.trim().length > 0));
       setDiscardArmed(false);
       setCompletedSummary(null);
@@ -166,7 +168,12 @@ export function FinishWorkoutChainSheet({
     try {
       const result = await finishWorkout({
         overrideDurationMinutes: durationMinutes,
-        notes: notes.trim() || undefined,
+        notes: [
+          notes.trim(),
+          ...(sessionEffort === null ? [] : [`Session effort: ${sessionEffort}/10`]),
+        ]
+          .filter(Boolean)
+          .join('\n') || undefined,
       });
       if (result) {
         if (result.prCount > 0) {
@@ -263,7 +270,7 @@ export function FinishWorkoutChainSheet({
 
   const renderFooter = (): React.ReactNode => {
     if (stage === 'saved') {
-      // Stage 2 footer is rendered cleanly inside SharePosterContent (Share + Save + Done)
+      // Stage 2 footer is rendered inside SharePosterContent.
       return null;
     }
 
@@ -483,6 +490,63 @@ export function FinishWorkoutChainSheet({
               >
                 {durationMinutes}
               </Text>
+            </View>
+          </View>
+
+          <View style={styles.effortSection}>
+            <Text
+              style={[
+                styles.effortLabel,
+                {
+                  color: tokens.color.text.muted,
+                  fontFamily: tokens.typography.family.mono,
+                },
+              ]}
+            >
+              SESSION EFFORT
+            </Text>
+            <View style={styles.effortChoices}>
+              {Array.from({ length: 10 }, (_, index) => {
+                const effort = index + 1;
+                const selected = sessionEffort === effort;
+                return (
+                  <Pressable
+                    key={effort}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`Session effort ${effort} out of 10`}
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      haptics.lightTick();
+                      setSessionEffort(effort);
+                    }}
+                    style={[
+                      styles.effortChoice,
+                      {
+                        backgroundColor: selected
+                          ? tokens.color.accent.emberTint
+                          : tokens.color.bg.surface2,
+                        borderColor: selected
+                          ? tokens.color.accent.ember
+                          : tokens.color.border.hairline,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.effortChoiceText,
+                        {
+                          color: selected
+                            ? tokens.color.accent.ember
+                            : tokens.color.text.secondary,
+                          fontFamily: tokens.typography.family.mono,
+                        },
+                      ]}
+                    >
+                      {effort}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
           </View>
 
@@ -818,7 +882,7 @@ export function FinishWorkoutChainSheet({
           </View>
 
           {/* Direct Embedded Share Studio (Live 220 dp Preview + 4:5/9:16 + Dark/Light + Share/Save/Done) */}
-          <SharePosterContent workout={completedSummary.workout} onDone={handleDone} />
+          <SharePosterContent workout={completedSummary.workout} />
         </View>
       )}
     </SheetScaffold>
@@ -880,6 +944,30 @@ const styles = StyleSheet.create({
   },
   durationSection: {
     gap: 10,
+  },
+  effortSection: {
+    gap: 8,
+  },
+  effortLabel: {
+    fontSize: 10,
+    letterSpacing: 0.8,
+  },
+  effortChoices: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 3,
+  },
+  effortChoice: {
+    width: 29,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 16,
+  },
+  effortChoiceText: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   durationHeaderRow: {
     flexDirection: 'row',

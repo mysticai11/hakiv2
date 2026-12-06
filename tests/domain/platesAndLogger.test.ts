@@ -3,6 +3,7 @@ import {
   computeBarbellPlates,
   isBarbellExercise,
 } from '../../src/domain/plates';
+import { formatVolume, unitToKg } from '../../src/domain/formatters';
 import {
   findNextAutoAdvanceTarget,
   getInitialCollapsedExerciseIds,
@@ -77,6 +78,26 @@ describe('Pure Barbell Plate Calculator (Integer Quarter-Kg Engine)', () => {
     ]);
   });
 
+  it('uses pound bars and pound plate inventory in lb mode without changing the displayed load', () => {
+    const oneThirtyFive = computeBarbellPlates(unitToKg(135, 'lb'), { unit: 'lb' });
+    expect(oneThirtyFive.unit).toBe('lb');
+    expect(oneThirtyFive.displayBarWeight).toBe(45);
+    expect(oneThirtyFive.displayLoadableWeight).toBe(135);
+    expect(oneThirtyFive.displayPerSide).toEqual([{ weight: 45, count: 1 }]);
+    expect(oneThirtyFive.isExact).toBe(true);
+
+    const oneSixty = computeBarbellPlates(unitToKg(160, 'lb'), { unit: 'lb' });
+    expect(oneSixty.displayPerSide).toEqual([
+      { weight: 45, count: 1 },
+      { weight: 10, count: 1 },
+      { weight: 2.5, count: 1 },
+    ]);
+
+    const fractional = computeBarbellPlates(unitToKg(121.25, 'lb'), { unit: 'lb' });
+    expect(fractional.displayTargetWeight).toBe(121.25);
+    expect(fractional.displayBarWeight).toBe(45);
+  });
+
   it('detects barbell lifts and hides plate strip on machines, cables, dumbbells, and bodyweight', () => {
     expect(isBarbellExercise('barbell', 'Flat Barbell Bench Press')).toBe(true);
     expect(isBarbellExercise('machine', 'Seated Chest Press Machine')).toBe(false);
@@ -87,6 +108,11 @@ describe('Pure Barbell Plate Calculator (Integer Quarter-Kg Engine)', () => {
 });
 
 describe('Active Workout Logger Auto-Advance & Collapse Transitions', () => {
+  it('formats kg and lb workout volume with exactly one unit label', () => {
+    expect(formatVolume(0, 'kg')).toBe('0 kg VOL');
+    expect(formatVolume(0, 'lb')).toBe('0 lb VOL');
+  });
+
   it('advances focus to the next unlogged set within the same exercise', () => {
     const exercises = [
       makeExercise('ex1', [

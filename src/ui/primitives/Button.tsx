@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  type StyleProp,
-  type ViewStyle,
-} from 'react-native';
+import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -16,7 +9,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import { haptics } from '../../native/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
-import { webVerticalGradient, type HakiBoxShadow } from '../../theme/tokens';
 
 export type ButtonTier =
   | 'primary'
@@ -32,6 +24,8 @@ export interface ButtonProps {
   readonly disabled?: boolean;
   readonly fullWidth?: boolean;
   readonly compact?: boolean;
+  readonly confirmOnPress?: boolean;
+  readonly confirmHaptics?: boolean;
   readonly accessibilityHint?: string;
   readonly testID?: string;
   readonly style?: StyleProp<ViewStyle>;
@@ -41,11 +35,10 @@ const PRESS_RETENTION = { top: 12, bottom: 12, left: 12, right: 12 } as const;
 const COMPACT_HIT_SLOP = { top: 6, bottom: 6, left: 6, right: 6 } as const;
 
 /**
- * HAKI Iron Ledger Button Primitive:
+ * HAKI Pure OLED Button Primitive:
  * - Built strictly on React Native `Pressable` so taps inside native `TrueSheet` never drop.
  * - Generous primary CTA geometry: `54 dp` tall, `16 dp` radius, `16 sp` Bold.
- * - Forged copper-ember gradient (`#F77C42 -> #DC5A1E` Dark / `#CF4F18 -> #A93B0B` Light) +
- *   top specular `boxShadow` for `primary`/`logSet` tiers (zero Skia Canvas mounted).
+ * - Flat high-contrast primary actions, neutral bordered secondary actions, and no shadows.
  * - Guaranteed `>= 48x48 dp` effective touch target (`hitSlop` on compact).
  */
 export function Button({
@@ -55,6 +48,8 @@ export function Button({
   disabled = false,
   fullWidth = false,
   compact = false,
+  confirmOnPress = false,
+  confirmHaptics = false,
   accessibilityHint,
   testID,
   style,
@@ -71,36 +66,29 @@ export function Button({
 
   let bgColor: string = tokens.color.control.primaryBg;
   let inkColor: string = tokens.color.control.primaryInk;
-  let shadowValue: HakiBoxShadow | undefined = tokens.shadow.cta;
-  let webGradient: string | undefined = webVerticalGradient(tokens.color.gradient.emberFill);
+  let borderColor = tokens.color.border.hairline;
 
-  if (tier === 'logSet') {
+  if (tier === 'logSet' || confirmOnPress) {
     bgColor = tokens.color.control.logSetBg;
     inkColor = tokens.color.control.logSetInk;
-    shadowValue = tokens.shadow.cta;
-    webGradient = webVerticalGradient(tokens.color.gradient.emberFill);
   } else if (tier === 'secondary') {
     bgColor = tokens.color.control.secondaryBg;
     inkColor = tokens.color.control.secondaryInk;
-    shadowValue = tokens.shadow.surface;
-    webGradient = webVerticalGradient(tokens.color.gradient.surface2);
+    borderColor = tokens.color.border.hairline;
   } else if (tier === 'tertiary') {
     bgColor = 'transparent';
     inkColor = tokens.color.text.secondary;
-    shadowValue = undefined;
-    webGradient = undefined;
+    borderColor = 'transparent';
   } else if (tier === 'destructive') {
     bgColor = tokens.color.bg.well;
     inkColor = tokens.color.semantic.danger;
-    shadowValue = tokens.shadow.well;
-    webGradient = undefined;
+    borderColor = tokens.color.semantic.danger;
   }
 
   if (disabled) {
     bgColor = tier === 'tertiary' ? 'transparent' : tokens.color.control.disabledBg;
     inkColor = tokens.color.control.disabledInk;
-    shadowValue = undefined;
-    webGradient = undefined;
+    borderColor = tokens.color.border.hairline;
   }
 
   const handlePressIn = (): void => {
@@ -137,7 +125,7 @@ export function Button({
 
   const handlePress = (): void => {
     if (disabled) return;
-    if (tier === 'logSet') {
+    if (tier === 'logSet' || confirmHaptics) {
       haptics.confirm();
     } else if (tier === 'destructive') {
       haptics.destructiveConfirm();
@@ -176,11 +164,9 @@ export function Button({
           {
             backgroundColor: bgColor,
             borderRadius: compact ? tokens.radius.md : tokens.radius.cta,
-            boxShadow: shadowValue as ViewStyle['boxShadow'],
+            borderColor,
+            borderWidth: borderColor === 'transparent' ? 0 : 1,
           },
-          Platform.OS === 'web' && webGradient
-            ? ({ backgroundImage: webGradient } as unknown as ViewStyle)
-            : undefined,
         ]}
       >
         <Text

@@ -183,6 +183,8 @@ export function PRsListScreen(): React.JSX.Element {
           <FlashList
             data={prEntries}
             keyExtractor={(item) => item.exerciseId}
+            showsVerticalScrollIndicator={false}
+            showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.listContent}
             ListHeaderComponent={
               <View style={styles.editorialHeader}>

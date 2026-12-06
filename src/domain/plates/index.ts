@@ -1,16 +1,17 @@
-/**
- * Pure Barbell Plate Loading Engine (`src/domain/plates/index.ts`) — 100% Pure TypeScript.
- *
- * Uses integer quarter-kilogram arithmetic (`×4`) to guarantee zero IEEE-754 floating-point drift
- * on fractional micro-loads (`1.25`, `2.5`, `0.25`, `11.25`, `62.5`).
- */
+import type { EquipmentType, WeightUnit } from '../types';
 
-import type { EquipmentType } from '../types';
+const LB_TO_KG = 0.45359237;
+const KG_TO_LB = 1 / LB_TO_KG;
 
 export const DEFAULT_BAR_WEIGHT_KG = 20;
+export const DEFAULT_BAR_WEIGHT_LB = 45;
 
 export const STANDARD_METRIC_PLATES_KG: readonly number[] = [
   20, 15, 10, 5, 2.5, 1.25,
+] as const;
+
+export const STANDARD_IMPERIAL_PLATES_LB: readonly number[] = [
+  45, 35, 25, 10, 5, 2.5, 1.25,
 ] as const;
 
 export interface PlatePiece {
@@ -18,157 +19,217 @@ export interface PlatePiece {
   readonly count: number;
 }
 
+export interface DisplayPlatePiece {
+  readonly weight: number;
+  readonly count: number;
+}
+
 export interface PlateSlot {
   readonly weightKg: number;
-  /** True when this plate slot is newly added compared to the previous set's per-side stack. */
+  readonly isChanged: boolean;
+}
+
+export interface DisplayPlateSlot {
+  readonly weight: number;
   readonly isChanged: boolean;
 }
 
 export interface BarbellPlateSolution {
+  readonly unit: WeightUnit;
   readonly barWeightKg: number;
   readonly targetWeightKg: number;
   readonly loadableWeightKg: number;
   readonly perSideWeightKg: number;
   readonly perSide: readonly PlatePiece[];
-  /** Individual ordered plate disks from collar outward (heaviest -> lightest), with diff flags. */
   readonly sleeveDisks: readonly PlateSlot[];
+  readonly displayBarWeight: number;
+  readonly displayTargetWeight: number;
+  readonly displayLoadableWeight: number;
+  readonly displayPerSideWeight: number;
+  readonly displayPerSide: readonly DisplayPlatePiece[];
+  readonly displaySleeveDisks: readonly DisplayPlateSlot[];
   readonly isBarOnly: boolean;
   readonly isExact: boolean;
   readonly remainderKg: number;
+  readonly displayRemainder: number;
   readonly hasChangesFromPrev: boolean;
 }
 
-function toQuarterUnits(valueKg: number): number {
-  if (!Number.isFinite(valueKg) || valueKg <= 0) return 0;
-  return Math.round(valueKg * 4);
+function toQuarterUnits(weight: number): number {
+  if (!Number.isFinite(weight) || weight <= 0) return 0;
+  return Math.round(weight * 4);
 }
 
-function solvePerSideQuarterUnits(
+function fromUnitToKg(weight: number, unit: WeightUnit): number {
+  return unit === 'lb' ? weight * LB_TO_KG : weight;
+}
+
+function fromKgToUnit(weightKg: number, unit: WeightUnit): number {
+  return unit === 'lb' ? weightKg * KG_TO_LB : weightKg;
+}
+
+function solvePerSide(
   perSideQuarter: number,
-  inventoryKg: readonly number[]
-): { readonly pieces: PlatePiece[]; readonly loadedQuarter: number; readonly remainderQuarter: number } {
-  const sortedQuarters = [...inventoryKg]
-    .filter((w) => Number.isFinite(w) && w > 0)
-    .map((w) => toQuarterUnits(w))
-    .filter((q) => q > 0)
+  inventory: readonly number[]
+): {
+  readonly pieces: DisplayPlatePiece[];
+  readonly loadedQuarter: number;
+  readonly remainderQuarter: number;
+} {
+  const sortedQuarters = [...inventory]
+    .filter((weight) => Number.isFinite(weight) && weight > 0)
+    .map(toQuarterUnits)
+    .filter((quarter) => quarter > 0)
     .sort((a, b) => b - a);
 
   let remaining = Math.max(0, perSideQuarter);
   let loaded = 0;
-  const pieces: PlatePiece[] = [];
+  const pieces: DisplayPlatePiece[] = [];
 
-  for (const plateQ of sortedQuarters) {
-    if (remaining < plateQ) continue;
-    const count = Math.floor(remaining / plateQ);
+  for (const plateQuarter of sortedQuarters) {
+    if (remaining < plateQuarter) continue;
+    const count = Math.floor(remaining / plateQuarter);
     if (count <= 0) continue;
-    pieces.push({
-      weightKg: plateQ / 4,
-      count,
-    });
-    loaded += count * plateQ;
-    remaining -= count * plateQ;
+    pieces.push({ weight: plateQuarter / 4, count });
+    loaded += count * plateQuarter;
+    remaining -= count * plateQuarter;
   }
 
-  return {
-    pieces,
-    loadedQuarter: loaded,
-    remainderQuarter: remaining,
-  };
+  return { pieces, loadedQuarter: loaded, remainderQuarter: remaining };
 }
 
 /**
- * Computes exact per-side plates for a loaded barbell in kg using integer quarter-kg math.
- * Optionally diffs against `prevWeightKg` so newly added plates can flash Ember on the sleeve.
+ * `targetWeightKg` and `prevWeightKg` remain canonical stored kilogram values.
+ * With `unit: 'lb'`, plate solving and display fields use quarter-pound steps.
  */
 export function computeBarbellPlates(
   targetWeightKg: number | null,
   options?: {
+    readonly unit?: WeightUnit;
     readonly barWeightKg?: number;
     readonly plateInventoryKg?: readonly number[];
+    readonly barWeightLb?: number;
+    readonly plateInventoryLb?: readonly number[];
     readonly prevWeightKg?: number | null;
   }
 ): BarbellPlateSolution {
-  const barWeightKg = options?.barWeightKg ?? DEFAULT_BAR_WEIGHT_KG;
-  const inventory = options?.plateInventoryKg ?? STANDARD_METRIC_PLATES_KG;
-  const safeTarget =
+  const unit = options?.unit ?? 'kg';
+  const displayBarWeight =
+    unit === 'lb'
+      ? options?.barWeightLb ?? DEFAULT_BAR_WEIGHT_LB
+      : options?.barWeightKg ?? DEFAULT_BAR_WEIGHT_KG;
+  const inventory =
+    unit === 'lb'
+      ? options?.plateInventoryLb ?? STANDARD_IMPERIAL_PLATES_LB
+      : options?.plateInventoryKg ?? STANDARD_METRIC_PLATES_KG;
+  const safeTargetKg =
     targetWeightKg !== null && Number.isFinite(targetWeightKg) && targetWeightKg > 0
       ? targetWeightKg
       : 0;
+  const displayTargetWeight =
+    toQuarterUnits(fromKgToUnit(safeTargetKg, unit)) / 4;
+  const barQuarter = toQuarterUnits(displayBarWeight);
+  const targetQuarter = toQuarterUnits(displayTargetWeight);
+  const previousWeight = options?.prevWeightKg;
+  const hasPrevious =
+    previousWeight !== null &&
+    previousWeight !== undefined &&
+    Number.isFinite(previousWeight) &&
+    previousWeight > 0;
 
-  const barQ = toQuarterUnits(barWeightKg);
-  const targetQ = toQuarterUnits(safeTarget);
-
-  if (targetQ <= barQ) {
+  if (targetQuarter <= barQuarter) {
+    const loadable = targetQuarter === barQuarter ? displayBarWeight : displayTargetWeight;
+    const remainder = targetQuarter < barQuarter && targetQuarter > 0
+      ? (barQuarter - targetQuarter) / 4
+      : 0;
+    const loadableKg = fromUnitToKg(loadable, unit);
     return {
-      barWeightKg,
-      targetWeightKg: safeTarget,
-      loadableWeightKg: targetQ === barQ ? barWeightKg : safeTarget,
+      unit,
+      barWeightKg: fromUnitToKg(displayBarWeight, unit),
+      targetWeightKg: safeTargetKg,
+      loadableWeightKg: loadableKg,
       perSideWeightKg: 0,
       perSide: [],
       sleeveDisks: [],
-      isBarOnly: targetQ > 0 && targetQ <= barQ,
-      isExact: targetQ === barQ,
-      remainderKg: targetQ < barQ && targetQ > 0 ? (barQ - targetQ) / 4 : 0,
+      displayBarWeight,
+      displayTargetWeight,
+      displayLoadableWeight: loadable,
+      displayPerSideWeight: 0,
+      displayPerSide: [],
+      displaySleeveDisks: [],
+      isBarOnly: targetQuarter > 0 && targetQuarter <= barQuarter,
+      isExact: targetQuarter === barQuarter,
+      remainderKg: fromUnitToKg(remainder, unit),
+      displayRemainder: remainder,
       hasChangesFromPrev: false,
     };
   }
 
-  const totalPlateQ = targetQ - barQ;
-  // Each pair adds 2 * plateQ; floor to per-side quarter units
-  const perSideTargetQ = Math.floor(totalPlateQ / 2);
-  const oddTotalRemainderQ = totalPlateQ - perSideTargetQ * 2;
+  const totalPlateQuarter = targetQuarter - barQuarter;
+  const perSideTargetQuarter = Math.floor(totalPlateQuarter / 2);
+  const oddTotalRemainderQuarter = totalPlateQuarter - perSideTargetQuarter * 2;
+  const solved = solvePerSide(perSideTargetQuarter, inventory);
+  const remainderQuarter = solved.remainderQuarter * 2 + oddTotalRemainderQuarter;
+  const loadable = barQuarter / 4 + solved.loadedQuarter / 2;
+  const previousCounts = new Map<number, number>();
 
-  const solved = solvePerSideQuarterUnits(perSideTargetQ, inventory);
-  const totalRemainderQ = solved.remainderQuarter * 2 + oddTotalRemainderQ;
-  const loadableQ = barQ + solved.loadedQuarter * 2;
-
-  // Compute previous set's per-side multiset for diff highlighting
-  const prevCounts = new Map<number, number>();
-  const prevW = options?.prevWeightKg;
-  const hasPrev = prevW !== null && prevW !== undefined && Number.isFinite(prevW) && prevW > 0;
-  if (hasPrev) {
-    const prevQ = toQuarterUnits(prevW);
-    if (prevQ > barQ) {
-      const prevSolved = solvePerSideQuarterUnits(Math.floor((prevQ - barQ) / 2), inventory);
-      for (const p of prevSolved.pieces) {
-        prevCounts.set(p.weightKg, p.count);
+  if (hasPrevious) {
+    const previousInUnit = fromKgToUnit(previousWeight, unit);
+    const previousQuarter = toQuarterUnits(previousInUnit);
+    if (previousQuarter > barQuarter) {
+      const previousSolved = solvePerSide(
+        Math.floor((previousQuarter - barQuarter) / 2),
+        inventory
+      );
+      for (const piece of previousSolved.pieces) {
+        previousCounts.set(piece.weight, piece.count);
       }
     }
   }
 
-  const sleeveDisks: PlateSlot[] = [];
   let hasChangesFromPrev = false;
-
+  const displaySleeveDisks: DisplayPlateSlot[] = [];
   for (const piece of solved.pieces) {
-    const prevCount = prevCounts.get(piece.weightKg) ?? 0;
-    for (let i = 0; i < piece.count; i += 1) {
-      const isChanged = hasPrev && i >= prevCount;
-      if (isChanged) hasChangesFromPrev = true;
-      sleeveDisks.push({
-        weightKg: piece.weightKg,
-        isChanged,
-      });
+    const previousCount = previousCounts.get(piece.weight) ?? 0;
+    for (let index = 0; index < piece.count; index += 1) {
+      const isChanged = hasPrevious && index >= previousCount;
+      hasChangesFromPrev ||= isChanged;
+      displaySleeveDisks.push({ weight: piece.weight, isChanged });
     }
   }
 
+  const displayRemainder = remainderQuarter / 4;
+  const perSide = solved.pieces.map((piece) => ({
+    weightKg: fromUnitToKg(piece.weight, unit),
+    count: piece.count,
+  }));
+  const sleeveDisks = displaySleeveDisks.map((disk) => ({
+    weightKg: fromUnitToKg(disk.weight, unit),
+    isChanged: disk.isChanged,
+  }));
+
   return {
-    barWeightKg,
-    targetWeightKg: safeTarget,
-    loadableWeightKg: loadableQ / 4,
-    perSideWeightKg: solved.loadedQuarter / 4,
-    perSide: solved.pieces,
+    unit,
+    barWeightKg: fromUnitToKg(displayBarWeight, unit),
+    targetWeightKg: safeTargetKg,
+    loadableWeightKg: fromUnitToKg(loadable, unit),
+    perSideWeightKg: fromUnitToKg(solved.loadedQuarter / 4, unit),
+    perSide,
     sleeveDisks,
+    displayBarWeight,
+    displayTargetWeight,
+    displayLoadableWeight: loadable,
+    displayPerSideWeight: solved.loadedQuarter / 4,
+    displayPerSide: solved.pieces,
+    displaySleeveDisks,
     isBarOnly: solved.pieces.length === 0,
-    isExact: totalRemainderQ === 0,
-    remainderKg: totalRemainderQ / 4,
+    isExact: remainderQuarter === 0,
+    remainderKg: fromUnitToKg(displayRemainder, unit),
+    displayRemainder,
     hasChangesFromPrev,
   };
 }
 
-/**
- * Determines whether an exercise uses a plate-loaded barbell sleeve (shows the Live Plate Strip).
- * Machines, cables, dumbbells, kettlebells, bands, and bodyweight movements return `false`.
- */
 export function isBarbellExercise(
   equipment?: EquipmentType | string,
   name?: string
@@ -192,14 +253,14 @@ export function isBarbellExercise(
   return lower.includes('barbell') || lower.includes('ez-bar') || lower.includes('ez bar');
 }
 
-/**
- * Returns proportional visual disk height (0.45..1.0) for end-on sleeve rendering.
- */
-export function getPlateHeightRatio(plateKg: number): number {
-  if (plateKg >= 20) return 1.0;
-  if (plateKg >= 15) return 0.9;
-  if (plateKg >= 10) return 0.78;
-  if (plateKg >= 5) return 0.64;
-  if (plateKg >= 2.5) return 0.54;
+export function getPlateHeightRatio(plateWeight: number, unit: WeightUnit = 'kg'): number {
+  const thresholds = unit === 'lb'
+    ? [45, 35, 25, 10, 5, 2.5]
+    : [20, 15, 10, 5, 2.5, 0];
+  if (plateWeight >= thresholds[0]!) return 1;
+  if (plateWeight >= thresholds[1]!) return 0.9;
+  if (plateWeight >= thresholds[2]!) return 0.78;
+  if (plateWeight >= thresholds[3]!) return 0.64;
+  if (plateWeight >= thresholds[4]!) return 0.54;
   return 0.45;
 }

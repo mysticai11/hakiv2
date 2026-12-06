@@ -26,9 +26,9 @@ import {
   unitToKg,
 } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
-import type { MeasurementEntry } from '../../src/domain/types';
+import type { MeasurementEntry, WeightEntry, WeightGoal } from '../../src/domain/types';
 import { snapVernierValue } from '../../src/domain/vernier';
-import { WeeklyVolumeChart, type ChartDataPoint } from '../../src/graphics/charts/WeeklyVolumeChart';
+import Svg, { Line, Path, Rect } from 'react-native-svg';
 import { haptics } from '../../src/native/haptics';
 import type { BodySubTab, RootStackParamList } from '../../src/navigation/types';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -43,6 +43,7 @@ import {
 import { CustomKeypad } from '../../src/ui/keypad/CustomKeypad';
 import type { KeypadDraftState } from '../../src/ui/keypad/keypadLogic';
 import { Button } from '../../src/ui/primitives/Button';
+import { ChartLowData } from '../../src/ui/primitives/ChartLowData';
 import { ForgedSurface } from '../../src/ui/primitives/ForgedSurface';
 import { SegmentedControl } from '../../src/ui/primitives/SegmentedControl';
 import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
@@ -75,6 +76,176 @@ export const MEASUREMENT_SITES: readonly SiteSpec[] = [
 ];
 
 type DateChipMode = 'today' | 'yesterday' | 'pick';
+
+interface WeightProjectionChartProps {
+  readonly weights: readonly WeightEntry[];
+  readonly goal: WeightGoal | null;
+  readonly weeklyRateKg: number | null;
+  readonly unit: 'kg' | 'lb';
+}
+
+function WeightProjectionChart({
+  weights,
+  goal,
+  weeklyRateKg,
+  unit,
+}: WeightProjectionChartProps): React.JSX.Element {
+  const tokens = useTheme();
+  const series = useMemo(() => computeSmoothedWeightSeries(weights), [weights]);
+  const latest = series[series.length - 1];
+  const canProject =
+    Boolean(goal && latest && weeklyRateKg !== null && Math.abs(weeklyRateKg) >= 0.05) &&
+    Boolean(goal && weeklyRateKg && (goal.targetWeightKg - (latest?.smoothedKg ?? 0)) * weeklyRateKg > 0);
+  const arrivalDays =
+    canProject && goal && latest && weeklyRateKg
+      ? Math.abs((goal.targetWeightKg - latest.smoothedKg) / weeklyRateKg) * 7
+      : null;
+  const values = [
+    ...series.flatMap((point) => [point.rawKg, point.smoothedKg]),
+    ...(goal ? [goal.targetWeightKg] : []),
+  ];
+  const minValue = values.length > 0 ? Math.min(...values) : 0;
+  const maxValue = values.length > 0 ? Math.max(...values) : 1;
+  const padding = Math.max(0.5, (maxValue - minValue) * 0.16);
+  const low = minValue - padding;
+  const high = maxValue + padding;
+  const left = 32;
+  const right = 294;
+  const top = 18;
+  const bottom = 138;
+  const yFor = (value: number): number =>
+    bottom - ((value - low) / (high - low || 1)) * (bottom - top);
+  const xForIndex = (index: number): number =>
+    series.length <= 1
+      ? left
+      : left + (index / (series.length - 1)) * 174;
+  const trendPath = series
+    .map((point, index) => `${index === 0 ? 'M' : 'L'} ${xForIndex(index)} ${yFor(point.smoothedKg)}`)
+    .join(' ');
+  const finalX = series.length > 0 ? xForIndex(series.length - 1) : left;
+  const finalY = latest ? yFor(latest.smoothedKg) : bottom;
+  const projectionX = (days: number): number =>
+    finalX + (Math.min(365, days) / 365) * (right - finalX);
+  const windowRadius = arrivalDays === null ? 0 : Math.max(7, arrivalDays * 0.2);
+  const windowStartX =
+    arrivalDays === null ? 0 : projectionX(Math.max(0, arrivalDays - windowRadius));
+  const windowEndX =
+    arrivalDays === null ? 0 : projectionX(Math.min(365, arrivalDays + windowRadius));
+  const goalY = goal ? yFor(goal.targetWeightKg) : null;
+  const projectionPath =
+    goalY === null || arrivalDays === null
+      ? ''
+      : `M ${finalX} ${finalY} L ${projectionX(arrivalDays)} ${goalY}`;
+
+  return (
+    <View style={styles.projectionCard}>
+      <View style={styles.projectionHeader}>
+        <Text
+          style={[
+            styles.projectionTitle,
+            { color: tokens.color.text.primary, fontFamily: tokens.typography.family.heading },
+          ]}
+        >
+          Bodyweight goal projection
+        </Text>
+        <Text
+          style={[
+            styles.projectionSubtitle,
+            { color: tokens.color.text.muted, fontFamily: tokens.typography.family.mono },
+          ]}
+        >
+          {goal ? formatBodyweight(goal.targetWeightKg, unit) : 'Trend'}
+        </Text>
+      </View>
+      <ChartLowData
+        title="EWMA TREND"
+        currentCount={series.length}
+        minRequired={2}
+        unitHint={unit.toUpperCase()}
+        readoutValue={latest ? formatBodyweight(latest.smoothedKg, unit) : EMPTY_METRIC}
+      >
+        <Svg width="100%" height={164} viewBox="0 0 320 164" accessibilityLabel="Smoothed bodyweight and goal projection chart">
+          {[0, 1, 2, 3].map((index) => {
+            const y = top + ((bottom - top) / 3) * index;
+            return (
+              <Line
+                key={`grid-${index}`}
+                x1={left}
+                y1={y}
+                x2={right}
+                y2={y}
+                stroke={tokens.color.chart.gridLine}
+                strokeDasharray="2 4"
+                strokeWidth={1}
+              />
+            );
+          })}
+          {arrivalDays !== null && (
+            <Rect
+              x={windowStartX}
+              y={top}
+              width={Math.max(1, windowEndX - windowStartX)}
+              height={bottom - top}
+              fill={tokens.color.accent.emberTint}
+            />
+          )}
+          {goalY !== null && (
+            <Line
+              x1={left}
+              y1={goalY}
+              x2={right}
+              y2={goalY}
+              stroke={tokens.color.accent.ember}
+              strokeDasharray="5 4"
+              strokeWidth={1.5}
+            />
+          )}
+          {trendPath.length > 0 && (
+            <Path
+              d={trendPath}
+              fill="none"
+              stroke={tokens.color.chart.linePrimary}
+              strokeWidth={2.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+          {arrivalDays !== null && projectionPath.length > 0 && (
+            <Path
+              d={projectionPath}
+              fill="none"
+              stroke={tokens.color.accent.ember}
+              strokeDasharray="4 4"
+              strokeWidth={1.5}
+            />
+          )}
+          {series.map((point, index) => {
+            const x = xForIndex(index);
+            const y = yFor(point.rawKg);
+            return (
+              <Path
+              key={point.dateKey}
+                d={`M ${x - 3} ${y - 3} L ${x + 3} ${y + 3} M ${x + 3} ${y - 3} L ${x - 3} ${y + 3}`}
+                fill="none"
+                stroke={tokens.color.text.secondary}
+                strokeWidth={1.5}
+            />
+            );
+          })}
+        </Svg>
+      </ChartLowData>
+      <Text style={[styles.projectionNote, { color: tokens.color.text.secondary }]}>
+        {series.length < 2
+          ? 'Add one more weigh-in to reveal your trend.'
+          : goal && arrivalDays !== null
+            ? 'A window, not a date.'
+            : goal
+              ? 'Projection needs a consistent trend toward your target.'
+              : 'Set a bodyweight goal to see a realistic arrival window.'}
+      </Text>
+    </View>
+  );
+}
 
 /**
  * Pure Body Screen (2026 Hardware-Instrument Edition):
@@ -149,14 +320,6 @@ export function BodyScreen(): React.JSX.Element {
   useEffect(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [subTab]);
-
-  const weightChartPoints = useMemo<ChartDataPoint[]>(() => {
-    return computeSmoothedWeightSeries(weights).map((pt) => ({
-      id: pt.dateKey,
-      dateKey: pt.dateKey,
-      value: pt.smoothedKg,
-    }));
-  }, [weights]);
 
   const openWeighInSheet = (): void => {
     haptics.lightTick();
@@ -513,6 +676,7 @@ export function BodyScreen(): React.JSX.Element {
         style={styles.flexOne}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
       >
         {/* WEIGHT SUB-TAB */}
         {subTab === 'weight' && (
@@ -574,12 +738,11 @@ export function BodyScreen(): React.JSX.Element {
               </View>
             </ForgedSurface>
 
-            <WeeklyVolumeChart
-              title="Smoothed bodyweight trend"
-              points={weightChartPoints}
+            <WeightProjectionChart
+              weights={weights}
+              goal={profile?.weightGoal ?? null}
+              weeklyRateKg={weightProgress.weeklyDeltaKg}
               unit={unit}
-              minRequired={2}
-              valueFormatter={(kg) => formatBodyweight(kg, unit)}
             />
 
             {lastDeletedWeight && (
@@ -1678,5 +1841,26 @@ const styles = StyleSheet.create({
   emberSaveText: {
     fontSize: 15,
     letterSpacing: 0.2,
+  },
+  projectionCard: {
+    gap: 8,
+  },
+  projectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  projectionTitle: {
+    fontSize: 15,
+    letterSpacing: -0.2,
+  },
+  projectionSubtitle: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  projectionNote: {
+    fontSize: 11,
+    lineHeight: 15,
   },
 });

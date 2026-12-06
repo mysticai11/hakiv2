@@ -5,8 +5,11 @@ import {
   computeSystemicFatigueReport,
   computeWeightedWeeklyVolume,
   FATIGUE_REGION_IDS,
+  getSystemicReadiness,
   getVolumeLandmarksForPreset,
+  getWeeklyMuscleTargets,
 } from '../../src/domain/fatigue';
+import { CANONICAL_MUSCLE_ORDER } from '../../src/domain/exercises/catalog';
 import type { WorkoutRecord, WorkoutSet } from '../../src/domain/types';
 
 function makeWorkingSets(
@@ -37,6 +40,55 @@ describe('HAKI Volume Landmarks, 14-Region Recovery & Systemic Fatigue Engine', 
     expect(classifyVolumeLandmark(12, mid.chest)).toBe('optimal');
     expect(classifyVolumeLandmark(19, mid.chest)).toBe('near_mrv');
     expect(classifyVolumeLandmark(22, mid.chest)).toBe('over_mrv');
+  });
+
+  it('uses one deterministic 14-region readiness percentage and status for all consumers', () => {
+    const nowMs = Date.parse('2026-04-12T18:00:00Z');
+    const workouts: WorkoutRecord[] = [{
+      id: 'readiness',
+      name: 'Push',
+      dateKey: '2026-04-12',
+      durationMinutes: 45,
+      endTime: new Date(nowMs - 2 * 3_600_000).toISOString(),
+      exercises: [{
+        id: 'bench',
+        exerciseId: 'bench_press',
+        name: 'Barbell Bench Press',
+        primaryMuscle: 'chest',
+        secondaryMuscle: 'triceps',
+        sets: makeWorkingSets(5, { rir: 1 }),
+      }],
+    }];
+
+    const first = getSystemicReadiness(workouts, nowMs, 'intermediate');
+    const second = getSystemicReadiness(workouts, nowMs, 'intermediate');
+    const report = computeSystemicFatigueReport({
+      workouts,
+      anchorDateKey: '2026-04-12',
+      nowMs,
+      preset: 'intermediate',
+    });
+
+    expect(first).toMatchObject({
+      percentage: second.percentage,
+      status: second.status,
+    });
+    expect(first.percentage).toBe(report.overallReadinessPct);
+    expect(first.status).toBe(
+      first.percentage < 40 ? 'recover' : first.percentage < 80 ? 'steady' : 'push'
+    );
+  });
+
+  it('returns a positive planned or calibrated weekly set target for every canonical muscle', () => {
+    const targets = getWeeklyMuscleTargets({ chest: 7, back: 0 }, 'intermediate');
+    const landmarks = getVolumeLandmarksForPreset('intermediate');
+
+    expect(Object.keys(targets)).toHaveLength(CANONICAL_MUSCLE_ORDER.length);
+    for (const muscle of CANONICAL_MUSCLE_ORDER) {
+      expect(targets[muscle]).toBeGreaterThan(0);
+    }
+    expect(targets.chest).toBe(7);
+    expect(targets.back).toBe(landmarks.back.mav);
   });
 
   it('computes weighted 7-day volume (1.0 primary + 0.5 secondary) and excludes warm-up sets', () => {

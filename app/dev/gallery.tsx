@@ -51,7 +51,11 @@ export function ComponentGalleryScreen({
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: tokens.color.bg.canvas }]}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
+      >
         <View style={styles.headerRow}>
           <Text style={[styles.h1, { color: tokens.color.text.primary }]}>
             Component Gallery
@@ -65,8 +69,8 @@ export function ComponentGalleryScreen({
           </Text>
           <SegmentedControl
             options={[
-              { value: 'dark', label: 'Obsidian Dark' },
-              { value: 'light', label: 'Editorial Light' },
+              { value: 'dark', label: 'Dark' },
+              { value: 'light', label: 'Light' },
             ]}
             value={theme}
             onChange={(next) => setTheme(next)}

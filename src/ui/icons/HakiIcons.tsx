@@ -81,6 +81,38 @@ export function HistoryIcon({
   );
 }
 
+export function KeypadIcon({
+  size = DEFAULT_SIZE,
+  color,
+  strokeWidth = DEFAULT_STROKE,
+}: HakiIconProps): React.JSX.Element {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x="4"
+        y="2.75"
+        width="16"
+        height="18.5"
+        rx="2.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+      />
+      {[0, 1, 2].map((row) =>
+        [0, 1, 2].map((col) => (
+          <Circle
+            key={`${row}-${col}`}
+            cx={8 + col * 4}
+            cy={8 + row * 4}
+            r="0.8"
+            fill={color}
+          />
+        ))
+      )}
+      <Line x1="8" y1="17.5" x2="16" y2="17.5" stroke={color} strokeWidth={strokeWidth} />
+    </Svg>
+  );
+}
+
 /** Settings — precision milled instrument dial with 6 cardinal teeth. */
 export function SettingsIcon({
   size = DEFAULT_SIZE,

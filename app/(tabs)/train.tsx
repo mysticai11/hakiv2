@@ -89,6 +89,7 @@ export function TrainScreen(): React.JSX.Element {
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
         >
           {/* Screen Header */}
           <View style={styles.headerBlock}>
@@ -176,7 +177,8 @@ export function TrainScreen(): React.JSX.Element {
                   styles.microCaps,
                   {
                     color: tokens.color.text.muted,
-                    fontFamily: tokens.typography.family.heading,
+                    fontFamily: tokens.typography.family.mono,
+                    fontWeight: tokens.typography.weight.regular,
                   },
                 ]}
               >
@@ -195,6 +197,15 @@ export function TrainScreen(): React.JSX.Element {
               </Text>
             </View>
 
+            <View
+              style={[
+                styles.groupCard,
+                {
+                  backgroundColor: tokens.color.bg.surface1,
+                  borderColor: tokens.color.border.hairline,
+                },
+              ]}
+            >
             {days.map((day, idx) => {
               const isActiveMatch =
                 Boolean(activeSession) &&
@@ -297,6 +308,7 @@ export function TrainScreen(): React.JSX.Element {
                 </Pressable>
               );
             })}
+            </View>
           </View>
 
           {/* Borderless Full-Width 52dp Utility List (Zero Truncated Pills) */}
@@ -306,14 +318,23 @@ export function TrainScreen(): React.JSX.Element {
                 styles.microCaps,
                 {
                   color: tokens.color.text.muted,
-                  fontFamily: tokens.typography.family.heading,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             >
               TRAINING TOOLS
             </Text>
 
-            <View>
+            <View
+              style={[
+                styles.groupCard,
+                {
+                  backgroundColor: tokens.color.bg.surface1,
+                  borderColor: tokens.color.border.hairline,
+                },
+              ]}
+            >
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Weekly Split"
@@ -444,7 +465,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 40,
     gap: 28,
@@ -453,7 +474,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   microCaps: {
-    fontSize: 11,
+    fontSize: 10.5,
     lineHeight: 14,
     letterSpacing: 0.9,
     includeFontPadding: false,
@@ -477,6 +498,12 @@ const styles = StyleSheet.create({
   },
   sectionBlock: {
     gap: 10,
+  },
+  groupCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    overflow: 'hidden',
   },
   sectionHeader: {
     flexDirection: 'row',

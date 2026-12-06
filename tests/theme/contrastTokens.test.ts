@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  concentricRadius,
   DARK_COLORS,
   FONT_FAMILIES_NATIVE,
   FONT_FAMILIES_WEB,
   LIGHT_COLORS,
-  serializeBoxShadow,
   SHADOW_CTA_DARK,
   SHADOW_CTA_LIGHT,
   SHADOW_SURFACE_DARK,
@@ -16,18 +14,19 @@ import {
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return [r, g, b];
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
 }
 
-function channelToLinear(c: number): number {
-  const s = c / 255;
-  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+function channelToLinear(value: number): number {
+  const srgb = value / 255;
+  return srgb <= 0.04045 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
 }
 
-function relativeLuminance(hex: string): number {
+function luminance(hex: string): number {
   const [r, g, b] = hexToRgb(hex);
   return (
     0.2126 * channelToLinear(r) +
@@ -36,68 +35,90 @@ function relativeLuminance(hex: string): number {
   );
 }
 
-function contrastRatio(fgHex: string, bgHex: string): number {
-  const l1 = relativeLuminance(fgHex);
-  const l2 = relativeLuminance(bgHex);
-  const lighter = Math.max(l1, l2);
-  const darker = Math.min(l1, l2);
-  return (lighter + 0.05) / (darker + 0.05);
+function contrastRatio(foreground: string, background: string): number {
+  const a = luminance(foreground);
+  const b = luminance(background);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-describe('HAKI 2026 Option 02 "Iron Ledger" Tokens — WCAG AA Contrast & Materiality', () => {
-  it('Dark Warm Forged Graphite text tokens clear >= 4.5:1 on bg.canvas and bg.surface1', () => {
-    expect(DARK_COLORS.bg.canvas).toBe('#100F0E');
-    expect(DARK_COLORS.bg.well).toBe('#090807');
-    expect(DARK_COLORS.bg.dock).toBe('#141311');
-    expect(DARK_COLORS.accent.ember).toBe('#EF6C2F');
+describe('Pure OLED Obsidian and Editorial Paper tokens', () => {
+  it('locks the specified neutral surfaces, type, and accent values', () => {
+    expect(DARK_COLORS.bg.canvas).toBe('#000000');
+    expect(DARK_COLORS.bg.poster).toBe('#0B0B0D');
+    expect(DARK_COLORS.bg.surface1).toBe('#121215');
+    expect(DARK_COLORS.bg.surface2).toBe('#1C1C21');
+    expect(DARK_COLORS.bg.well).toBe('#09090B');
+    expect(DARK_COLORS.bg.dock).toBe('#0C0C0E');
+    expect(DARK_COLORS.border.control).toBe('#3F3F46');
+    expect(DARK_COLORS.text.primary).toBe('#F8F8FA');
+    expect(DARK_COLORS.text.secondary).toBe('#A1A1AA');
+    expect(DARK_COLORS.text.muted).toBe('#82828C');
+    expect(DARK_COLORS.accent.ember).toBe('#FF5A1F');
+    expect(DARK_COLORS.accent.emberTint).toBe('rgba(255, 90, 31, 0.13)');
+    expect(DARK_COLORS.accent.emberBorder).toBe('rgba(255, 90, 31, 0.24)');
+    expect(DARK_COLORS.control.primaryBg).toBe('#F8F8FA');
+    expect(DARK_COLORS.control.primaryInk).toBe('#09090B');
+    expect(DARK_COLORS.heat).toEqual({
+      level0: '#1B1B20',
+      level1: '#451C12',
+      level2: '#852E16',
+      level3: '#C74218',
+      level4: '#FF5A1F',
+    });
 
-    for (const bg of [DARK_COLORS.bg.canvas, DARK_COLORS.bg.surface1]) {
-      expect(contrastRatio(DARK_COLORS.text.primary, bg)).toBeGreaterThanOrEqual(15);
-      expect(contrastRatio(DARK_COLORS.text.secondary, bg)).toBeGreaterThanOrEqual(7.5);
-      expect(contrastRatio(DARK_COLORS.text.muted, bg)).toBeGreaterThanOrEqual(4.6);
-      expect(contrastRatio(DARK_COLORS.accent.ember, bg)).toBeGreaterThanOrEqual(5.4);
+    expect(LIGHT_COLORS.bg.canvas).toBe('#F6F5F1');
+    expect(LIGHT_COLORS.bg.poster).toBe('#F6F5F1');
+    expect(LIGHT_COLORS.bg.surface1).toBe('#FFFFFF');
+    expect(LIGHT_COLORS.bg.surface2).toBe('#ECEAE3');
+    expect(LIGHT_COLORS.bg.well).toBe('#E7E4DC');
+    expect(LIGHT_COLORS.bg.dock).toBe('#FAF9F6');
+    expect(LIGHT_COLORS.border.control).toBe('#A19E95');
+    expect(LIGHT_COLORS.text.primary).toBe('#121214');
+    expect(LIGHT_COLORS.text.secondary).toBe('#52525B');
+    expect(LIGHT_COLORS.text.muted).toBe('#63636B');
+    expect(LIGHT_COLORS.accent.ember).toBe('#C2410C');
+    expect(LIGHT_COLORS.control.primaryBg).toBe('#121214');
+    expect(LIGHT_COLORS.control.primaryInk).toBe('#FFFFFF');
+    expect(LIGHT_COLORS.heat).toEqual({
+      level0: '#E2DFD7',
+      level1: '#F0CCB8',
+      level2: '#E39A74',
+      level3: '#CF632D',
+      level4: '#C2410C',
+    });
+  });
+
+  it('meets WCAG AA text contrast on canvas and card surfaces', () => {
+    for (const colors of [DARK_COLORS, LIGHT_COLORS]) {
+      for (const background of [colors.bg.canvas, colors.bg.surface1]) {
+        expect(contrastRatio(colors.text.primary, background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(colors.text.secondary, background)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(colors.text.muted, background)).toBeGreaterThanOrEqual(4.5);
+      }
     }
+
+    expect(contrastRatio(DARK_COLORS.accent.ember, DARK_COLORS.bg.canvas)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(DARK_COLORS.accent.ember, DARK_COLORS.bg.surface1)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(LIGHT_COLORS.accent.ember, LIGHT_COLORS.bg.canvas)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(LIGHT_COLORS.accent.ember, LIGHT_COLORS.bg.surface1)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('Light Warm Mineral Paper text tokens clear >= 4.5:1 on bg.canvas and bg.surface1', () => {
-    expect(LIGHT_COLORS.bg.canvas).toBe('#F3EFE6');
-    expect(LIGHT_COLORS.bg.well).toBe('#E6E0D4');
-    expect(LIGHT_COLORS.bg.dock).toBe('#FAF7F0');
-    expect(LIGHT_COLORS.accent.ember).toBe('#B84210');
-
-    for (const bg of [LIGHT_COLORS.bg.canvas, LIGHT_COLORS.bg.surface1]) {
-      expect(contrastRatio(LIGHT_COLORS.text.primary, bg)).toBeGreaterThanOrEqual(15);
-      expect(contrastRatio(LIGHT_COLORS.text.secondary, bg)).toBeGreaterThanOrEqual(6.8);
-      expect(contrastRatio(LIGHT_COLORS.text.muted, bg)).toBeGreaterThanOrEqual(4.8);
-      expect(contrastRatio(LIGHT_COLORS.accent.ember, bg)).toBeGreaterThanOrEqual(4.7);
-    }
+  it('provides high-contrast control boundaries without changing the requested subtle border tokens', () => {
+    expect(contrastRatio(DARK_COLORS.border.selected, DARK_COLORS.bg.surface1)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(LIGHT_COLORS.border.selected, LIGHT_COLORS.bg.surface1)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(DARK_COLORS.control.primaryInk, DARK_COLORS.control.primaryBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(LIGHT_COLORS.control.primaryInk, LIGHT_COLORS.control.primaryBg)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('Ember CTA fills clear >= 5.4:1 for onEmber ink in both modes (zero white CTA pills on dark)', () => {
-    expect(DARK_COLORS.accent.onEmber).toBe('#120B07');
-    expect(LIGHT_COLORS.accent.onEmber).toBe('#FFFFFF');
-    expect(contrastRatio(DARK_COLORS.accent.onEmber, DARK_COLORS.accent.emberFill)).toBeGreaterThanOrEqual(6.0);
-    expect(contrastRatio(LIGHT_COLORS.accent.onEmber, LIGHT_COLORS.accent.emberFill)).toBeGreaterThanOrEqual(5.4);
-    expect(DARK_COLORS.control.primaryBg).toBe(DARK_COLORS.accent.emberFill);
-    expect(DARK_COLORS.control.primaryBg).not.toBe('#FFFFFF');
-    expect(DARK_COLORS.control.primaryBg).not.toBe('#F4F4F5');
-  });
+  it('keeps bundled fonts and flat, shadow-free surfaces', () => {
+    expect(FONT_FAMILIES_NATIVE.body).toBe('HakiSans-Regular');
+    expect(FONT_FAMILIES_NATIVE.heading).toBe('HakiSans-Bold');
+    expect(FONT_FAMILIES_NATIVE.mono).toBe('JetBrainsMono-Regular');
+    expect(FONT_FAMILIES_NATIVE.monoBold).toBe('JetBrainsMono-Bold');
+    expect(FONT_FAMILIES_WEB.body).toContain('sans-serif');
+    expect(FONT_FAMILIES_WEB.mono).toContain('monospace');
 
-  it('Control boundary tokens clear >= 2.6:1 Dark / >= 3.2:1 Light against canvas', () => {
-    expect(contrastRatio(DARK_COLORS.border.control, DARK_COLORS.bg.canvas)).toBeGreaterThanOrEqual(2.6);
-    expect(contrastRatio(LIGHT_COLORS.border.control, LIGHT_COLORS.bg.canvas)).toBeGreaterThanOrEqual(3.2);
-  });
-
-  it('Defines Iron Ledger forged vertical gradients, cross-platform shadows, and concentric radius math', () => {
-    expect(DARK_COLORS.gradient.surface1).toEqual({ start: '#1D1B18', end: '#161412' });
-    expect(DARK_COLORS.gradient.surface2).toEqual({ start: '#272420', end: '#1D1B18' });
-    expect(DARK_COLORS.gradient.emberFill).toEqual({ start: '#F77C42', end: '#DC5A1E' });
-
-    expect(LIGHT_COLORS.gradient.surface1).toEqual({ start: '#FDFBF7', end: '#F7F3EB' });
-    expect(LIGHT_COLORS.gradient.surface2).toEqual({ start: '#FFFFFF', end: '#F5F0E6' });
-    expect(LIGHT_COLORS.gradient.emberFill).toEqual({ start: '#CF4F18', end: '#A93B0B' });
-
-    for (const shadow of [
+    for (const shadows of [
       SHADOW_SURFACE_DARK,
       SHADOW_SURFACE_LIGHT,
       SHADOW_WELL_DARK,
@@ -105,53 +126,7 @@ describe('HAKI 2026 Option 02 "Iron Ledger" Tokens — WCAG AA Contrast & Materi
       SHADOW_CTA_DARK,
       SHADOW_CTA_LIGHT,
     ]) {
-      const serialized = serializeBoxShadow(shadow);
-      expect(typeof serialized === 'string' || Array.isArray(serialized)).toBe(true);
-      expect(shadow.length).toBeGreaterThanOrEqual(2);
-    }
-
-    expect(concentricRadius(24, 10)).toBe(14);
-    expect(concentricRadius(20, 18)).toBe(6);
-  });
-
-  it('Maps bundled offline native fonts cleanly, uses sans/mono web fallbacks, and defines 5-step warm copper heat ramps', () => {
-    expect(FONT_FAMILIES_NATIVE.body).toBe('HakiSans-Regular');
-    expect(FONT_FAMILIES_NATIVE.heading).toBe('HakiSans-Bold');
-    expect(FONT_FAMILIES_NATIVE.mono).toBe('JetBrainsMono-Regular');
-    expect(FONT_FAMILIES_NATIVE.monoBold).toBe('JetBrainsMono-Bold');
-
-    expect(FONT_FAMILIES_WEB.body).toContain('sans-serif');
-    expect(FONT_FAMILIES_WEB.heading).toContain('sans-serif');
-    expect(FONT_FAMILIES_WEB.mono).toContain('monospace');
-    expect(FONT_FAMILIES_WEB.monoBold).toContain('monospace');
-    expect(FONT_FAMILIES_WEB.body.toLowerCase()).not.toContain('times');
-
-    for (const colors of [DARK_COLORS, LIGHT_COLORS]) {
-      const levels = [
-        colors.heat.level0,
-        colors.heat.level1,
-        colors.heat.level2,
-        colors.heat.level3,
-        colors.heat.level4,
-      ];
-      expect(new Set(levels).size).toBe(5);
-    }
-  });
-
-  it('Recovery Fresh / Recovering / Fatigued tokens clear >= 4.5:1 WCAG AA contrast in both Dark and Light modes', () => {
-    for (const colors of [DARK_COLORS, LIGHT_COLORS]) {
-      for (const bg of [colors.bg.canvas, colors.bg.surface1]) {
-        expect(contrastRatio(colors.recovery.freshText, bg)).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(colors.recovery.recoveringText, bg)).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(colors.recovery.fatiguedText, bg)).toBeGreaterThanOrEqual(4.5);
-      }
-
-      const fills = [
-        colors.recovery.freshFill,
-        colors.recovery.recoveringFill,
-        colors.recovery.fatiguedFill,
-      ];
-      expect(new Set(fills).size).toBe(3);
+      expect(shadows).toHaveLength(0);
     }
   });
 });

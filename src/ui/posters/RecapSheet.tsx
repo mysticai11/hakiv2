@@ -24,7 +24,7 @@ export interface RecapSheetProps {
 
 /**
  * Borderless 2026 Weekly & Monthly Recap Poster Sheet:
- * - Supports Dark Obsidian / Light Ceramic Stone poster export toggle.
+ * - Supports Dark / Light poster export toggle.
  * - Exports 1080×1350 Skia PNG with bundled `.ttf` fonts.
  */
 export function RecapSheet({
@@ -114,8 +114,8 @@ export function RecapSheet({
                 backgroundColor: exporting
                   ? tokens.color.bg.surface2
                   : pressed
-                    ? tokens.color.accent.ember
-                    : tokens.color.accent.emberFill,
+                    ? tokens.color.bg.surface2
+                    : tokens.color.control.primaryBg,
                 borderRadius: tokens.radius.md,
                 boxShadow: tokens.shadow.surface,
               },
@@ -123,13 +123,13 @@ export function RecapSheet({
           >
             <ShareIcon
               size={16}
-              color={exporting ? tokens.color.text.muted : tokens.color.accent.onEmber}
+              color={exporting ? tokens.color.text.muted : tokens.color.control.primaryInk}
             />
             <Text
               style={[
                 styles.sharePrimaryText,
                 {
-                  color: exporting ? tokens.color.text.muted : tokens.color.accent.onEmber,
+                  color: exporting ? tokens.color.text.muted : tokens.color.control.primaryInk,
                   fontFamily: tokens.typography.family.heading,
                   fontWeight: tokens.typography.weight.bold,
                 },
@@ -149,6 +149,8 @@ export function RecapSheet({
               {
                 backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
                 borderRadius: tokens.radius.md,
+                borderColor: tokens.color.border.hairline,
+                borderWidth: 1,
               },
             ]}
           >
@@ -169,33 +171,27 @@ export function RecapSheet({
       }
     >
       <View style={styles.stack}>
-        <View style={styles.switchersRow}>
-          <View style={styles.flexTwo}>
-            <SegmentedControl<'weekly' | 'monthly'>
-              compact
-              value={kind}
-              onChange={(v) => {
-                setKind(v);
-                setToastMsg(null);
-              }}
-              options={[
-                { value: 'weekly', label: 'This week' },
-                { value: 'monthly', label: 'This month' },
-              ]}
-            />
-          </View>
-          <View style={styles.flexOne}>
-            <SegmentedControl<ThemeMode>
-              compact
-              value={posterTheme}
-              onChange={setPosterTheme}
-              options={[
-                { value: 'dark', label: 'Dark' },
-                { value: 'light', label: 'Stone' },
-              ]}
-            />
-          </View>
-        </View>
+        <SegmentedControl<'weekly' | 'monthly'>
+          compact
+          value={kind}
+          onChange={(v) => {
+            setKind(v);
+            setToastMsg(null);
+          }}
+          options={[
+            { value: 'weekly', label: 'This week' },
+            { value: 'monthly', label: 'This month' },
+          ]}
+        />
+        <SegmentedControl<ThemeMode>
+          compact
+          value={posterTheme}
+          onChange={setPosterTheme}
+          options={[
+            { value: 'dark', label: 'Dark' },
+            { value: 'light', label: 'Light' },
+          ]}
+        />
 
         {/* Borderless Swiss Preview Sheet */}
         <View
@@ -474,16 +470,6 @@ export function RecapSheet({
 const styles = StyleSheet.create({
   stack: {
     gap: 12,
-  },
-  switchersRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  flexTwo: {
-    flex: 2,
-  },
-  flexOne: {
-    flex: 1,
   },
   exportRow: {
     flexDirection: 'row',
