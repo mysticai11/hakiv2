@@ -168,6 +168,14 @@ export function formatSessionCount(count: number): string {
   return n === 1 ? '1 session' : `${n} sessions`;
 }
 
+export function formatWeeklyFrequency(sessionsPerWeek: number): string {
+  if (!Number.isFinite(sessionsPerWeek) || sessionsPerWeek <= 0) {
+    return '0.0/wk';
+  }
+  const rounded = Math.round(sessionsPerWeek * 10) / 10;
+  return `${rounded.toFixed(1)}/wk`;
+}
+
 export function formatSetSummary(
   setRow: Pick<WorkoutSet, 'weightKg' | 'reps'>,
   isBodyweight: boolean,

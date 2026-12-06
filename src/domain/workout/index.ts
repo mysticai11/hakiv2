@@ -252,3 +252,139 @@ export function finalizeActiveSessionToWorkout(params: {
 
   return { workout, prCount };
 }
+
+export type PostSetAutoJumpDecision =
+  | {
+      readonly kind: 'next_set';
+      readonly exerciseIndex: number;
+      readonly setIndex: number;
+    }
+  | {
+      readonly kind: 'advance_exercise';
+      readonly completedExerciseIndex: number;
+      readonly nextExerciseIndex: number;
+    }
+  | {
+      readonly kind: 'workout_complete';
+      readonly completedExerciseIndex: number;
+    }
+  | {
+      readonly kind: 'none';
+    };
+
+/**
+ * Returns true when an exercise has at least one working set and every working set is completed.
+ */
+export function isExerciseFullyCompleted(exercise: WorkoutExercise): boolean {
+  const workingSets = exercise.sets.filter((s) => s.setType !== 'warmup');
+  if (workingSets.length === 0) return false;
+  return workingSets.every((s) => s.isCompleted);
+}
+
+/**
+ * Finds the next unlogged set in an exercise, prioritizing working sets after `afterSetIndex`,
+ * then wrapping to any earlier unlogged working set, then any unlogged warmup set.
+ */
+export function findNextUnloggedSetIndex(
+  exercise: WorkoutExercise,
+  afterSetIndex = -1
+): number | null {
+  for (let i = afterSetIndex + 1; i < exercise.sets.length; i += 1) {
+    const s = exercise.sets[i]!;
+    if (!s.isCompleted && s.setType !== 'warmup') return i;
+  }
+  for (let i = 0; i <= afterSetIndex && i < exercise.sets.length; i += 1) {
+    const s = exercise.sets[i]!;
+    if (!s.isCompleted && s.setType !== 'warmup') return i;
+  }
+  for (let i = afterSetIndex + 1; i < exercise.sets.length; i += 1) {
+    if (!exercise.sets[i]!.isCompleted) return i;
+  }
+  return null;
+}
+
+/**
+ * Finds the next incomplete exercise after `currentExerciseIndex` (wrapping around if needed).
+ */
+export function findNextIncompleteExerciseIndex(
+  exercises: readonly WorkoutExercise[],
+  currentExerciseIndex: number
+): number | null {
+  for (let i = currentExerciseIndex + 1; i < exercises.length; i += 1) {
+    if (!isExerciseFullyCompleted(exercises[i]!)) return i;
+  }
+  for (let i = 0; i < currentExerciseIndex; i += 1) {
+    if (!isExerciseFullyCompleted(exercises[i]!)) return i;
+  }
+  return null;
+}
+
+/**
+ * True when the session has exercises and every working set across every exercise is completed.
+ */
+export function areAllSessionWorkingSetsCompleted(
+  exercises: readonly WorkoutExercise[]
+): boolean {
+  if (exercises.length === 0) return false;
+  let totalWorking = 0;
+  for (const ex of exercises) {
+    for (const s of ex.sets) {
+      if (s.setType !== 'warmup') {
+        totalWorking += 1;
+        if (!s.isCompleted) return false;
+      }
+    }
+  }
+  return totalWorking > 0;
+}
+
+/**
+ * Deterministic post-set auto-jump decision after a set transitions from unlogged -> completed.
+ * Never re-collapses or auto-advances when the lifter is editing a previously completed exercise
+ * (`wasAlreadyCompletedBeforeLog === true`).
+ */
+export function computePostSetAutoJump(params: {
+  readonly exercises: readonly WorkoutExercise[];
+  readonly exerciseIndex: number;
+  readonly completedSetIndex: number;
+  readonly autoAdvanceEnabled: boolean;
+  readonly wasAlreadyCompletedBeforeLog?: boolean;
+}): PostSetAutoJumpDecision {
+  const {
+    exercises,
+    exerciseIndex,
+    completedSetIndex,
+    autoAdvanceEnabled,
+    wasAlreadyCompletedBeforeLog = false,
+  } = params;
+  const ex = exercises[exerciseIndex];
+  if (!ex) return { kind: 'none' };
+
+  const nextSetIndex = findNextUnloggedSetIndex(ex, completedSetIndex);
+  if (nextSetIndex !== null) {
+    return { kind: 'next_set', exerciseIndex, setIndex: nextSetIndex };
+  }
+
+  if (wasAlreadyCompletedBeforeLog) {
+    return { kind: 'none' };
+  }
+
+  if (areAllSessionWorkingSetsCompleted(exercises)) {
+    return { kind: 'workout_complete', completedExerciseIndex: exerciseIndex };
+  }
+
+  if (!autoAdvanceEnabled) {
+    return { kind: 'none' };
+  }
+
+  const nextExerciseIndex = findNextIncompleteExerciseIndex(exercises, exerciseIndex);
+  if (nextExerciseIndex !== null) {
+    return {
+      kind: 'advance_exercise',
+      completedExerciseIndex: exerciseIndex,
+      nextExerciseIndex,
+    };
+  }
+
+  return { kind: 'none' };
+}

@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { BackHandler, Platform, StyleSheet } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Appearance, BackHandler, Platform, StyleSheet } from 'react-native';
 import {
   NavigationContainer,
   useNavigationContainerRef,
@@ -13,6 +13,8 @@ import { MainTabsLayout } from '../app/(tabs)/_layout';
 import { BodyScreen } from '../app/body';
 import { ComponentGalleryScreen } from '../app/dev/gallery';
 import { ExerciseLibraryScreen } from '../app/library';
+import { OnboardingWizardScreen } from '../app/onboarding';
+import { ProfileScreen } from '../app/profile';
 import { SplitManagerScreen } from '../app/program/split';
 import { PRsListScreen } from '../app/prs';
 import { SettingsScreen } from '../app/settings';
@@ -38,6 +40,11 @@ function HakiAppShell(): React.JSX.Element {
   const tokens = useTheme();
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const hydratedRef = useRef(false);
+  const autoLaunchedOnboardingRef = useRef(false);
+  const [navReady, setNavReady] = useState(false);
+
+  const storeStatus = useActiveSessionStore((s) => s.status);
+  const onboardingCompleted = usePreferencesStore((s) => s.onboardingCompleted);
 
   // Hydrate VaultRepository (SQLite WAL on Android/iOS, clean in-memory DB on Web)
   useEffect(() => {
@@ -60,6 +67,18 @@ function HakiAppShell(): React.JSX.Element {
       cancelled = true;
     };
   }, []);
+
+  // Auto-launch Setup Wizard once after hydration if onboarding has not been completed
+  useEffect(() => {
+    if (!navReady || storeStatus !== 'ready') return;
+    if (onboardingCompleted || autoLaunchedOnboardingRef.current) return;
+    if (!navigationRef.isReady()) return;
+    autoLaunchedOnboardingRef.current = true;
+    navigationRef.reset({
+      index: 0,
+      routes: [{ name: 'Onboarding' }],
+    });
+  }, [navReady, storeStatus, onboardingCompleted, navigationRef]);
 
   // Wire native Android foreground rest timer notification buttons (-15s / +15s / Skip)
   useEffect(() => {
@@ -95,7 +114,7 @@ function HakiAppShell(): React.JSX.Element {
           const current = navigationRef.isReady()
             ? navigationRef.getCurrentRoute()?.name
             : undefined;
-          return Boolean(current && current !== 'Today');
+          return Boolean(current && current !== 'Today' && current !== 'Onboarding');
         },
         navigateToTodayTab: () => {
           if (navigationRef.isReady()) {
@@ -110,7 +129,7 @@ function HakiAppShell(): React.JSX.Element {
   }, [navigationRef]);
 
   return (
-    <NavigationContainer ref={navigationRef}>
+    <NavigationContainer ref={navigationRef} onReady={() => setNavReady(true)}>
       <StatusBar style={tokens.mode === 'dark' ? 'light' : 'dark'} />
       <RootStack.Navigator
         screenOptions={{
@@ -119,6 +138,8 @@ function HakiAppShell(): React.JSX.Element {
         }}
       >
         <RootStack.Screen name="MainTabs" component={MainTabsLayout} />
+        <RootStack.Screen name="Onboarding" component={OnboardingWizardScreen} />
+        <RootStack.Screen name="Profile" component={ProfileScreen} />
         <RootStack.Screen name="WorkoutLogger" component={WorkoutLoggerScreen} />
         <RootStack.Screen name="WorkoutDetail" component={WorkoutDetailScreen} />
         <RootStack.Screen name="Body" component={BodyScreen} />
@@ -145,6 +166,15 @@ export default function App(): React.JSX.Element {
     'JetBrainsMono-Bold': require('../assets/fonts/JetBrainsMono-Bold.ttf') as number,
   });
   /* eslint-enable @typescript-eslint/no-require-imports */
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    try {
+      Appearance.setColorScheme(theme);
+    } catch {
+      // Ignore platforms without runtime colorScheme locking
+    }
+  }, [theme]);
 
   const content = (
     <ThemeProvider mode={theme}>

@@ -461,3 +461,108 @@ export function BackspaceIcon({
     </Svg>
   );
 }
+
+export function ChevronUpIcon({
+  size = DEFAULT_SIZE,
+  color,
+  strokeWidth = DEFAULT_STROKE,
+}: HakiIconProps): React.JSX.Element {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Polyline
+        points="6,14.5 12,8.5 18,14.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="square"
+        strokeLinejoin="miter"
+      />
+    </Svg>
+  );
+}
+
+export function CameraIcon({
+  size = DEFAULT_SIZE,
+  color,
+  strokeWidth = DEFAULT_STROKE,
+}: HakiIconProps): React.JSX.Element {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 8.5 H7.2 L8.8 6 H15.2 L16.8 8.5 H20 V18.5 H4 Z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="miter"
+      />
+      <Circle cx="12" cy="13.25" r="3" stroke={color} strokeWidth={strokeWidth} />
+    </Svg>
+  );
+}
+
+export function CopyIcon({
+  size = DEFAULT_SIZE,
+  color,
+  strokeWidth = DEFAULT_STROKE,
+}: HakiIconProps): React.JSX.Element {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="8.5" y="8.5" width="11" height="11" rx="1.5" stroke={color} strokeWidth={strokeWidth} />
+      <Path
+        d="M15.5 8.5 V5.5 H5.5 V15.5 H8.5"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="miter"
+      />
+    </Svg>
+  );
+}
+
+export function ArrowRightIcon({
+  size = DEFAULT_SIZE,
+  color,
+  strokeWidth = DEFAULT_STROKE,
+}: HakiIconProps): React.JSX.Element {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Line x1="4.5" y1="12" x2="18.5" y2="12" stroke={color} strokeWidth={strokeWidth} strokeLinecap="square" />
+      <Polyline
+        points="13.5,7 18.5,12 13.5,17"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="square"
+        strokeLinejoin="miter"
+      />
+    </Svg>
+  );
+}
+
+export function EditIcon({
+  size = DEFAULT_SIZE,
+  color,
+  strokeWidth = DEFAULT_STROKE,
+}: HakiIconProps): React.JSX.Element {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M15.5 5.5 L18.5 8.5 L8 19 H5 V16 L15.5 5.5 Z"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinejoin="miter"
+      />
+      <Line x1="13" y1="8" x2="16" y2="11" stroke={color} strokeWidth={strokeWidth} />
+    </Svg>
+  );
+}
+
+export function CoachInfoIcon({
+  size = DEFAULT_SIZE,
+  color,
+  strokeWidth = DEFAULT_STROKE,
+}: HakiIconProps): React.JSX.Element {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="12" cy="12" r="8.5" stroke={color} strokeWidth={strokeWidth} />
+      <Line x1="12" y1="11" x2="12" y2="16" stroke={color} strokeWidth={strokeWidth} strokeLinecap="square" />
+      <Circle cx="12" cy="8" r="1" fill={color} />
+    </Svg>
+  );
+}

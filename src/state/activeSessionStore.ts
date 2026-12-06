@@ -29,6 +29,7 @@ import type {
   ActiveSession,
   ExerciseDefinition,
   MeasurementEntry,
+  ProfileGoal,
   ProgramDay,
   RestTimerState,
   SetType,
@@ -61,6 +62,12 @@ export interface DeletedSetUndoSnapshot {
 export interface CompletedWorkoutSummary {
   readonly workout: WorkoutRecord;
   readonly prCount: number;
+}
+
+export interface LogAllExerciseSetsResult {
+  readonly loggedCount: number;
+  readonly skippedCount: number;
+  readonly exerciseCompleted: boolean;
 }
 
 export interface ActiveSessionStoreState {
@@ -116,7 +123,7 @@ export interface ActiveSessionStoreState {
 
   addSetToExercise: (exerciseIndex: number) => Promise<void>;
   insertWarmupRamp: (exerciseIndex: number, workingWeightKg: number) => Promise<void>;
-  logAllExerciseSets: (exerciseIndex: number, nowMs?: number) => Promise<void>;
+  logAllExerciseSets: (exerciseIndex: number, nowMs?: number) => Promise<LogAllExerciseSetsResult>;
   swapExercise: (exerciseIndex: number, newExerciseId: string) => Promise<void>;
   togglePairSuperset: (exerciseIndex: number) => Promise<void>;
   addExerciseToSession: (exerciseId: string) => Promise<void>;
@@ -150,6 +157,11 @@ export interface ActiveSessionStoreState {
   setBarWeightKg: (kg: number) => Promise<void>;
   setAvailablePlatesKg: (plates: readonly number[]) => Promise<void>;
   setVolumeLandmarkPreset: (preset: VolumeLandmarkPreset) => Promise<void>;
+  setAutoAdvanceExercise: (enabled: boolean) => Promise<void>;
+  setProfileDisplayName: (name: string) => Promise<void>;
+  setProfileAvatarUri: (uri: string | null) => Promise<void>;
+  setProfileGoal: (goal: ProfileGoal) => Promise<void>;
+  setOnboardingCompleted: (completed: boolean) => Promise<void>;
   saveExerciseStickyNote: (exerciseId: string, note: string) => Promise<void>;
   updateProgram: (program: TrainingProgram) => Promise<void>;
   addCustomExercise: (def: ExerciseDefinition) => Promise<void>;
@@ -201,14 +213,32 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         boundRepo.loadActiveSession(),
         boundRepo.loadRestTimerState(),
       ]);
-      const [theme, barWeightKg, availablePlatesKg, volumeLandmarkPreset, exerciseStickyNotes] =
-        await Promise.all([
-          boundRepo.getSetting<'dark' | 'light'>('theme', 'dark'),
-          boundRepo.getSetting<number>('bar_weight_kg', DEFAULT_BAR_WEIGHT_KG),
-          boundRepo.getSetting<readonly number[]>('available_plates_kg', STANDARD_METRIC_PLATES_KG),
-          boundRepo.getSetting<VolumeLandmarkPreset>('volume_landmark_preset', 'intermediate'),
-          boundRepo.getSetting<Record<string, string>>('exercise_sticky_notes', {}),
-        ]);
+      const [
+        theme,
+        barWeightKg,
+        availablePlatesKg,
+        volumeLandmarkPreset,
+        exerciseStickyNotes,
+        autoAdvanceExercise,
+        profileDisplayName,
+        profileAvatarUri,
+        profileGoal,
+        onboardingCompleted,
+      ] = await Promise.all([
+        boundRepo.getSetting<'dark' | 'light'>('theme', 'dark'),
+        boundRepo.getSetting<number>('bar_weight_kg', DEFAULT_BAR_WEIGHT_KG),
+        boundRepo.getSetting<readonly number[]>('available_plates_kg', STANDARD_METRIC_PLATES_KG),
+        boundRepo.getSetting<VolumeLandmarkPreset>('volume_landmark_preset', 'intermediate'),
+        boundRepo.getSetting<Record<string, string>>('exercise_sticky_notes', {}),
+        boundRepo.getSetting<boolean>('auto_advance_exercise', true),
+        boundRepo.getSetting<string>(
+          'profile_display_name',
+          profile.name && profile.name !== 'Lifter' ? profile.name : 'Athlete'
+        ),
+        boundRepo.getSetting<string | null>('profile_avatar_uri', null),
+        boundRepo.getSetting<ProfileGoal>('profile_goal', 'Strength'),
+        boundRepo.getSetting<boolean>('onboarding_completed', false),
+      ]);
 
       usePreferencesStore.getState().hydrateFromProfile({
         theme,
@@ -217,11 +247,16 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         weightIncrementLb: profile.weightIncrementLb,
         defaultRestSeconds: profile.defaultRestSeconds,
         autoStartRest: profile.autoStartRest,
+        autoAdvanceExercise,
         hapticsEnabled: profile.hapticsEnabled,
         soundEnabled: profile.soundEnabled,
         barWeightKg,
         availablePlatesKg,
         volumeLandmarkPreset,
+        profileDisplayName,
+        profileAvatarUri,
+        profileGoal,
+        onboardingCompleted,
       });
 
       set({
@@ -575,22 +610,64 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
 
   logAllExerciseSets: async (exerciseIndex, nowMs = Date.now()) => {
     const current = get().activeSession;
-    if (!current) return;
-    const baseSession = current.isPaused ? resumeActiveSession(current, nowMs) : current;
-    const updatedExercises = baseSession.exercises.map((item, eIdx) => {
-      if (eIdx !== exerciseIndex) return item;
+    const targetEx = current?.exercises[exerciseIndex];
+    if (!current || !targetEx) {
+      return { loggedCount: 0, skippedCount: 0, exerciseCompleted: false };
+    }
+
+    let loggedCount = 0;
+    let skippedCount = 0;
+    let loggedWorkingSet = false;
+
+    const nextSets = targetEx.sets.map((s) => {
+      if (s.isCompleted) return s;
+      const validLoad = targetEx.bodyweight
+        ? s.weightKg === null || (Number.isFinite(s.weightKg) && s.weightKg >= 0)
+        : s.weightKg !== null && Number.isFinite(s.weightKg) && s.weightKg > 0;
+      const validReps = Number.isInteger(s.reps) && s.reps > 0 && s.reps <= 999;
+      if (!validLoad || !validReps) {
+        skippedCount += 1;
+        return s;
+      }
+      loggedCount += 1;
+      if (s.setType !== 'warmup') {
+        loggedWorkingSet = true;
+      }
       return {
-        ...item,
-        sets: item.sets.map((s) => {
-          const validLoad = item.bodyweight || (s.weightKg !== null && s.weightKg > 0);
-          if (!validLoad || s.reps <= 0) return s;
-          return { ...s, isCompleted: true, completedAtMs: s.completedAtMs ?? nowMs };
-        }),
+        ...s,
+        isCompleted: true,
+        completedAtMs: nowMs,
       };
     });
+
+    if (loggedCount === 0) {
+      return { loggedCount: 0, skippedCount, exerciseCompleted: false };
+    }
+
+    const baseSession = current.isPaused ? resumeActiveSession(current, nowMs) : current;
+    const updatedExercises = baseSession.exercises.map((item, eIdx) =>
+      eIdx === exerciseIndex ? { ...item, sets: nextSets } : item
+    );
     const nextSession: ActiveSession = { ...baseSession, exercises: updatedExercises };
-    set({ activeSession: nextSession });
+    set({ activeSession: nextSession, lastDeletedSet: null });
     await persistSessionWriteThrough(nextSession, nowMs);
+
+    const prefs = usePreferencesStore.getState();
+    if (loggedWorkingSet && prefs.autoStartRest) {
+      await get().startRest(
+        targetEx.restSeconds ?? prefs.defaultRestSeconds,
+        targetEx.name,
+        nowMs
+      );
+    }
+
+    const workingSets = nextSets.filter((s) => s.setType !== 'warmup');
+    const exerciseCompleted =
+      workingSets.length > 0
+        ? workingSets.every((s) => s.isCompleted)
+        : nextSets.length > 0 && nextSets.every((s) => s.isCompleted);
+
+    return { loggedCount, skippedCount, exerciseCompleted };
   },
 
   swapExercise: async (exerciseIndex, newExerciseId) => {
@@ -998,6 +1075,52 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         'volume_landmark_preset',
         usePreferencesStore.getState().volumeLandmarkPreset
       );
+    }
+  },
+
+  setAutoAdvanceExercise: async (enabled) => {
+    usePreferencesStore.getState().setAutoAdvanceExercise(enabled);
+    if (boundRepo) {
+      await boundRepo.setSetting<boolean>('auto_advance_exercise', enabled);
+    }
+  },
+
+  setProfileDisplayName: async (name) => {
+    usePreferencesStore.getState().setProfileDisplayName(name);
+    const sanitized = usePreferencesStore.getState().profileDisplayName;
+    if (boundRepo) {
+      await boundRepo.setSetting<string>('profile_display_name', sanitized);
+    }
+    const profile = get().profile;
+    if (profile && profile.name !== sanitized) {
+      await get().updateProfile({ name: sanitized });
+    }
+  },
+
+  setProfileAvatarUri: async (uri) => {
+    usePreferencesStore.getState().setProfileAvatarUri(uri);
+    const sanitized = usePreferencesStore.getState().profileAvatarUri;
+    if (boundRepo) {
+      await boundRepo.setSetting<string | null>('profile_avatar_uri', sanitized);
+    }
+  },
+
+  setProfileGoal: async (goal) => {
+    usePreferencesStore.getState().setProfileGoal(goal);
+    const sanitized = usePreferencesStore.getState().profileGoal;
+    if (boundRepo) {
+      await boundRepo.setSetting<ProfileGoal>('profile_goal', sanitized);
+    }
+  },
+
+  setOnboardingCompleted: async (completed) => {
+    usePreferencesStore.getState().setOnboardingCompleted(completed);
+    if (boundRepo) {
+      await boundRepo.setSetting<boolean>('onboarding_completed', completed);
+    }
+    const profile = get().profile;
+    if (profile && profile.hasCompletedSetup !== completed) {
+      await get().updateProfile({ hasCompletedSetup: completed });
     }
   },
 

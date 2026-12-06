@@ -35,7 +35,7 @@ export function SegmentedControl<T extends string>({
   const outerRadius = tokens.radius.lg;
   const pad = 3;
   const innerRadius = concentricRadius(outerRadius, pad);
-  const height = compact ? 42 : 48;
+  const height = compact ? 36 : 48;
   const verticalSlop = Math.max(0, Math.ceil((tokens.spacing.touchMin - height) / 2));
 
   return (

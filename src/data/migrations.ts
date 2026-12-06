@@ -182,6 +182,13 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
         ON measurement_entries(profile_id, date_key DESC);
     `,
   },
+  {
+    version: 2,
+    name: 'add_body_fat_pct_to_measurements',
+    upSql: `
+      ALTER TABLE measurement_entries ADD COLUMN body_fat_pct REAL;
+    `,
+  },
 ];
 
 export async function runMigrations(db: DatabasePort): Promise<number> {
@@ -204,7 +211,14 @@ export async function runMigrations(db: DatabasePort): Promise<number> {
   for (const migration of MIGRATIONS) {
     if (applied.has(migration.version)) continue;
     await db.withTransaction(async () => {
-      await db.exec(migration.upSql);
+      try {
+        await db.exec(migration.upSql);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!msg.toLowerCase().includes('duplicate column')) {
+          throw err;
+        }
+      }
       await db.run(
         'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
         [migration.version, migration.name, new Date().toISOString()]

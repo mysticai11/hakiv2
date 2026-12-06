@@ -27,10 +27,9 @@ import {
 import {
   formatDateShort,
   formatDuration,
+  formatLoadNumber,
   formatMonthYear,
   formatMuscleLabel,
-  formatSessionCount,
-  formatSetCount,
   formatSetSummary,
   formatTonnage,
 } from '../formatters';
@@ -79,6 +78,7 @@ export interface PosterExerciseRow {
   readonly name: string;
   readonly workingSetsCount: number;
   readonly topSetLabel: string;
+  readonly setsRepsSummary: string;
   readonly hasPR: boolean;
 }
 
@@ -99,6 +99,10 @@ export interface WorkoutPosterModel {
   readonly brandTag: string;
   readonly dateLabel: string;
   readonly durationLabel: string;
+  readonly compactDurationLabel: string;
+  readonly workingSetsLabel: string;
+  readonly tonnageLabel: string;
+  readonly totalLiftsCount: number;
   readonly title: string;
   readonly stats: readonly { readonly label: string; readonly value: string }[];
   readonly topMuscles: readonly string[];
@@ -158,13 +162,148 @@ export function getPosterTypographySpec(aspect: PosterAspect): PosterTypographyS
   return {
     brandPx: 24,
     datePx: 24,
-    titlePx: isStory ? 62 : 64,
+    titlePx: isStory ? 46 : 58,
     statLabelPx: 22,
-    statValuePx: isStory ? 44 : 46,
-    rowNamePx: 30,
+    statValuePx: isStory ? 40 : 48,
+    rowNamePx: 28,
     rowSummaryPx: 28,
     chipPx: 24,
     footerPx: 22,
+  };
+}
+
+export function wrapPosterTitleLines(
+  text: string,
+  maxCharsPerLine: number,
+  maxLines: number
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [''];
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxCharsPerLine) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = word;
+      if (lines.length === maxLines - 1) {
+        break;
+      }
+    }
+  }
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+  return lines.slice(0, maxLines);
+}
+
+export interface StorySelfieCardLayout {
+  readonly cardLeft: number;
+  readonly cardRight: number;
+  readonly cardWidth: number;
+  readonly innerPadX: number;
+  readonly innerContentWidth: number;
+  readonly cardTop: number;
+  readonly cardHeight: number;
+  readonly cardBottom: number;
+  readonly titleLines: readonly string[];
+  readonly titleStartY: number;
+  readonly titleLineHeight: number;
+  readonly statLabelY: number;
+  readonly statValueY: number;
+  readonly dividerY: number;
+  readonly liftsStartY: number;
+  readonly rowHeight: number;
+  readonly liftMetricOffsetY: number;
+  readonly overflowY: number;
+  readonly footerY: number;
+  readonly visibleLiftsCount: number;
+  readonly hasOverflow: boolean;
+}
+
+/**
+ * Pure dynamic layout calculator for the 1080×1920 9:16 Selfie bottom telemetry card.
+ * Uses full-width stacked 2-line lift rows (lift name + mono metric sub-line below) so
+ * exercise names never truncate prematurely, and anchors `cardBottom` safely at `1920 - 64`.
+ */
+export function computeStorySelfieCardLayout(params: {
+  readonly title: string;
+  readonly visibleLiftsCount: number;
+  readonly overflowCount: number;
+  readonly canvasWidth?: number;
+  readonly canvasHeight?: number;
+}): StorySelfieCardLayout {
+  const canvasWidth = params.canvasWidth ?? POSTER_CANVAS['9:16'].width;
+  const canvasHeight = params.canvasHeight ?? POSTER_CANVAS['9:16'].height;
+  const visibleLiftsCount = Math.max(0, Math.min(3, Math.floor(params.visibleLiftsCount)));
+  const hasOverflow = params.overflowCount > 0;
+
+  const cardLeft = 56;
+  const cardRight = 56;
+  const cardWidth = canvasWidth - cardLeft - cardRight;
+  const innerPadX = 44;
+  const innerContentWidth = cardWidth - innerPadX * 2;
+  const bottomMargin = 64;
+
+  const titleLines = wrapPosterTitleLines(params.title, 26, 2);
+  const titleLineHeight = 50;
+
+  const topPad = 40;
+  const titleBlockHeight = titleLines.length * titleLineHeight + 16;
+  const statRowHeight = 76;
+  const dividerGap = visibleLiftsCount > 0 ? 36 : 14;
+  const rowHeight = 68;
+  const liftMetricOffsetY = 30;
+  const overflowRowHeight = 30;
+  const footerBlockHeight = 36;
+  const bottomPad = 32;
+
+  const cardHeight =
+    topPad +
+    titleBlockHeight +
+    statRowHeight +
+    dividerGap +
+    visibleLiftsCount * rowHeight +
+    (hasOverflow ? overflowRowHeight : 0) +
+    footerBlockHeight +
+    bottomPad;
+
+  const cardTop = Math.max(0, canvasHeight - bottomMargin - cardHeight);
+  const cardBottom = cardTop + cardHeight;
+
+  const titleStartY = cardTop + topPad + 36;
+  const statLabelY = cardTop + topPad + titleBlockHeight + 18;
+  const statValueY = statLabelY + 40;
+  const dividerY = cardTop + topPad + titleBlockHeight + statRowHeight + 8;
+  const liftsStartY = dividerY + 36;
+  const overflowY = liftsStartY + visibleLiftsCount * rowHeight - 6;
+  const footerY = cardBottom - bottomPad;
+
+  return {
+    cardLeft,
+    cardRight,
+    cardWidth,
+    innerPadX,
+    innerContentWidth,
+    cardTop,
+    cardHeight,
+    cardBottom,
+    titleLines,
+    titleStartY,
+    titleLineHeight,
+    statLabelY,
+    statValueY,
+    dividerY,
+    liftsStartY,
+    rowHeight,
+    liftMetricOffsetY,
+    overflowY,
+    footerY,
+    visibleLiftsCount,
+    hasOverflow,
   };
 }
 
@@ -174,6 +313,7 @@ function summarizeBestExerciseSet(
 ): {
   readonly workingSetsCount: number;
   readonly topSetLabel: string;
+  readonly setsRepsSummary: string;
   readonly bestWeightKg: number | null;
   readonly bestReps: number;
   readonly hasPR: boolean;
@@ -183,6 +323,7 @@ function summarizeBestExerciseSet(
     return {
       workingSetsCount: 0,
       topSetLabel: '—',
+      setsRepsSummary: '—',
       bestWeightKg: null,
       bestReps: 0,
       hasPR: false,
@@ -198,9 +339,23 @@ function summarizeBestExerciseSet(
       best = s;
     }
   }
+  const setsRepsPrefix = `${working.length}×${best.reps}`;
+  let setsRepsSummary: string;
+  if (ex.bodyweight) {
+    setsRepsSummary =
+      best.weightKg !== null && best.weightKg > 0
+        ? `${setsRepsPrefix} · +${formatLoadNumber(best.weightKg, unit)} ${unit}`
+        : `${setsRepsPrefix} · BW`;
+  } else if (best.weightKg !== null && best.weightKg > 0) {
+    setsRepsSummary = `${setsRepsPrefix} · ${formatLoadNumber(best.weightKg, unit)} ${unit}`;
+  } else {
+    setsRepsSummary = `${setsRepsPrefix} · BW`;
+  }
+
   return {
     workingSetsCount: working.length,
     topSetLabel: formatSetSummary(best, Boolean(ex.bodyweight), unit),
+    setsRepsSummary,
     bestWeightKg: best.weightKg,
     bestReps: best.reps,
     hasPR,
@@ -233,8 +388,8 @@ export function buildWorkoutPosterModel(params: {
   const dims = POSTER_CANVAS[aspect];
   const typography = getPosterTypographySpec(aspect);
 
-  // Strict row cap: 4:5 Swiss Spec Sheet shows up to 6 lifts; 9:16 photo story shows top 3 lifts
-  const maxRows = aspect === '9:16' && hasBackgroundPhoto ? 3 : 6;
+  // 4:5 Summary shows up to 6 lifts; 9:16 Selfie Story shows top 3 lifts cleanly
+  const maxRows = aspect === '9:16' ? 3 : 6;
 
   const activeExercises: PosterExerciseRow[] = [];
   let prCount = 0;
@@ -256,6 +411,7 @@ export function buildWorkoutPosterModel(params: {
       name: ex.name,
       workingSetsCount: info.workingSetsCount,
       topSetLabel: info.topSetLabel,
+      setsRepsSummary: info.setsRepsSummary,
       hasPR: info.hasPR,
     });
 
@@ -296,6 +452,13 @@ export function buildWorkoutPosterModel(params: {
     compactTonnes: true,
   }).compact;
   const durationLabel = formatDuration(workout.durationMinutes);
+  const roundedMin = Math.max(1, Math.round(Number(workout.durationMinutes) || 0));
+  const compactDurationLabel =
+    roundedMin < 60
+      ? `${roundedMin}m`
+      : roundedMin % 60 === 0
+        ? `${Math.floor(roundedMin / 60)}h`
+        : `${Math.floor(roundedMin / 60)}h ${roundedMin % 60}m`;
 
   const topMuscles = getTopMuscles(workout, 3, customExercises).map(formatMuscleLabel);
   const sessionAnalytics = computePeriodAnalytics(
@@ -314,18 +477,25 @@ export function buildWorkoutPosterModel(params: {
     brandTag: 'HAKI',
     dateLabel: formatDateShort(workout.dateKey),
     durationLabel,
+    compactDurationLabel,
+    workingSetsLabel: String(workingSets),
+    tonnageLabel: tonnage,
+    totalLiftsCount: activeExercises.length,
     title: workout.name,
     stats: [
-      { label: 'WORKING SETS', value: String(workingSets) },
-      { label: 'TONNAGE', value: tonnage },
-      { label: 'DURATION', value: durationLabel },
+      { label: 'SETS', value: String(workingSets) },
+      { label: 'VOLUME', value: tonnage },
+      { label: 'TIME', value: compactDurationLabel },
     ],
     topMuscles,
     muscleSets: sessionAnalytics.muscleSets,
     heaviestBarbellLift,
     rows: visibleRows,
     overflowCount,
-    overflowLabel: overflowCount > 0 ? `+${overflowCount} more` : null,
+    overflowLabel:
+      overflowCount > 0
+        ? `+${overflowCount} more ${overflowCount === 1 ? 'lift' : 'lifts'}`
+        : null,
     prCount,
     typography,
   };
@@ -439,8 +609,8 @@ export function buildMonthlyRecapModel(params: {
     totalPRs: recap.totalPRs,
     topMuscles: recap.topMuscles.map((m) => formatMuscleLabel(m.id)),
     gridCells: [
-      { label: 'Sessions', value: formatSessionCount(recap.sessionCount) },
-      { label: 'Working sets', value: formatSetCount(recap.totalWorkingSets) },
+      { label: 'Sessions', value: String(recap.sessionCount) },
+      { label: 'Working sets', value: String(recap.totalWorkingSets) },
       { label: 'Tonnage', value: volumeLabel },
       { label: 'Active days', value: `${recap.activeDays}/${recap.daysInMonth}` },
     ],

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,6 +22,7 @@ import { CANONICAL_MUSCLE_ORDER, getExerciseById } from '../../src/domain/exerci
 import {
   computeSystemicFatigueReport,
   computeWeightedWeeklyVolume,
+  getReadinessBand,
   getSystemicReadiness,
   getWeeklyMuscleTargets,
   type RecoveryStatus,
@@ -38,6 +40,7 @@ import {
   getLocalDateKey,
   getScheduledProgramDay,
 } from '../../src/domain/program';
+import { buildConsistencyGridModel } from '../../src/domain/selectors/consistency';
 import type { CanonicalMuscleId, ProgramDay } from '../../src/domain/types';
 import { haptics } from '../../src/native/haptics';
 import type { RootStackParamList } from '../../src/navigation/types';
@@ -47,10 +50,7 @@ import { useReadinessStore } from '../../src/state/readinessStore';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { RecoveryAnatomyPreview } from '../../src/graphics/anatomy/MuscleHeatmap';
 import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
-import {
-  ScaleIcon,
-  SettingsIcon,
-} from '../../src/ui/icons/HakiIcons';
+import { ScaleIcon } from '../../src/ui/icons/HakiIcons';
 import { Button } from '../../src/ui/primitives/Button';
 import { ScreenStateFrame } from '../../src/ui/primitives/ChartLowData';
 import { ForgedSurface } from '../../src/ui/primitives/ForgedSurface';
@@ -160,6 +160,8 @@ export function TodayScreen(): React.JSX.Element {
   const unit = usePreferencesStore((s) => s.unit);
   const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
   const volumeLandmarkPreset = usePreferencesStore((s) => s.volumeLandmarkPreset);
+  const profileDisplayName = usePreferencesStore((s) => s.profileDisplayName);
+  const profileAvatarUri = usePreferencesStore((s) => s.profileAvatarUri);
   const readinessMode = useReadinessStore((s) => s.mode);
   const targetRir = useReadinessStore((s) => s.targetRir);
   const setReadinessMode = useReadinessStore((s) => s.setMode);
@@ -179,11 +181,6 @@ export function TodayScreen(): React.JSX.Element {
     const completedDateKeys = new Set(
       workouts.filter(hasCompletedWorkingSets).map((w) => w.dateKey)
     );
-    const weekStartKey = getIsoWeekStartKey(todayKey);
-    const weeklySessionCount = Array.from({ length: 7 }, (_, index) =>
-      addDaysToDateKey(weekStartKey, index)
-    ).filter((dateKey) => completedDateKeys.has(dateKey)).length;
-    const weeklySessionTarget = Math.max(1, activeProgram?.days.length ?? 3);
     const workoutCountByDate = new Map<string, number>();
     for (const workout of workouts) {
       if (!hasCompletedWorkingSets(workout)) continue;
@@ -192,18 +189,23 @@ export function TodayScreen(): React.JSX.Element {
         (workoutCountByDate.get(workout.dateKey) ?? 0) + 1
       );
     }
-    const consistencyCells = Array.from({ length: 112 }, (_, index) => {
-      const dateKey = addDaysToDateKey(weekStartKey, index - 105);
-      return { dateKey, count: workoutCountByDate.get(dateKey) ?? 0 };
+    const weekStartKey = getIsoWeekStartKey(todayKey);
+    const weeklySessionCount = Array.from({ length: 7 }, (_, index) =>
+      addDaysToDateKey(weekStartKey, index)
+    ).reduce((sum, dateKey) => sum + (workoutCountByDate.get(dateKey) ?? 0), 0);
+    const weeklySessionTarget = Math.max(1, activeProgram?.days.length ?? 3);
+    const consistency = buildConsistencyGridModel({
+      workouts,
+      todayKey,
+      installedOrCreatedAt: profile.createdAt,
     });
-    const completedIn112Days = consistencyCells.reduce((sum, cell) => sum + cell.count, 0);
     let streakWeeks = 0;
     const streakWeekOffset = weeklySessionCount >= weeklySessionTarget ? 0 : 1;
     for (let weekOffset = streakWeekOffset; weekOffset < 52; weekOffset += 1) {
       const start = addDaysToDateKey(weekStartKey, -weekOffset * 7);
       const count = Array.from({ length: 7 }, (_, index) =>
         addDaysToDateKey(start, index)
-      ).filter((dateKey) => completedDateKeys.has(dateKey)).length;
+      ).reduce((sum, dateKey) => sum + (workoutCountByDate.get(dateKey) ?? 0), 0);
       if (count < weeklySessionTarget) break;
       streakWeeks += 1;
     }
@@ -347,9 +349,7 @@ export function TodayScreen(): React.JSX.Element {
       weeklySessionCount,
       weeklySessionTarget,
       streakWeeks,
-      consistencyCells,
-      completedIn112Days,
-      averageSessionsPerWeek: Math.round((completedIn112Days / 16) * 10) / 10,
+      consistency,
       readinessPct,
       readinessStatus: systemicReadiness.status,
     };
@@ -518,23 +518,48 @@ export function TodayScreen(): React.JSX.Element {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Open Settings"
+                accessibilityLabel="Open Profile"
                 hitSlop={ICON_HIT_SLOP}
                 onPress={() => {
                   haptics.lightTick();
-                  navigation.navigate('Settings');
+                  navigation.navigate('Profile');
                 }}
                 style={({ pressed }) => [
-                  styles.circleIconBtn,
+                  styles.avatarIconBtn,
                   {
                     backgroundColor: pressed
                       ? tokens.color.bg.surface2
                       : tokens.color.bg.surface1,
-                    borderColor: tokens.color.border.hairline,
+                    borderColor: tokens.color.border.control,
                   },
                 ]}
               >
-                <SettingsIcon size={20} color={tokens.color.text.primary} />
+                {profileAvatarUri ? (
+                  <Image
+                    source={{ uri: profileAvatarUri }}
+                    resizeMode="cover"
+                    style={styles.headerAvatarImg}
+                  />
+                ) : (
+                  <Text
+                    style={[
+                      styles.headerAvatarMonogram,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.monoBold,
+                        fontWeight: tokens.typography.weight.bold,
+                      },
+                    ]}
+                  >
+                    {(profileDisplayName || profile?.name || 'HK')
+                      .trim()
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((part) => part[0] ?? '')
+                      .join('')
+                      .toUpperCase() || 'HK'}
+                  </Text>
+                )}
               </Pressable>
             </View>
           </View>
@@ -933,10 +958,27 @@ export function TodayScreen(): React.JSX.Element {
                   ]}
                 >
                   <View style={styles.bentoHeader}>
-                    <Text style={[styles.bentoTitle, { color: tokens.color.text.primary }]}>
+                    <Text
+                      style={[
+                        styles.bentoTitle,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.heading,
+                          fontWeight: tokens.typography.weight.semibold,
+                        },
+                      ]}
+                    >
                       Bodyweight
                     </Text>
-                    <Text style={[styles.smallAction, { color: tokens.color.accent.ember }]}>
+                    <Text
+                      style={[
+                        styles.smallAction,
+                        {
+                          color: tokens.color.accent.ember,
+                          fontFamily: tokens.typography.family.mono,
+                        },
+                      ]}
+                    >
                       Log
                     </Text>
                   </View>
@@ -962,37 +1004,69 @@ export function TodayScreen(): React.JSX.Element {
                     {bwDeltaLabel}
                   </Text>
                   <View style={styles.weightTrend}>
-                    <Svg
-                      width="100%"
-                      height={60}
-                      viewBox="0 0 120 60"
-                      preserveAspectRatio="none"
-                    >
-                      <Line
-                        x1={4}
-                        x2={116}
-                        y1={48}
-                        y2={48}
-                        stroke={tokens.color.border.hairline}
-                        strokeWidth={1}
-                        strokeDasharray="2 3"
-                      />
-                      {weightSparkline ? (
-                        <>
-                          <Path
-                            d={weightSparkline.path}
-                            fill="none"
-                            stroke={tokens.color.accent.ember}
-                            strokeWidth={1.75}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
+                    {weightSparkline ? (
+                      <Svg
+                        width="100%"
+                        height={54}
+                        viewBox="0 0 120 54"
+                        preserveAspectRatio="none"
+                      >
+                        <Line
+                          x1={4}
+                          x2={116}
+                          y1={44}
+                          y2={44}
+                          stroke={tokens.color.border.hairline}
+                          strokeWidth={1}
+                          strokeDasharray="2 3"
+                        />
+                        <Path
+                          d={weightSparkline.path}
+                          fill="none"
+                          stroke={tokens.color.accent.ember}
+                          strokeWidth={1.75}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        <Circle
+                          cx={114}
+                          cy={weightSparkline.lastY}
+                          r={2.5}
+                          fill={tokens.color.accent.ember}
+                        />
+                      </Svg>
+                    ) : (
+                      <View style={styles.weightBaselinePlaceholder}>
+                        <Svg width="100%" height={18} viewBox="0 0 120 18" preserveAspectRatio="none">
+                          <Line
+                            x1={2}
+                            x2={118}
+                            y1={9}
+                            y2={9}
+                            stroke={tokens.color.border.control}
+                            strokeWidth={1}
+                            strokeDasharray="3 4"
                           />
-                          <Circle cx={114} cy={weightSparkline.lastY} r={2.5} fill={tokens.color.accent.ember} />
-                        </>
-                      ) : latestWeights.length === 1 ? (
-                        <Circle cx={114} cy={34} r={2.5} fill={tokens.color.accent.ember} />
-                      ) : null}
-                    </Svg>
+                          {latestWeights.length === 1 && (
+                            <Circle cx={60} cy={9} r={3} fill={tokens.color.accent.ember} />
+                          )}
+                        </Svg>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.weightBaselineHint,
+                            {
+                              color: tokens.color.text.muted,
+                              fontFamily: tokens.typography.family.mono,
+                            },
+                          ]}
+                        >
+                          {latestWeights.length === 1
+                            ? 'Add 1 more weigh-in for trend'
+                            : 'Log weight to start trend'}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                 </Pressable>
 
@@ -1008,7 +1082,16 @@ export function TodayScreen(): React.JSX.Element {
                     },
                   ]}
                 >
-                  <Text style={[styles.bentoTitle, { color: tokens.color.text.primary }]}>
+                  <Text
+                    style={[
+                      styles.bentoTitle,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.semibold,
+                      },
+                    ]}
+                  >
                     Readiness
                   </Text>
                   <View style={styles.readinessArcWrap}>
@@ -1044,10 +1127,22 @@ export function TodayScreen(): React.JSX.Element {
                       {`${metrics.readinessPct}%`}
                     </Text>
                   </View>
-                  <Text style={[styles.bentoSubtext, { color: tokens.color.text.secondary }]}>
-                    {metrics.readinessPct < 50
-                      ? 'RECOVER · ease load -5%'
-                      : `${metrics.readinessStatus.toUpperCase()} · ${readinessMode} target · @${targetRir} RIR`}
+                  <Text
+                    numberOfLines={2}
+                    style={[
+                      styles.bentoSubtext,
+                      {
+                        color: tokens.color.text.secondary,
+                        fontFamily: tokens.typography.family.mono,
+                      },
+                    ]}
+                  >
+                    {getReadinessBand(metrics.readinessPct) === 'RECOVER' ||
+                    readinessMode === 'recover'
+                      ? 'RECOVER · ease load -5% · @3 RIR'
+                      : readinessMode === 'push'
+                        ? `PUSH · +2.5% load · @${targetRir} RIR`
+                        : `${getReadinessBand(metrics.readinessPct)} · steady · @${targetRir} RIR`}
                   </Text>
                 </Pressable>
               </View>
@@ -1062,49 +1157,188 @@ export function TodayScreen(): React.JSX.Element {
                 ]}
               >
                 <View style={styles.heatmapHeader}>
-                  <View>
-                    <Text style={[styles.bentoTitle, { color: tokens.color.text.primary }]}>
+                  <View style={styles.heatmapTitleWrap}>
+                    <Text
+                      style={[
+                        styles.bentoTitle,
+                        {
+                          color: tokens.color.text.primary,
+                          fontFamily: tokens.typography.family.heading,
+                          fontWeight: tokens.typography.weight.semibold,
+                        },
+                      ]}
+                    >
                       Consistency
                     </Text>
-                    <Text style={[styles.bentoSubtext, { color: tokens.color.text.secondary }]}>
-                      {`${metrics.completedIn112Days} sessions / 112 days · ${metrics.averageSessionsPerWeek}/wk`}
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.bentoSubtext,
+                        {
+                          color: tokens.color.text.secondary,
+                          fontFamily: tokens.typography.family.mono,
+                        },
+                      ]}
+                    >
+                      {metrics.consistency.subtitle}
                     </Text>
                   </View>
-                  <Text style={[styles.heatmapLegend, { color: tokens.color.text.muted }]}>
-                    Less  ■ ■ ■ ■  More
-                  </Text>
+                  <View style={styles.heatmapLegendRow}>
+                    <Text style={[styles.heatmapLegend, { color: tokens.color.text.muted }]}>
+                      Less
+                    </Text>
+                    {([0, 1, 2, 3, 4] as const).map((lvl) => {
+                      const swatchColor =
+                        lvl === 0
+                          ? tokens.color.bg.well
+                          : lvl === 1
+                            ? tokens.color.heat.level1
+                            : lvl === 2
+                              ? tokens.color.heat.level2
+                              : lvl === 3
+                                ? tokens.color.heat.level3
+                                : tokens.color.heat.level4;
+                      return (
+                        <View
+                          key={lvl}
+                          style={[
+                            styles.heatmapLegendSwatch,
+                            {
+                              backgroundColor: swatchColor,
+                              borderColor:
+                                lvl === 0 ? tokens.color.border.hairline : swatchColor,
+                            },
+                          ]}
+                        />
+                      );
+                    })}
+                    <Text style={[styles.heatmapLegend, { color: tokens.color.text.muted }]}>
+                      More
+                    </Text>
+                  </View>
                 </View>
+
                 <View
-                  accessibilityLabel={`${metrics.completedIn112Days} completed training sessions in the last 112 days`}
-                  style={styles.heatmapGrid}
+                  accessibilityLabel={metrics.consistency.accessibilityLabel}
+                  style={styles.heatmapBody}
                 >
-                  {Array.from({ length: 16 }, (_, weekIndex) => (
-                    <View key={`week-${weekIndex}`} style={styles.heatmapWeek}>
-                      {metrics.consistencyCells.slice(weekIndex * 7, weekIndex * 7 + 7).map((cell) => {
-                        const color =
-                          cell.count === 0
-                            ? tokens.color.heat.level0
-                            : cell.count === 1
-                              ? tokens.color.heat.level1
-                              : cell.count === 2
-                                ? tokens.color.heat.level2
-                                : cell.count === 3
-                                  ? tokens.color.heat.level3
-                                  : tokens.color.heat.level4;
-                        return (
-                          <View
-                            key={cell.dateKey}
-                            accessibilityLabel={`${cell.dateKey}: ${cell.count} workouts`}
-                            style={[styles.heatmapCell, { backgroundColor: color }]}
-                          />
-                        );
-                      })}
+                  {/* Week headers for early progressive 4–6 week view */}
+                  {metrics.consistency.windowWeeks <= 6 && (
+                    <View style={styles.heatmapWeekLabelsRow}>
+                      <View style={styles.heatmapDayRailSpacer} />
+                      <View style={styles.heatmapWeekLabelsTrack}>
+                        {metrics.consistency.weeks.map((week) => (
+                          <Text
+                            key={`lbl-${week.weekStartKey}`}
+                            numberOfLines={1}
+                            style={[
+                              styles.heatmapWeekLabel,
+                              {
+                                color: tokens.color.text.muted,
+                                fontFamily: tokens.typography.family.mono,
+                              },
+                            ]}
+                          >
+                            {week.label}
+                          </Text>
+                        ))}
+                      </View>
                     </View>
-                  ))}
+                  )}
+
+                  <View style={styles.heatmapMatrixRow}>
+                    <View style={styles.heatmapDayRail}>
+                      {CADENCE_LETTERS.map((letter, idx) => (
+                        <View
+                          key={`rail-${idx}`}
+                          style={
+                            metrics.consistency.windowWeeks <= 12
+                              ? styles.heatmapDayRailSlotBar
+                              : styles.heatmapDayRailSlotCompact
+                          }
+                        >
+                          <Text
+                            style={[
+                              styles.heatmapDayRailText,
+                              {
+                                color: tokens.color.text.muted,
+                                fontFamily: tokens.typography.family.mono,
+                              },
+                            ]}
+                          >
+                            {letter}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+
+                    <View
+                      style={[
+                        styles.heatmapGrid,
+                        metrics.consistency.windowWeeks <= 6 && styles.heatmapGridSpacious,
+                      ]}
+                    >
+                      {metrics.consistency.weeks.map((week) => (
+                        <View
+                          key={week.weekStartKey}
+                          style={[
+                            styles.heatmapWeek,
+                            metrics.consistency.windowWeeks <= 6 && styles.heatmapWeekSpacious,
+                          ]}
+                        >
+                          {week.cells.map((cell) => {
+                            const isLogged = cell.state === 'logged';
+                            const isFuture = cell.state === 'future';
+                            const isPreJourney = cell.state === 'pre_journey';
+                            const fillColor = isLogged
+                              ? cell.count === 1
+                                ? tokens.color.heat.level1
+                                : cell.count === 2
+                                  ? tokens.color.heat.level2
+                                  : cell.count === 3
+                                    ? tokens.color.heat.level3
+                                    : tokens.color.heat.level4
+                              : tokens.color.bg.well;
+
+                            const borderColor = cell.isToday
+                              ? tokens.color.text.primary
+                              : isLogged
+                                ? fillColor
+                                : tokens.color.border.hairline;
+
+                            const cellOpacity = isFuture ? 0.35 : isPreJourney ? 0.22 : 1;
+
+                            return (
+                              <View
+                                key={cell.dateKey}
+                                accessibilityLabel={`${cell.dateKey}: ${cell.count} workouts`}
+                                style={[
+                                  metrics.consistency.windowWeeks <= 12
+                                    ? styles.heatmapCellBar
+                                    : styles.heatmapCell,
+                                  {
+                                    backgroundColor: fillColor,
+                                    borderColor,
+                                    borderWidth: 1,
+                                    borderStyle:
+                                      (isFuture || isPreJourney) && !cell.isToday
+                                        ? 'dashed'
+                                        : 'solid',
+                                    opacity: cellOpacity,
+                                  },
+                                ]}
+                              />
+                            );
+                          })}
+                        </View>
+                      ))}
+                    </View>
+                  </View>
                 </View>
-                {metrics.completedIn112Days === 0 && (
+
+                {metrics.consistency.totalSessionsInWindow === 0 && (
                   <Text style={[styles.emptyHeatmap, { color: tokens.color.text.muted }]}>
-                    Log your first session to light up your consistency
+                    Log your first session to light up Week 1
                   </Text>
                 )}
               </View>
@@ -1189,12 +1423,31 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   circleIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
+  },
+  avatarIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  headerAvatarImg: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+  },
+  headerAvatarMonogram: {
+    fontSize: 12.5,
+    letterSpacing: 0.4,
+    includeFontPadding: false,
   },
   bentoRow: {
     flexDirection: 'row',
@@ -1216,7 +1469,6 @@ const styles = StyleSheet.create({
   },
   bentoTitle: {
     fontSize: 13,
-    fontWeight: '500',
     includeFontPadding: false,
   },
   bentoValue: {
@@ -1235,7 +1487,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   weightTrend: {
-    height: 26,
+    height: 60,
     width: '100%',
     marginTop: 'auto',
   },
@@ -1263,25 +1515,100 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
+    gap: 8,
+  },
+  heatmapTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  heatmapLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    flexShrink: 0,
+  },
+  heatmapLegendSwatch: {
+    width: 7,
+    height: 7,
+    borderRadius: 2,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   heatmapLegend: {
     fontSize: 9,
     includeFontPadding: false,
   },
+  heatmapBody: {
+    gap: 6,
+  },
+  heatmapWeekLabelsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heatmapDayRailSpacer: {
+    width: 12,
+  },
+  heatmapWeekLabelsTrack: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 6,
+  },
+  heatmapWeekLabel: {
+    flex: 1,
+    fontSize: 9,
+    letterSpacing: 0.3,
+    includeFontPadding: false,
+  },
+  heatmapMatrixRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 8,
+  },
+  heatmapDayRail: {
+    width: 12,
+    justifyContent: 'space-between',
+    gap: 3,
+  },
+  heatmapDayRailSlotBar: {
+    height: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heatmapDayRailSlotCompact: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heatmapDayRailText: {
+    fontSize: 8.5,
+    includeFontPadding: false,
+  },
   heatmapGrid: {
+    flex: 1,
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: 3,
+  },
+  heatmapGridSpacious: {
+    gap: 6,
   },
   heatmapWeek: {
     flex: 1,
     gap: 3,
   },
+  heatmapWeekSpacious: {
+    gap: 4,
+  },
   heatmapCell: {
     aspectRatio: 1,
     width: '100%',
-    borderRadius: 2,
+    borderRadius: 2.5,
+  },
+  heatmapCellBar: {
+    height: 16,
+    width: '100%',
+    borderRadius: 4,
   },
   emptyHeatmap: {
     fontSize: 11,
@@ -1553,6 +1880,16 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     width: 2.5,
+  },
+  weightBaselinePlaceholder: {
+    flex: 1,
+    justifyContent: 'center',
+    gap: 6,
+    paddingTop: 6,
+  },
+  weightBaselineHint: {
+    fontSize: 10,
+    includeFontPadding: false,
   },
   deloadBody: {
     flex: 1,

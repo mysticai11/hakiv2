@@ -22,6 +22,8 @@ export type RootStackParamList = {
   WorkoutLogger: { id: string };
   WorkoutDetail: { workoutId: string };
   Body: { initialTab?: BodySubTab } | undefined;
+  Profile: undefined;
+  Onboarding: { isReplay?: boolean } | undefined;
   Settings: undefined;
   SplitManager: undefined;
   ExerciseLibrary: undefined;

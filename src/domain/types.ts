@@ -5,6 +5,7 @@
 export type WeightUnit = 'kg' | 'lb';
 export type ThemeMode = 'dark' | 'light';
 export type SetType = 'working' | 'warmup' | 'drop' | 'failure';
+export type ProfileGoal = 'Strength' | 'Hypertrophy' | 'Recomp' | 'General';
 
 export type CanonicalMuscleId =
   | 'chest'
@@ -132,6 +133,7 @@ export interface ProgramLift {
   readonly repMin: number;
   readonly repMax: number;
   readonly restSec: number;
+  readonly targetRir?: number | null;
   readonly alternates?: readonly string[];
   readonly cue?: string;
   readonly increment?: number;
@@ -207,6 +209,7 @@ export interface MeasurementEntry {
   readonly shouldersCm?: number | null;
   readonly neckCm?: number | null;
   readonly calvesCm?: number | null;
+  readonly bodyFatPct?: number | null;
   readonly note?: string;
   readonly createdAt?: string;
 }

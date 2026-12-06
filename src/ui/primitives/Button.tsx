@@ -66,11 +66,12 @@ export function Button({
 
   let bgColor: string = tokens.color.control.primaryBg;
   let inkColor: string = tokens.color.control.primaryInk;
-  let borderColor = tokens.color.border.hairline;
+  let borderColor: string = 'transparent';
 
   if (tier === 'logSet' || confirmOnPress) {
     bgColor = tokens.color.control.logSetBg;
     inkColor = tokens.color.control.logSetInk;
+    borderColor = 'transparent';
   } else if (tier === 'secondary') {
     bgColor = tokens.color.control.secondaryBg;
     inkColor = tokens.color.control.secondaryInk;
@@ -86,9 +87,15 @@ export function Button({
   }
 
   if (disabled) {
-    bgColor = tier === 'tertiary' ? 'transparent' : tokens.color.control.disabledBg;
-    inkColor = tokens.color.control.disabledInk;
-    borderColor = tokens.color.border.hairline;
+    if (tier === 'tertiary') {
+      bgColor = 'transparent';
+      inkColor = tokens.color.control.disabledInk;
+      borderColor = 'transparent';
+    } else if (tier !== 'primary' && tier !== 'logSet') {
+      bgColor = tokens.color.control.disabledBg;
+      inkColor = tokens.color.control.disabledInk;
+      borderColor = tokens.color.border.hairline;
+    }
   }
 
   const handlePressIn = (): void => {
@@ -166,6 +173,7 @@ export function Button({
             borderRadius: compact ? tokens.radius.md : tokens.radius.cta,
             borderColor,
             borderWidth: borderColor === 'transparent' ? 0 : 1,
+            opacity: disabled ? 0.45 : 1,
           },
         ]}
       >
@@ -175,6 +183,7 @@ export function Button({
             styles.label,
             {
               color: inkColor,
+              opacity: 1,
               fontSize: compact
                 ? tokens.typography.size.caption
                 : isPrimaryTier

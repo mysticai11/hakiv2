@@ -21,6 +21,7 @@ export interface SheetScaffoldProps {
   readonly onClose: () => void;
   readonly footer?: React.ReactNode;
   readonly persistentBackdrop?: boolean;
+  readonly compactHeader?: boolean;
   readonly children: React.ReactNode;
 }
 
@@ -40,6 +41,7 @@ export function SheetScaffold({
   onClose,
   footer,
   persistentBackdrop = false,
+  compactHeader = false,
   children,
 }: SheetScaffoldProps): React.JSX.Element {
   const tokens = useTheme();
@@ -126,12 +128,14 @@ export function SheetScaffold({
         <View
           style={[
             styles.handleZone,
+            compactHeader && styles.handleZoneCompact,
             { borderTopColor: tokens.color.border.hairline },
           ]}
         >
           <View
             style={[
               styles.handleBar,
+              compactHeader && styles.handleBarCompact,
               { backgroundColor: tokens.color.specular.top },
             ]}
           />
@@ -208,12 +212,19 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     borderTopWidth: 1,
   },
+  handleZoneCompact: {
+    paddingTop: 6,
+    paddingBottom: 8,
+  },
   handleBar: {
     width: 36,
     height: 4,
     borderRadius: 2,
     alignSelf: 'center',
     marginBottom: 14,
+  },
+  handleBarCompact: {
+    marginBottom: 8,
   },
   headerRow: {
     flexDirection: 'row',

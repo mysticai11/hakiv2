@@ -57,10 +57,12 @@ export function SettingsScreen(): React.JSX.Element {
   const setBarWeightKg = useActiveSessionStore((s) => s.setBarWeightKg);
   const setAvailablePlatesKg = useActiveSessionStore((s) => s.setAvailablePlatesKg);
   const setVolumeLandmarkPreset = useActiveSessionStore((s) => s.setVolumeLandmarkPreset);
+  const setAutoAdvanceExercise = useActiveSessionStore((s) => s.setAutoAdvanceExercise);
 
   const theme = usePreferencesStore((s) => s.theme);
   const unit = usePreferencesStore((s) => s.unit);
   const autoStartRest = usePreferencesStore((s) => s.autoStartRest);
+  const autoAdvanceExercise = usePreferencesStore((s) => s.autoAdvanceExercise);
   const hapticsEnabled = usePreferencesStore((s) => s.hapticsEnabled);
   const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
   const defaultRestSeconds = usePreferencesStore((s) => s.defaultRestSeconds);
@@ -633,6 +635,40 @@ export function SettingsScreen(): React.JSX.Element {
               value={autoStartRest}
               accessibilityLabel="Auto-start rest timer"
               onValueChange={(v) => void updateProfile({ autoStartRest: v })}
+            />
+          </View>
+
+          <View style={styles.settingRow}>
+            <View style={styles.flexOne}>
+              <Text
+                style={[
+                  styles.rowTitle,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.semibold,
+                  },
+                ]}
+              >
+                Auto-advance exercise
+              </Text>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.body,
+                    fontWeight: tokens.typography.weight.regular,
+                  },
+                ]}
+              >
+                Collapses finished lifts and expands the next exercise automatically
+              </Text>
+            </View>
+            <HardwareToggle
+              value={autoAdvanceExercise}
+              accessibilityLabel="Auto-advance exercise"
+              onValueChange={(v) => void setAutoAdvanceExercise(v)}
             />
           </View>
 

@@ -75,7 +75,7 @@ describe('HAKI Volume Landmarks, 14-Region Recovery & Systemic Fatigue Engine', 
     });
     expect(first.percentage).toBe(report.overallReadinessPct);
     expect(first.status).toBe(
-      first.percentage < 40 ? 'recover' : first.percentage < 80 ? 'steady' : 'push'
+      first.percentage < 50 ? 'recover' : first.percentage < 80 ? 'steady' : 'push'
     );
   });
 

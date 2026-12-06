@@ -26,12 +26,12 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
-import { formatLoadNumber } from '../../domain/formatters';
-import { getPlateHeightRatio } from '../../domain/plates';
-import type {
-  MonthlyRecapModel,
-  WeeklyRecapModel,
-  WorkoutPosterModel,
+import {
+  computeStorySelfieCardLayout,
+  wrapPosterTitleLines,
+  type MonthlyRecapModel,
+  type WeeklyRecapModel,
+  type WorkoutPosterModel,
 } from '../../domain/posters';
 import type { ThemeMode } from '../../domain/types';
 import { getThemeTokens, type HakiTokens } from '../../theme/tokens';
@@ -72,27 +72,7 @@ function safeDispose(items: readonly (Disposable | null | undefined)[]): void {
 }
 
 function wrapTextLines(text: string, maxCharsPerLine: number, maxLines: number): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [''];
-  const lines: string[] = [];
-  let current = '';
-
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (candidate.length <= maxCharsPerLine) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      current = word;
-      if (lines.length === maxLines - 1) {
-        break;
-      }
-    }
-  }
-  if (current && lines.length < maxLines) {
-    lines.push(current);
-  }
-  return lines.slice(0, maxLines);
+  return wrapPosterTitleLines(text, maxCharsPerLine, maxLines);
 }
 
 export interface RenderedPosterResult {
@@ -305,7 +285,6 @@ export async function renderAndExportWorkoutPoster(params: {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { Skia } = require('@shopify/react-native-skia') as typeof import('@shopify/react-native-skia');
     const tokens = getThemeTokens(themeMode);
-    const darkTokens = getThemeTokens('dark');
 
     const surface = Skia.Surface.MakeOffscreen(model.width, model.height);
     if (!surface) {
@@ -333,46 +312,111 @@ export async function renderAndExportWorkoutPoster(params: {
       targets: null,
     });
 
-    const isStoryPhoto = model.aspect === '9:16' && Boolean(photoUri);
+    const isStoryAspect = model.aspect === '9:16';
 
-    if (isStoryPhoto && photoUri) {
-      // ============================================================
-      // 9:16 LEICA FRAME SELFIE STORY (1080 × 1920 px)
-      // ============================================================
-      canvas.drawColor(Skia.Color(darkTokens.color.bg.poster));
-
+    // Helper for crisp right-aligned text measurement using Skia Font API when available
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const measureTextWidth = (font: any, text: string, fallbackCharWidth: number): number => {
       try {
-        const photoData = await Skia.Data.fromURI(photoUri);
-        disposables.push(photoData);
-        const img = Skia.Image.MakeImageFromEncoded(photoData);
-        if (img) {
-          disposables.push(img);
-          const imgPaint = Skia.Paint();
-          disposables.push(imgPaint);
-          const scale = Math.max(model.width / img.width(), model.height / img.height());
-          const drawW = img.width() * scale;
-          const drawH = img.height() * scale;
-          const dx = (model.width - drawW) / 2;
-          const dy = (model.height - drawH) / 2;
-          canvas.drawImageRect(
-            img,
-            Skia.XYWHRect(0, 0, img.width(), img.height()),
-            Skia.XYWHRect(dx, dy, drawW, drawH),
-            imgPaint
-          );
+        if (typeof font.measureText === 'function') {
+          const rect = font.measureText(text);
+          if (rect && typeof rect.width === 'number' && rect.width > 0) {
+            return rect.width;
+          }
+        }
+        if (typeof font.getTextWidth === 'function') {
+          const w = font.getTextWidth(text);
+          if (typeof w === 'number' && w > 0) return w;
         }
       } catch {
-        // Continue over the dark canvas if image decoding fails.
+        // Fallback below
+      }
+      return text.length * fallbackCharWidth;
+    };
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const fitTextToWidth = (font: any, text: string, maxWidthPx: number, fallbackCharWidth: number): string => {
+      if (maxWidthPx <= 0) return '';
+      if (measureTextWidth(font, text, fallbackCharWidth) <= maxWidthPx) {
+        return text;
+      }
+      const trimmed = text.trim();
+      let end = trimmed.length - 1;
+      while (end > 1) {
+        const candidate = `${trimmed.slice(0, end).trimEnd()}…`;
+        if (measureTextWidth(font, candidate, fallbackCharWidth) <= maxWidthPx) {
+          return candidate;
+        }
+        end -= 1;
+      }
+      return `${trimmed.slice(0, 1)}…`;
+    };
+
+    if (isStoryAspect) {
+      // ============================================================
+      // 9:16 FLAGSHIP SELFIE STORY (1080 × 1920 px) — DARK & LIGHT
+      // ============================================================
+      const selfie = tokens.color.posterSelfie;
+      const isLightSelfie = themeMode === 'light';
+      canvas.drawColor(Skia.Color(tokens.color.bg.poster));
+
+      if (photoUri) {
+        try {
+          const photoData = await Skia.Data.fromURI(photoUri);
+          disposables.push(photoData);
+          const img = Skia.Image.MakeImageFromEncoded(photoData);
+          if (img) {
+            disposables.push(img);
+            const imgPaint = Skia.Paint();
+            disposables.push(imgPaint);
+            const scale = Math.max(model.width / img.width(), model.height / img.height());
+            const drawW = img.width() * scale;
+            const drawH = img.height() * scale;
+            const dx = (model.width - drawW) / 2;
+            const dy = (model.height - drawH) / 2;
+            canvas.drawImageRect(
+              img,
+              Skia.XYWHRect(0, 0, img.width(), img.height()),
+              Skia.XYWHRect(dx, dy, drawW, drawH),
+              imgPaint
+            );
+          }
+        } catch {
+          // Continue over poster canvas if image decoding fails.
+        }
       }
 
-      // Clean bottom 36% linear dark gradient scrim (zero frosted glass blur)
-      const scrimTop = Math.round(model.height * 0.62);
+      const visibleRows = model.rows.slice(0, 3);
+      const cardLayout = computeStorySelfieCardLayout({
+        title: model.title,
+        visibleLiftsCount: visibleRows.length,
+        overflowCount: model.overflowCount,
+        canvasWidth: model.width,
+        canvasHeight: model.height,
+      });
+
+      // Top & bottom atmospheric scrims (dark uses dark gradient scrims; light uses subtle paper wash at bottom)
+      if (!isLightSelfie) {
+        const topScrimPaint = Skia.Paint();
+        const topShader = Skia.Shader.MakeLinearGradient(
+          Skia.Point(0, 0),
+          Skia.Point(0, 420),
+          [Skia.Color(selfie.topScrim), Skia.Color('transparent')],
+          [0, 1],
+          0
+        );
+        topScrimPaint.setShader(topShader);
+        disposables.push(topShader, topScrimPaint);
+        canvas.drawRect(Skia.XYWHRect(0, 0, model.width, 420), topScrimPaint);
+      }
+
+      const scrimTop = Math.max(0, Math.min(Math.round(model.height * 0.54), cardLayout.cardTop - 160));
       const bottomScrimPaint = Skia.Paint();
       const bottomShader = Skia.Shader.MakeLinearGradient(
         Skia.Point(0, scrimTop),
         Skia.Point(0, model.height),
-        [Skia.Color('transparent'), Skia.Color(darkTokens.color.bg.canvas)],
-        [0, 0.85],
+        [Skia.Color('transparent'), Skia.Color(selfie.bottomScrim)],
+        [0, 0.9],
         0
       );
       bottomScrimPaint.setShader(bottomShader);
@@ -382,88 +426,156 @@ export async function renderAndExportWorkoutPoster(params: {
         bottomScrimPaint
       );
 
-      // Top-left 2 px Ember bar + `HAKI · DATE` micro-stamp (below 250 px Story UI safe zone)
-      const safeTopY = 264;
-      const padX = 64;
-      const emberPaint = makePaint(darkTokens.color.accent.ember);
-      const whiteInk = makePaint(darkTokens.color.text.primary);
-      const mutedInk = makePaint(darkTokens.color.text.secondary);
+      const padX = cardLayout.cardLeft;
+      const safeTopY = 232;
+      const inkPrimary = makePaint(selfie.inkPrimary);
+      const inkMuted = makePaint(selfie.inkMuted);
+      const accentPaint = makePaint(selfie.accent);
+      const hairlinePaint = makePaint(selfie.cardBorder);
+      hairlinePaint.setStrokeWidth(1.5);
 
       const stampFont = makeFont(fonts.monoBold, 24);
       const titleFont = makeFont(fonts.sansBold, 46);
-      const statValFont = makeFont(fonts.monoBold, 23);
-      const liftNameFont = makeFont(fonts.sansBold, 19);
-      const liftMetaFont = makeFont(fonts.monoRegular, 16);
+      const statLblFont = makeFont(fonts.monoRegular, 22);
+      const statValFont = makeFont(fonts.monoBold, 36);
+      const statValCompactFont = makeFont(fonts.monoBold, 30);
+      const liftNameFont = makeFont(fonts.sansBold, 28);
+      const liftMetaFont = makeFont(fonts.monoRegular, 23);
+      const footerFont = makeFont(fonts.monoRegular, 22);
 
-      canvas.drawRect(Skia.XYWHRect(padX, safeTopY - 22, 4, 28), emberPaint);
-      canvas.drawText(
-        `${model.brandTag}  ·  ${model.dateLabel.toUpperCase()}`,
-        padX + 18,
-        safeTopY,
-        whiteInk,
-        stampFont
-      );
-
-      // Dark telemetry card sits above the Story UI safe zone.
-      const bottomLimitY = model.height - 348;
-      const cardTop = Math.round(model.height * 0.61);
-      const cardLeft = padX;
-      const cardWidth = model.width - padX * 2;
-      const cardHeight = bottomLimitY - cardTop;
-      const cardPaint = makePaint(darkTokens.color.bg.scrim);
-      canvas.drawRRect(
-        Skia.RRectXY(
-          Skia.XYWHRect(cardLeft, cardTop, cardWidth, cardHeight),
-          28,
-          28
-        ),
-        cardPaint
-      );
-
-      const contentX = cardLeft + 30;
-      let cursorY = cardTop + 54;
-
-      const titleLines = wrapTextLines(model.title, 28, 2);
-      for (const line of titleLines) {
-        canvas.drawText(line, contentX, cursorY, whiteInk, titleFont);
-        cursorY += 48;
+      // Top Brand Badge (`| HAKI · DATE`) — Mineral Paper pill in Light, crisp stamp over scrim in Dark
+      const stampText = `${model.brandTag} · ${model.dateLabel.toUpperCase()}`;
+      if (isLightSelfie) {
+        const badgeW = Math.min(model.width - padX * 2, measureTextWidth(stampFont, stampText, 14.5) + 74);
+        const badgeH = 56;
+        const badgeRect = Skia.RRectXY(Skia.XYWHRect(padX, safeTopY - 38, badgeW, badgeH), 28, 28);
+        const badgeBg = makePaint(selfie.topBadgeBg);
+        canvas.drawRRect(badgeRect, badgeBg);
+        const badgeBorder = makePaint(selfie.topBadgeBorder);
+        badgeBorder.setStyle(1);
+        badgeBorder.setStrokeWidth(1.5);
+        canvas.drawRRect(badgeRect, badgeBorder);
+        canvas.drawRect(Skia.XYWHRect(padX + 24, safeTopY - 22, 4, 24), accentPaint);
+        canvas.drawText(stampText, padX + 42, safeTopY - 2, inkPrimary, stampFont);
+      } else {
+        canvas.drawRect(Skia.XYWHRect(padX, safeTopY - 22, 4, 26), accentPaint);
+        canvas.drawText(stampText, padX + 18, safeTopY, inkPrimary, stampFont);
       }
-      cursorY += 4;
 
-      const inlineStats = `${model.stats[0]?.value ?? '0'} sets · ${model.stats[1]?.value ?? '0'} · ${model.stats[2]?.value ?? '0m'}`;
-      canvas.drawText(inlineStats, contentX, cursorY, emberPaint, statValFont);
-      cursorY += 30;
+      // Dynamic-height Floating Editorial Telemetry Card (always anchored cleanly at y <= 1920 - 64)
+      const { cardLeft, cardTop, cardWidth, cardHeight, innerPadX, innerContentWidth } = cardLayout;
 
-      for (const row of model.rows.slice(0, 3)) {
-        const nameLines = wrapTextLines(row.name, 56, 2);
-        for (const line of nameLines) {
-          canvas.drawText(line, contentX, cursorY, whiteInk, liftNameFont);
-          cursorY += 21;
+      const cardPaint = makePaint(selfie.cardBg);
+      const cardRRect = Skia.RRectXY(
+        Skia.XYWHRect(cardLeft, cardTop, cardWidth, cardHeight),
+        32,
+        32
+      );
+      canvas.drawRRect(cardRRect, cardPaint);
+      const cardBorderPaint = makePaint(selfie.cardBorder);
+      cardBorderPaint.setStyle(1);
+      cardBorderPaint.setStrokeWidth(1.5);
+      canvas.drawRRect(cardRRect, cardBorderPaint);
+
+      const contentX = cardLeft + innerPadX;
+
+      cardLayout.titleLines.forEach((line, idx) => {
+        const safeLine = fitTextToWidth(titleFont, line, innerContentWidth, 26);
+        canvas.drawText(
+          safeLine,
+          contentX,
+          cardLayout.titleStartY + idx * cardLayout.titleLineHeight,
+          inkPrimary,
+          titleFont
+        );
+      });
+
+      // 3-Column Stat Strip (`SETS | VOLUME | TIME`)
+      const statColW = innerContentWidth / 3;
+      model.stats.forEach((st, idx) => {
+        const sx = contentX + idx * statColW;
+        if (idx > 0) {
+          canvas.drawLine(
+            sx - 16,
+            cardLayout.statLabelY - 20,
+            sx - 16,
+            cardLayout.statValueY + 8,
+            hairlinePaint
+          );
+        }
+        canvas.drawText(st.label, sx, cardLayout.statLabelY, inkMuted, statLblFont);
+        const maxStatW = statColW - (idx > 0 ? 28 : 20);
+        const useCompact = measureTextWidth(statValFont, st.value, 22) > maxStatW;
+        const chosenFont = useCompact ? statValCompactFont : statValFont;
+        const safeStatVal = fitTextToWidth(chosenFont, st.value, maxStatW, useCompact ? 18 : 22);
+        canvas.drawText(
+          safeStatVal,
+          sx,
+          cardLayout.statValueY,
+          idx === 1 ? accentPaint : inkPrimary,
+          chosenFont
+        );
+      });
+
+      if (visibleRows.length > 0) {
+        canvas.drawLine(
+          contentX,
+          cardLayout.dividerY,
+          contentX + innerContentWidth,
+          cardLayout.dividerY,
+          hairlinePaint
+        );
+      }
+
+      // Top 3 Lifts — full-width stacked 2-line rows (name on line 1, muted mono metric right below)
+      visibleRows.forEach((row, idx) => {
+        const rowY = cardLayout.liftsStartY + idx * cardLayout.rowHeight;
+        const prOffset = row.hasPR ? 14 : 0;
+        const maxFullWidth = Math.max(120, innerContentWidth - prOffset);
+        const safeName = fitTextToWidth(liftNameFont, row.name, maxFullWidth, 16.5);
+        const safeSummary = fitTextToWidth(liftMetaFont, row.setsRepsSummary, maxFullWidth, 13.8);
+        if (row.hasPR) {
+          canvas.drawRect(Skia.XYWHRect(contentX, rowY - 22, 4, 48), accentPaint);
         }
         canvas.drawText(
-          `${row.workingSetsCount}× · ${row.topSetLabel}`,
-          contentX,
-          cursorY + 1,
-          row.hasPR ? emberPaint : mutedInk,
+          safeName,
+          contentX + prOffset,
+          rowY,
+          inkPrimary,
+          liftNameFont
+        );
+        canvas.drawText(
+          safeSummary,
+          contentX + prOffset,
+          rowY + cardLayout.liftMetricOffsetY,
+          row.hasPR ? accentPaint : inkMuted,
           liftMetaFont
         );
-        cursorY += 25;
+      });
+
+      if (cardLayout.hasOverflow && model.overflowLabel) {
+        canvas.drawText(model.overflowLabel, contentX, cardLayout.overflowY, inkMuted, footerFont);
+      }
+
+      const cardFooterY = cardLayout.footerY;
+      canvas.drawText('HAKI // STRENGTH LOG', contentX, cardFooterY, inkMuted, footerFont);
+      if (model.prCount > 0) {
+        const prTag = model.prCount === 1 ? '1 PERSONAL RECORD' : `${model.prCount} PERSONAL RECORDS`;
+        const prW = measureTextWidth(footerFont, prTag, 13.2);
+        canvas.drawText(prTag, contentX + innerContentWidth - prW, cardFooterY, accentPaint, footerFont);
       }
     } else {
       // ============================================================
-      // 4:5 SWISS TECHNICAL SPEC SHEET (1080 × 1350 px)
-      // (Also serves as non-photo 9:16 editorial vertical spec sheet)
+      // 4:5 FLAGSHIP EDITORIAL SPEC SHEET (1080 × 1350 px)
       // ============================================================
       canvas.drawColor(Skia.Color(tokens.color.bg.poster));
 
-      const margin = model.frameMode === 'framed' ? 68 : 48;
-      const x0 = margin + 16;
-      const contentW = model.width - x0 * 2;
+      const pad = 72;
+      const x0 = pad;
+      const contentW = model.width - pad * 2;
 
       const hairlinePaint = makePaint(tokens.color.border.hairline);
       hairlinePaint.setStrokeWidth(1.5);
-      const crosshairPaint = makePaint(tokens.color.border.control);
-      crosshairPaint.setStrokeWidth(2);
       const primaryInk = makePaint(tokens.color.text.primary);
       const secondaryInk = makePaint(tokens.color.text.secondary);
       const mutedInk = makePaint(tokens.color.text.muted);
@@ -471,56 +583,100 @@ export async function renderAndExportWorkoutPoster(params: {
       const wellPaint = makePaint(tokens.color.bg.well);
       const surfacePaint = makePaint(tokens.color.bg.surface1);
 
-      // 16 px corner vernier registration crosshairs
-      drawCornerCrosshairs(canvas, crosshairPaint, model.width, model.height, margin - 14);
-
       const brandFont = makeFont(fonts.monoBold, 24);
-      const metaFont = makeFont(fonts.monoRegular, 24);
-      const titleFont = makeFont(fonts.sansBold, model.typography.titlePx);
-      const statLabelFont = makeFont(fonts.monoRegular, 22);
-      const statValueFont = makeFont(fonts.monoBold, 52);
-      const rowNameFont = makeFont(fonts.sansBold, 30);
-      const rowMetaFont = makeFont(fonts.monoRegular, 28);
+      const subtitleFont = makeFont(fonts.monoRegular, 22);
+      const titleFont = makeFont(fonts.sansBold, 58);
+      const heroLabelFont = makeFont(fonts.monoRegular, 22);
+      const heroValueSize = model.tonnageLabel.length >= 9 ? 66 : 78;
+      const heroValueFont = makeFont(fonts.monoBold, heroValueSize);
+      const subStatLblFont = makeFont(fonts.monoRegular, 22);
+      const subStatValFont = makeFont(fonts.monoBold, 34);
+      const sectionLblFont = makeFont(fonts.monoBold, 22);
+      const rowNameFont = makeFont(fonts.sansBold, 28);
+      const rowSummaryFont = makeFont(fonts.monoRegular, 28);
       const footerFont = makeFont(fonts.monoRegular, 22);
 
-      // Header Row (`HAKI` mono + date · duration)
-      let cursorY = margin + 42;
-      canvas.drawRect(Skia.XYWHRect(x0, cursorY - 22, 4, 26), emberInk);
-      canvas.drawText(model.brandTag, x0 + 18, cursorY, primaryInk, brandFont);
-
-      const headerMeta = `${model.dateLabel.toUpperCase()}  ·  ${model.durationLabel.toUpperCase()}`;
+      // Top Brand Header: 4×28 px Ember bar + `HAKI · DATE`
+      let cursorY = pad + 26;
+      canvas.drawRect(Skia.XYWHRect(x0, cursorY - 22, 4, 28), emberInk);
       canvas.drawText(
-        headerMeta,
-        x0 + contentW - Math.min(480, headerMeta.length * 14.4),
+        `${model.brandTag}  ·  ${model.dateLabel.toUpperCase()}`,
+        x0 + 18,
         cursorY,
-        secondaryInk,
-        metaFont
+        primaryInk,
+        brandFont
       );
 
-      cursorY += 78;
-      const titleLines = wrapTextLines(model.title, 22, 2);
+      // 2-Line 58 px Bold Workout Title
+      cursorY += 76;
+      const titleLines = wrapTextLines(model.title, 24, 2);
       for (const line of titleLines) {
         canvas.drawText(line, x0, cursorY, primaryInk, titleFont);
-        cursorY += model.typography.titlePx + 10;
+        cursorY += 66;
       }
-      cursorY += 16;
+
+      if (model.topMuscles.length > 0) {
+        canvas.drawText(
+          model.topMuscles.join('  ·  ').toUpperCase(),
+          x0,
+          cursorY + 2,
+          mutedInk,
+          subtitleFont
+        );
+        cursorY += 34;
+      } else {
+        cursorY += 8;
+      }
 
       // Top Hairline Rule
       canvas.drawLine(x0, cursorY, x0 + contentW, cursorY, hairlinePaint);
-      cursorY += 28;
+      cursorY += 32;
 
-      // Hairline-Split Middle: Left 48% Front+Back 14-group Anatomy | Right 52% 3 Stacked Monumental Stats
-      const middleH = 380;
-      const leftW = Math.round(contentW * 0.48);
-      const dividerX = x0 + leftW;
+      // 2-Column Hero Band: Left 54% Tonnage + 3-Col Sub-Stats | Right 46% Front+Back Anatomy + Legend
+      const heroH = 340;
+      const leftW = Math.round(contentW * 0.54);
+      const rightX = x0 + leftW + 24;
+      const rightW = contentW - leftW - 24;
 
-      const anatomyBg = Skia.RRectXY(Skia.XYWHRect(x0, cursorY, leftW - 20, middleH), 18, 18);
+      // Left Hero Column
+      canvas.drawText('TOTAL VOLUME', x0, cursorY + 28, mutedInk, heroLabelFont);
+      canvas.drawText(model.tonnageLabel, x0, cursorY + 124, primaryInk, heroValueFont);
+
+      // Compact 3-Column Sub-Stats (`DURATION | SETS | LIFTS`)
+      const subStripY = cursorY + 206;
+      canvas.drawLine(x0, subStripY - 24, x0 + leftW - 12, subStripY - 24, hairlinePaint);
+      const subStats = [
+        { label: 'DUR', value: model.compactDurationLabel },
+        { label: 'SETS', value: model.workingSetsLabel },
+        { label: 'LIFTS', value: String(model.totalLiftsCount) },
+      ];
+      const subColW = (leftW - 12) / 3;
+      subStats.forEach((st, idx) => {
+        const sx = x0 + idx * subColW;
+        canvas.drawText(st.label, sx, subStripY + 14, mutedInk, subStatLblFont);
+        canvas.drawText(
+          st.value,
+          sx,
+          subStripY + 62,
+          idx === 1 && model.prCount > 0 ? emberInk : primaryInk,
+          subStatValFont
+        );
+      });
+
+      // Right Anatomy Well + 5-Step Heat Legend
+      const anatomyCardH = heroH;
+      const anatomyBg = Skia.RRectXY(Skia.XYWHRect(rightX, cursorY, rightW, anatomyCardH), 22, 22);
       canvas.drawRRect(anatomyBg, wellPaint);
+      const anatomyBorder = makePaint(tokens.color.border.hairline);
+      anatomyBorder.setStyle(1);
+      anatomyBorder.setStrokeWidth(1.5);
+      canvas.drawRRect(anatomyBg, anatomyBorder);
 
-      const figH = 330;
+      const figH = 248;
       const figW = Math.round((ANATOMY_VIEWBOX_WIDTH / ANATOMY_VIEWBOX_HEIGHT) * figH);
-      const figStartX = x0 + Math.round((leftW - 20 - (figW * 2 + 18)) / 2);
-      const figY = cursorY + 26;
+      const figGap = 20;
+      const figStartX = rightX + Math.round((rightW - (figW * 2 + figGap)) / 2);
+      const figY = cursorY + 24;
 
       drawSkiaAnatomyFigure({
         Skia,
@@ -539,7 +695,7 @@ export async function renderAndExportWorkoutPoster(params: {
         Skia,
         canvas,
         side: 'back',
-        x: figStartX + figW + 18,
+        x: figStartX + figW + figGap,
         y: figY,
         height: figH,
         telemetry,
@@ -549,136 +705,79 @@ export async function renderAndExportWorkoutPoster(params: {
         disposables,
       });
 
-      // Vertical hairline split
-      canvas.drawLine(dividerX, cursorY, dividerX, cursorY + middleH, hairlinePaint);
-
-      // Right 52%: 3 stacked monumental tabular stats
-      const rightX = dividerX + 36;
-      const statStepY = Math.round(middleH / 3);
-      model.stats.forEach((st, idx) => {
-        const sy = cursorY + idx * statStepY + 34;
-        if (idx > 0) {
-          canvas.drawLine(
-            rightX,
-            cursorY + idx * statStepY,
-            x0 + contentW,
-            cursorY + idx * statStepY,
-            hairlinePaint
-          );
-        }
-        canvas.drawText(st.label, rightX, sy, mutedInk, statLabelFont);
-        canvas.drawText(
-          st.value,
-          rightX,
-          sy + 58,
-          idx === 0 && model.prCount > 0 ? emberInk : primaryInk,
-          statValueFont
+      // 5-Step `LOW — HIGH` legend
+      const legendY = cursorY + anatomyCardH - 34;
+      const heatLevels: readonly (0 | 1 | 2 | 3 | 4)[] = [0, 1, 2, 3, 4];
+      const swatchW = 24;
+      const swatchGap = 8;
+      const swatchesTotalW = heatLevels.length * swatchW + (heatLevels.length - 1) * swatchGap;
+      const swatchStartX = rightX + Math.round((rightW - swatchesTotalW) / 2);
+      canvas.drawText('LOW', swatchStartX - 58, legendY + 12, mutedInk, footerFont);
+      heatLevels.forEach((lvl, idx) => {
+        const swPaint = makePaint(getAnatomyHeatColor(lvl, tokens));
+        canvas.drawRRect(
+          Skia.RRectXY(
+            Skia.XYWHRect(swatchStartX + idx * (swatchW + swatchGap), legendY - 2, swatchW, 12),
+            4,
+            4
+          ),
+          swPaint
         );
       });
+      canvas.drawText('HIGH', swatchStartX + swatchesTotalW + 14, legendY + 12, mutedInk, footerFont);
 
-      cursorY += middleH + 28;
+      cursorY += heroH + 34;
       canvas.drawLine(x0, cursorY, x0 + contentW, cursorY, hairlinePaint);
-      cursorY += 32;
+      cursorY += 42;
 
-      // 2-Column Unwrapped Exercise Manifest (up to 6 lifts, >= 28 px floor)
-      const colGap = 24;
-      const colW = Math.floor((contentW - colGap) / 2);
-      const cellH = 108;
+      // SESSION LOG Single-Column Crisp Table (up to 6 rows, full name truncated only >30 chars)
+      canvas.drawText('SESSION LOG', x0, cursorY, mutedInk, sectionLblFont);
+      cursorY += 22;
 
-      model.rows.forEach((row, idx) => {
-        const col = idx % 2;
-        const r = Math.floor(idx / 2);
-        const cx = x0 + col * (colW + colGap);
-        const cy = cursorY + r * (cellH + 14);
-
-        const cellRect = Skia.RRectXY(Skia.XYWHRect(cx, cy, colW, cellH), 14, 14);
-        canvas.drawRRect(cellRect, surfacePaint);
-
-        if (row.hasPR) {
-          canvas.drawRect(Skia.XYWHRect(cx, cy + 16, 4, cellH - 32), emberInk);
+      const rowH = 68;
+      model.rows.slice(0, 6).forEach((row, idx) => {
+        const ry = cursorY + idx * rowH;
+        if (idx % 2 === 0) {
+          canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(x0, ry + 6, contentW, rowH - 8), 12, 12), surfacePaint);
         }
+        if (row.hasPR) {
+          canvas.drawRect(Skia.XYWHRect(x0, ry + 18, 4, rowH - 32), emberInk);
+        }
+        const safeName = row.name.length > 30 ? `${row.name.slice(0, 29)}…` : row.name;
+        const textBaselineY = ry + 45;
+        canvas.drawText(safeName, x0 + 20, textBaselineY, primaryInk, rowNameFont);
 
-        const safeName = row.name.length > 19 ? `${row.name.slice(0, 18)}…` : row.name;
-        canvas.drawText(safeName, cx + 20, cy + 44, primaryInk, rowNameFont);
+        const rightLabel = row.hasPR ? `PR · ${row.setsRepsSummary}` : row.setsRepsSummary;
+        const rightWpx = measureTextWidth(rowSummaryFont, rightLabel, 16.8);
         canvas.drawText(
-          `${row.workingSetsCount}× · ${row.topSetLabel}`,
-          cx + 20,
-          cy + 84,
+          rightLabel,
+          x0 + contentW - 20 - rightWpx,
+          textBaselineY,
           row.hasPR ? emberInk : secondaryInk,
-          rowMetaFont
+          rowSummaryFont
         );
       });
 
-      const manifestRowsCount = Math.ceil(model.rows.length / 2);
-      cursorY += manifestRowsCount * (cellH + 14) + 12;
-
+      const logBottomY = cursorY + Math.min(6, model.rows.length) * rowH + 22;
       if (model.overflowLabel) {
-        canvas.drawText(model.overflowLabel, x0, cursorY + 24, mutedInk, rowMetaFont);
+        canvas.drawText(model.overflowLabel, x0 + 20, logBottomY, mutedInk, footerFont);
       }
 
-      // Footer: Live Plate Strip for Heaviest Barbell Lift + `HAKI // STRENGTH LOG`
-      const footerTopY = model.height - margin - 118;
-      canvas.drawLine(x0, footerTopY, x0 + contentW, footerTopY, hairlinePaint);
+      // Clean Footer Rule
+      const footerRuleY = model.height - pad - 56;
+      canvas.drawLine(x0, footerRuleY, x0 + contentW, footerRuleY, hairlinePaint);
+      const footerTextY = model.height - pad - 12;
+      canvas.drawText('HAKI // STRENGTH LOG', x0, footerTextY, mutedInk, footerFont);
 
-      if (model.heaviestBarbellLift) {
-        const lift = model.heaviestBarbellLift;
-        const sol = lift.plateSolution;
-        const barY = footerTopY + 46;
-
-        // Draw miniature end-on barbell sleeve + proportional disks
-        const sleeveX = x0;
-        canvas.drawRect(Skia.XYWHRect(sleeveX, barY - 3, 180, 6), mutedInk);
-        canvas.drawRect(Skia.XYWHRect(sleeveX + 20, barY - 12, 8, 24), primaryInk);
-
-        let diskX = sleeveX + 34;
-        for (const disk of sol.sleeveDisks.slice(0, 8)) {
-          const dh = Math.round(44 * getPlateHeightRatio(disk.weightKg));
-          const dw = disk.weightKg >= 15 ? 12 : 9;
-          canvas.drawRRect(
-            Skia.RRectXY(Skia.XYWHRect(diskX, barY - dh / 2, dw, dh), 3, 3),
-            emberInk
-          );
-          diskX += dw + 4;
-        }
-
-        const plateText =
-          sol.perSide.length > 0
-            ? `${sol.perSide
-                .map((p) =>
-                  p.count > 1
-                    ? `${p.count}×${formatLoadNumber(p.weightKg, 'kg')}`
-                    : formatLoadNumber(p.weightKg, 'kg')
-                )
-                .join('+')} /SIDE`
-            : `${formatLoadNumber(sol.barWeightKg, 'kg')} BAR`;
-
-        canvas.drawText(
-          `${lift.exerciseName.toUpperCase()} · ${lift.topSetLabel}`,
-          x0 + 204,
-          footerTopY + 38,
-          primaryInk,
-          footerFont
-        );
-        canvas.drawText(plateText, x0 + 204, footerTopY + 68, emberInk, footerFont);
-      }
-
+      const rightFooter = model.prCount > 0 ? 'PERSONAL RECORD' : 'OFFLINE VAULT';
+      const rightFooterW = measureTextWidth(footerFont, rightFooter, 13.5);
       canvas.drawText(
-        'HAKI // STRENGTH LOG',
-        x0,
-        model.height - margin - 12,
-        mutedInk,
+        rightFooter,
+        x0 + contentW - rightFooterW,
+        footerTextY,
+        model.prCount > 0 ? emberInk : mutedInk,
         footerFont
       );
-      if (model.topMuscles.length > 0) {
-        const musclesStr = model.topMuscles.join(' · ').toUpperCase();
-        canvas.drawText(
-          musclesStr,
-          x0 + contentW - Math.min(460, musclesStr.length * 13.2),
-          model.height - margin - 12,
-          secondaryInk,
-          footerFont
-        );
-      }
     }
 
     surface.flush();

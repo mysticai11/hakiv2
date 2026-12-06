@@ -7,6 +7,7 @@ import {
   View,
   type GestureResponderEvent,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, {
   Circle as SvgCircle,
   G,
@@ -14,6 +15,7 @@ import Svg, {
   Path as SvgPath,
   Text as SvgText,
 } from 'react-native-svg';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
   getWeeklyMuscleTargets,
   type RegionRecoveryState,
@@ -416,6 +418,24 @@ export function MuscleHeatmap({
   const [atlasMode, setAtlasMode] = useState<AnatomyAtlasMode>(initialMode);
   const [atlasView, setAtlasView] = useState<'body' | 'radar'>('body');
   const [selectedRegion, setSelectedRegion] = useState<AnatomyRegionId | null>(null);
+  const [showAllMuscles, setShowAllMuscles] = useState(false);
+
+  const atlasViewSwipeGesture = useMemo(() => {
+    const toggleAtlasViewFromSwipe = (direction: -1 | 1): void => {
+      const next: 'body' | 'radar' = direction > 0 ? 'radar' : 'body';
+      if (next === atlasView) return;
+      haptics.clockTick();
+      setAtlasView(next);
+    };
+    return Gesture.Pan()
+      .activeOffsetX([-20, 20])
+      .failOffsetY([-12, 12])
+      .onEnd((event) => {
+        if (Math.abs(event.translationX) >= 48) {
+          scheduleOnRN(toggleAtlasViewFromSwipe, event.translationX < 0 ? 1 : -1);
+        }
+      });
+  }, [atlasView]);
 
   useEffect(() => {
     setAtlasMode(initialMode);
@@ -573,12 +593,25 @@ export function MuscleHeatmap({
       ? `${radarValues.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')} Z`
       : '';
 
+  const orderedMuscles = useMemo(() => {
+    const list = [...CANONICAL_MUSCLE_ORDER];
+    if (effectiveMode === 'recovery') {
+      return list.sort(
+        (a, b) => recoveryByMuscle[a].freshnessPct - recoveryByMuscle[b].freshnessPct
+      );
+    }
+    return list.sort((a, b) => (muscleSets[b] ?? 0) - (muscleSets[a] ?? 0));
+  }, [effectiveMode, recoveryByMuscle, muscleSets]);
+
+  const visibleMuscles = showAllMuscles ? orderedMuscles : orderedMuscles.slice(0, 6);
+
   return (
-    <ForgedSurface
-      variant="surface1"
-      radius={tokens.radius.hero}
-      style={styles.forgedCard}
-    >
+    <View style={styles.atlasStack}>
+      <ForgedSurface
+        variant="surface1"
+        radius={tokens.radius.hero}
+        style={styles.forgedCard}
+      >
       {/* Integrated Top Telemetry Header + Vol/Rec Toggle + Corner Front/Back Flip */}
       <View style={styles.topHeaderRow}>
         <Pressable
@@ -641,7 +674,10 @@ export function MuscleHeatmap({
                   accessibilityRole="button"
                   accessibilityLabel={`${view === 'body' ? 'Body anatomy' : '12-muscle radar'} view`}
                   accessibilityState={{ selected: active }}
-                  onPress={() => setAtlasView(view)}
+                  onPress={() => {
+                    haptics.lightTick();
+                    setAtlasView(view);
+                  }}
                   style={[
                     styles.modePillBtn,
                     active && {
@@ -788,18 +824,19 @@ export function MuscleHeatmap({
         </View>
       </View>
 
-      {/* Recessed Diagram Well */}
-      <View
-        style={[
-          styles.diagramBed,
-          {
-            backgroundColor: tokens.color.bg.well,
-            borderRadius: tokens.radius.card,
-            borderWidth: 1,
-            borderColor: tokens.color.border.hairline,
-          },
-        ]}
-      >
+      {/* Recessed Diagram Well (swipe horizontally to toggle Body <-> Radar) */}
+      <GestureDetector gesture={atlasViewSwipeGesture}>
+        <View
+          style={[
+            styles.diagramBed,
+            {
+              backgroundColor: tokens.color.bg.well,
+              borderRadius: tokens.radius.card,
+              borderWidth: 1,
+              borderColor: tokens.color.border.hairline,
+            },
+          ]}
+        >
         {atlasView === 'radar' ? (
           <Svg
             width="100%"
@@ -920,63 +957,8 @@ export function MuscleHeatmap({
             onSelectRegion={setSelectedRegion}
           />
         )}
-      </View>
-
-      <View style={styles.muscleProgressGrid}>
-        {CANONICAL_MUSCLE_ORDER.map((muscle) => {
-          const sets = muscleSets[muscle] ?? 0;
-          const target = weeklyTargets[muscle];
-          const recovery = recoveryByMuscle[muscle];
-          const progress =
-            effectiveMode === 'recovery'
-              ? recovery.freshnessPct
-              : Math.min(100, Math.round((sets / target) * 100));
-          const summary =
-            effectiveMode === 'recovery'
-              ? recovery.hoursRemaining > 0
-                ? `${recovery.freshnessPct}% (~${recovery.hoursRemaining}h)`
-                : `${recovery.freshnessPct}% (ready)`
-              : `${sets}/${target}`;
-          const fillColor =
-            effectiveMode === 'recovery'
-              ? getRecoveryFillColor(recovery.status, tokens)
-              : tokens.color.accent.ember;
-          return (
-            <View key={`progress-${muscle}`} style={styles.muscleProgressItem}>
-              <View style={styles.muscleProgressLabelRow}>
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.muscleProgressName,
-                    { color: tokens.color.text.secondary, fontFamily: tokens.typography.family.body },
-                  ]}
-                >
-                  {formatMuscleLabel(muscle)}
-                </Text>
-                <Text
-                  style={[
-                    styles.muscleProgressCount,
-                    { color: tokens.color.text.primary, fontFamily: tokens.typography.family.mono },
-                  ]}
-                >
-                  {summary}
-                </Text>
-              </View>
-              <View style={[styles.muscleProgressTrack, { backgroundColor: tokens.color.bg.surface2 }]}>
-                <View
-                  style={[
-                    styles.muscleProgressFill,
-                    {
-                      width: `${progress}%`,
-                      backgroundColor: fillColor,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
-          );
-        })}
-      </View>
+        </View>
+      </GestureDetector>
 
       {/* Bottom Legend Bar (5-Step Volume Heat OR 3-State Recovery) */}
       {effectiveMode === 'recovery' ? (
@@ -1052,7 +1034,137 @@ export function MuscleHeatmap({
           </Text>
         </View>
       )}
-    </ForgedSurface>
+      </ForgedSurface>
+
+      {/* Separate Muscle Breakdown Card (top 6 active muscles + expand toggle) */}
+      <View
+        style={[
+          styles.breakdownCard,
+          {
+            backgroundColor: tokens.color.bg.surface1,
+            borderColor: tokens.color.border.hairline,
+            borderRadius: tokens.radius.card,
+          },
+        ]}
+      >
+        <View style={styles.breakdownHeader}>
+          <Text
+            style={[
+              styles.kickerText,
+              {
+                color: tokens.color.text.muted,
+                fontFamily: tokens.typography.family.mono,
+                fontWeight: tokens.typography.weight.regular,
+              },
+            ]}
+          >
+            {effectiveMode === 'recovery' ? 'MUSCLE RECOVERY' : 'MUSCLE BREAKDOWN'}
+          </Text>
+          <Text
+            style={[
+              styles.breakdownMeta,
+              {
+                color: tokens.color.text.muted,
+                fontFamily: tokens.typography.family.mono,
+              },
+            ]}
+          >
+            {showAllMuscles
+              ? `${orderedMuscles.length} groups`
+              : `Top ${visibleMuscles.length} of ${orderedMuscles.length}`}
+          </Text>
+        </View>
+
+        <View style={styles.muscleProgressGrid}>
+          {visibleMuscles.map((muscle) => {
+            const sets = muscleSets[muscle] ?? 0;
+            const target = weeklyTargets[muscle];
+            const recovery = recoveryByMuscle[muscle];
+            const progress =
+              effectiveMode === 'recovery'
+                ? recovery.freshnessPct
+                : Math.min(100, Math.round((sets / target) * 100));
+            const summary =
+              effectiveMode === 'recovery'
+                ? recovery.hoursRemaining > 0
+                  ? `${recovery.freshnessPct}% (~${recovery.hoursRemaining}h)`
+                  : `${recovery.freshnessPct}% (ready)`
+                : `${sets}/${target}`;
+            const fillColor =
+              effectiveMode === 'recovery'
+                ? getRecoveryFillColor(recovery.status, tokens)
+                : tokens.color.accent.ember;
+            return (
+              <View key={`progress-${muscle}`} style={styles.muscleProgressItem}>
+                <View style={styles.muscleProgressLabelRow}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.muscleProgressName,
+                      {
+                        color: tokens.color.text.secondary,
+                        fontFamily: tokens.typography.family.body,
+                      },
+                    ]}
+                  >
+                    {formatMuscleLabel(muscle)}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.muscleProgressCount,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.mono,
+                      },
+                    ]}
+                  >
+                    {summary}
+                  </Text>
+                </View>
+                <View style={[styles.muscleProgressTrack, { backgroundColor: tokens.color.bg.surface2 }]}>
+                  <View
+                    style={[
+                      styles.muscleProgressFill,
+                      {
+                        width: `${progress}%`,
+                        backgroundColor: fillColor,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            );
+          })}
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            showAllMuscles ? 'Show top 6 muscles' : `Show all ${orderedMuscles.length} muscles`
+          }
+          onPress={() => {
+            haptics.lightTick();
+            setShowAllMuscles((prev) => !prev);
+          }}
+          style={[
+            styles.expandToggleBtn,
+            { borderTopColor: tokens.color.border.hairline },
+          ]}
+        >
+          <Text
+            style={[
+              styles.expandToggleText,
+              {
+                color: tokens.color.text.secondary,
+                fontFamily: tokens.typography.family.mono,
+              },
+            ]}
+          >
+            {showAllMuscles ? 'Show fewer muscles' : `Show all ${orderedMuscles.length} muscles`}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -1067,9 +1179,40 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 1,
   },
+  atlasStack: {
+    gap: 14,
+  },
   forgedCard: {
     padding: 16,
     gap: 14,
+  },
+  breakdownCard: {
+    padding: 16,
+    borderWidth: 1,
+    gap: 12,
+  },
+  breakdownHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  breakdownMeta: {
+    fontSize: 10.5,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  expandToggleBtn: {
+    minHeight: 44,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  expandToggleText: {
+    fontSize: 11.5,
+    letterSpacing: 0.4,
+    includeFontPadding: false,
   },
   topHeaderRow: {
     flexDirection: 'column',
@@ -1161,11 +1304,13 @@ const styles = StyleSheet.create({
   muscleProgressGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    justifyContent: 'space-between',
+    rowGap: 12,
+    columnGap: 12,
   },
   muscleProgressItem: {
-    width: '45%',
-    gap: 4,
+    width: '47%',
+    gap: 5,
   },
   muscleProgressLabelRow: {
     flexDirection: 'row',

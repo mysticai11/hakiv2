@@ -120,6 +120,8 @@ function normalizeMeasurementEntry(raw: Record<string, unknown>, idx: number): M
     shouldersCm: raw.shouldersCm !== undefined && raw.shouldersCm !== null ? asNumber(raw.shouldersCm, 0) : null,
     neckCm: raw.neckCm !== undefined && raw.neckCm !== null ? asNumber(raw.neckCm, 0) : null,
     calvesCm: raw.calvesCm !== undefined && raw.calvesCm !== null ? asNumber(raw.calvesCm, 0) : null,
+    bodyFatPct:
+      raw.bodyFatPct !== undefined && raw.bodyFatPct !== null ? asNumber(raw.bodyFatPct, 0) : null,
     note: typeof raw.note === 'string' ? raw.note : undefined,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
   };

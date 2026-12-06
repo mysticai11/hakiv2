@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -14,7 +15,12 @@ import Animated, {
   FadeIn,
   FadeOut,
   LinearTransition,
+  useAnimatedStyle,
   useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import {
@@ -31,14 +37,20 @@ import {
   formatLoadNumber,
   formatMuscleLabel,
   formatPrevSet,
-  formatVolume,
+  formatTonnage,
   kgToUnit,
   unitToKg,
 } from '../../src/domain/formatters';
 import { getSystemicReadiness } from '../../src/domain/fatigue';
 import { evaluateExerciseProgression } from '../../src/domain/progression';
 import type { SetType, WorkoutExercise, WorkoutSet } from '../../src/domain/types';
-import { getPreviousExerciseSets } from '../../src/domain/workout';
+import {
+  areAllSessionWorkingSetsCompleted,
+  computePostSetAutoJump,
+  findNextUnloggedSetIndex,
+  getPreviousExerciseSets,
+  isExerciseFullyCompleted,
+} from '../../src/domain/workout';
 import {
   isExerciseCompleted,
 } from '../../src/domain/workout/loggerTransitions';
@@ -53,6 +65,7 @@ import { LiveSessionClock } from '../../src/ui/clocks/LiveSessionClock';
 import {
   CheckIcon,
   ChevronLeftIcon,
+  CoachInfoIcon,
   HistoryIcon,
   MoreIcon,
 } from '../../src/ui/icons/HakiIcons';
@@ -100,15 +113,21 @@ function getInitialLoggerCollapsedMap(exercises: readonly WorkoutExercise[]): Re
 function InlineSetInput({
   value,
   placeholder,
+  placeholderTextColor,
+  accessibilityLabel,
   keyboardType,
   style,
   onCommit,
+  onFocusChange,
 }: {
   readonly value: string;
   readonly placeholder: string;
+  readonly placeholderTextColor: string;
+  readonly accessibilityLabel: string;
   readonly keyboardType: 'decimal-pad' | 'number-pad';
-  readonly style: TextStyle;
+  readonly style: TextStyle | ReadonlyArray<TextStyle | false | null | undefined>;
   readonly onCommit: (value: string) => void;
+  readonly onFocusChange?: (focused: boolean) => void;
 }): React.JSX.Element {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
@@ -118,29 +137,107 @@ function InlineSetInput({
     if (!editingRef.current) setDraft(value);
   }, [value]);
 
+  const webOutlineNone =
+    Platform.OS === 'web'
+      ? ({ outlineStyle: 'none', outlineWidth: 0 } as unknown as TextStyle)
+      : undefined;
+
   return (
     <TextInput
       accessibilityRole="text"
+      accessibilityLabel={accessibilityLabel}
       keyboardType={keyboardType}
       returnKeyType="done"
       selectTextOnFocus
+      underlineColorAndroid="transparent"
       maxLength={7}
       value={editing ? draft : value}
       placeholder={placeholder}
+      placeholderTextColor={placeholderTextColor}
       onFocus={() => {
         editingRef.current = true;
         setEditing(true);
         setDraft(value === EMPTY_METRIC ? '' : value);
+        onFocusChange?.(true);
         haptics.keyTap();
+      }}
+      onBlur={() => {
+        onFocusChange?.(false);
       }}
       onChangeText={setDraft}
       onEndEditing={(event) => {
         editingRef.current = false;
         setEditing(false);
+        onFocusChange?.(false);
         onCommit(event.nativeEvent.text);
       }}
-      style={style}
+      style={[style, webOutlineNone]}
     />
+  );
+}
+
+function StepperButton({
+  symbol,
+  accessibilityLabel,
+  textColor,
+  buttonStyle,
+  onStep,
+}: {
+  readonly symbol: '−' | '+';
+  readonly accessibilityLabel: string;
+  readonly textColor: string;
+  readonly buttonStyle: object;
+  readonly onStep: () => void;
+}): React.JSX.Element {
+  const onStepRef = useRef(onStep);
+  const delayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const didRepeatRef = useRef(false);
+
+  useEffect(() => {
+    onStepRef.current = onStep;
+  }, [onStep]);
+
+  const clearRepeat = (): void => {
+    if (delayRef.current) {
+      clearTimeout(delayRef.current);
+      delayRef.current = null;
+    }
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  };
+
+  useEffect(() => clearRepeat, []);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={4}
+      onPressIn={() => {
+        didRepeatRef.current = false;
+        clearRepeat();
+        delayRef.current = setTimeout(() => {
+          didRepeatRef.current = true;
+          onStepRef.current();
+          intervalRef.current = setInterval(() => {
+            onStepRef.current();
+          }, 110);
+        }, 360);
+      }}
+      onPressOut={clearRepeat}
+      onPress={() => {
+        if (!didRepeatRef.current) {
+          onStepRef.current();
+        }
+        didRepeatRef.current = false;
+      }}
+      style={buttonStyle}
+    >
+      <Text style={[styles.stepperSign, { color: textColor }]}>{symbol}</Text>
+    </Pressable>
   );
 }
 
@@ -194,6 +291,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
   const weightIncrementLb = usePreferencesStore((s) => s.weightIncrementLb);
   const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
   const volumeLandmarkPreset = usePreferencesStore((s) => s.volumeLandmarkPreset);
+  const autoAdvanceExercise = usePreferencesStore((s) => s.autoAdvanceExercise);
   const readinessMode = useReadinessStore((s) => s.mode);
   const targetRir = useReadinessStore((s) => s.targetRir);
   const setReadinessMode = useReadinessStore((s) => s.setMode);
@@ -211,7 +309,14 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
 
   const [finishSheetVisible, setFinishSheetVisible] = useState(false);
   const [readinessSheetVisible, setReadinessSheetVisible] = useState(false);
-  const [coachCollapsedMap, setCoachCollapsedMap] = useState<Record<string, boolean>>({});
+  const [coachVisibilityMap, setCoachVisibilityMap] = useState<Record<string, boolean>>({});
+  const [activeInputCellKey, setActiveInputCellKey] = useState<string | null>(null);
+  const [bulkLoggingExerciseId, setBulkLoggingExerciseId] = useState<string | null>(null);
+  const [bulkLogFeedback, setBulkLogFeedback] = useState<{
+    readonly exerciseId: string;
+    readonly message: string;
+    readonly isError: boolean;
+  } | null>(null);
   const [setOptionsTarget, setSetOptionsTarget] = useState<{
     exerciseIndex: number;
     setIndex: number;
@@ -225,14 +330,70 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>(() =>
     activeSession ? getInitialLoggerCollapsedMap(activeSession.exercises) : {}
   );
+  const [focusedSetKey, setFocusedSetKey] = useState<string | null>(null);
+  const [completingBanner, setCompletingBanner] = useState<{
+    readonly exerciseId: string;
+    readonly index: number;
+  } | null>(null);
+  const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bulkFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initializedSessionIdRef = useRef<string | null>(activeSession?.id ?? null);
+
+  const finishPulseScale = useSharedValue(1);
+
+  const allWorkoutSetsComplete = useMemo(
+    () => (activeSession ? areAllSessionWorkingSetsCompleted(activeSession.exercises) : false),
+    [activeSession]
+  );
+
+  useEffect(() => {
+    if (allWorkoutSetsComplete && !reducedMotion) {
+      finishPulseScale.value = withRepeat(
+        withSequence(
+          withTiming(1.06, { duration: tokens.motion.durationMs.standard }),
+          withTiming(1, { duration: tokens.motion.durationMs.standard })
+        ),
+        -1,
+        true
+      );
+    } else {
+      finishPulseScale.value = 1;
+    }
+  }, [allWorkoutSetsComplete, reducedMotion, finishPulseScale, tokens.motion.durationMs.standard]);
+
+  const finishPulseStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: finishPulseScale.value }],
+  }));
+
+  useEffect(() => {
+    return () => {
+      if (autoAdvanceTimerRef.current) {
+        clearTimeout(autoAdvanceTimerRef.current);
+        autoAdvanceTimerRef.current = null;
+      }
+      if (bulkFeedbackTimerRef.current) {
+        clearTimeout(bulkFeedbackTimerRef.current);
+        bulkFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!activeSession) return;
     if (initializedSessionIdRef.current !== activeSession.id) {
       initializedSessionIdRef.current = activeSession.id;
       setCollapsedMap(getInitialLoggerCollapsedMap(activeSession.exercises));
-      setCoachCollapsedMap({});
+      setCoachVisibilityMap({});
+      setCompletingBanner(null);
+      setBulkLogFeedback(null);
+      const firstIncomplete = activeSession.exercises.find((ex) => !isExerciseCompleted(ex));
+      if (firstIncomplete) {
+        const nextIdx = findNextUnloggedSetIndex(firstIncomplete, -1);
+        const nextSet = nextIdx !== null ? firstIncomplete.sets[nextIdx] : null;
+        setFocusedSetKey(nextSet ? `${firstIncomplete.id}:${nextSet.id}` : null);
+      } else {
+        setFocusedSetKey(null);
+      }
     }
   }, [activeSession]);
 
@@ -242,7 +403,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
       return {
         completedWorking: 0,
         totalWorking: 0,
-        tonnageCompact: formatVolume(0, unit),
+        tonnageCompact: formatTonnage(0, unit, { compactTonnes: true }).compact,
         progressPct: 0,
       };
     }
@@ -265,7 +426,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
     return {
       completedWorking,
       totalWorking,
-      tonnageCompact: formatVolume(volKg, unit),
+      tonnageCompact: formatTonnage(volKg, unit, { compactTonnes: true }).compact,
       progressPct:
         totalWorking > 0 ? Math.min(100, Math.round((completedWorking / totalWorking) * 100)) : 0,
     };
@@ -333,10 +494,18 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
     if (!activeSession || index < 0 || index >= activeSession.exercises.length) return;
     const target = activeSession.exercises[index];
     if (!target) return;
+    if (autoAdvanceTimerRef.current) {
+      clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+      setCompletingBanner(null);
+    }
     haptics.clockTick();
     setCollapsedMap(
       Object.fromEntries(activeSession.exercises.map((exercise, idx) => [exercise.id, idx !== index]))
     );
+    const nextUnloggedIdx = findNextUnloggedSetIndex(target, -1);
+    const nextUnlogged = nextUnloggedIdx !== null ? target.sets[nextUnloggedIdx] : null;
+    setFocusedSetKey(nextUnlogged ? `${target.id}:${nextUnlogged.id}` : null);
     try {
       listRef.current?.scrollToIndex({
         index,
@@ -345,6 +514,198 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
       });
     } catch {
       // The target stays expanded if FlashList has not measured it yet.
+    }
+  };
+
+  const handleToggleSetLogged = async (exIdx: number, sIdx: number): Promise<void> => {
+    const sessionBefore = useActiveSessionStore.getState().activeSession;
+    const exBefore = sessionBefore?.exercises[exIdx];
+    const setBefore = exBefore?.sets[sIdx];
+    if (!sessionBefore || !exBefore || !setBefore) return;
+
+    const wasCompleted = setBefore.isCompleted;
+    const wasExerciseDoneBefore = isExerciseFullyCompleted(exBefore);
+
+    await toggleSetCompleted(exIdx, sIdx);
+
+    if (wasCompleted) {
+      setFocusedSetKey(`${exBefore.id}:${setBefore.id}`);
+      return;
+    }
+
+    const sessionAfter = useActiveSessionStore.getState().activeSession;
+    if (!sessionAfter) return;
+
+    const decision = computePostSetAutoJump({
+      exercises: sessionAfter.exercises,
+      exerciseIndex: exIdx,
+      completedSetIndex: sIdx,
+      autoAdvanceEnabled: autoAdvanceExercise,
+      wasAlreadyCompletedBeforeLog: wasExerciseDoneBefore,
+    });
+
+    if (decision.kind === 'next_set') {
+      const exAfter = sessionAfter.exercises[decision.exerciseIndex];
+      const nextSet = exAfter?.sets[decision.setIndex];
+      if (exAfter && nextSet) {
+        setFocusedSetKey(`${exAfter.id}:${nextSet.id}`);
+      }
+      return;
+    }
+
+    if (decision.kind === 'advance_exercise') {
+      const doneEx = sessionAfter.exercises[decision.completedExerciseIndex];
+      const nextEx = sessionAfter.exercises[decision.nextExerciseIndex];
+      if (!doneEx || !nextEx) return;
+      setCompletingBanner({
+        exerciseId: doneEx.id,
+        index: decision.completedExerciseIndex,
+      });
+      if (autoAdvanceTimerRef.current) {
+        clearTimeout(autoAdvanceTimerRef.current);
+      }
+      autoAdvanceTimerRef.current = setTimeout(() => {
+        autoAdvanceTimerRef.current = null;
+        setCompletingBanner(null);
+        const latestSession = useActiveSessionStore.getState().activeSession;
+        if (!latestSession) return;
+        setCollapsedMap((prev) => ({
+          ...prev,
+          [doneEx.id]: true,
+          [nextEx.id]: false,
+        }));
+        const nextIdx = findNextUnloggedSetIndex(nextEx, -1);
+        const nextSet = nextIdx !== null ? nextEx.sets[nextIdx] : null;
+        setFocusedSetKey(nextSet ? `${nextEx.id}:${nextSet.id}` : null);
+        try {
+          listRef.current?.scrollToIndex({
+            index: decision.nextExerciseIndex,
+            animated: !reducedMotion,
+            viewPosition: 0.08,
+          });
+        } catch {
+          // Ignore unmeasured index scroll errors.
+        }
+      }, tokens.motion.durationMs.autoAdvanceBanner);
+      return;
+    }
+
+    if (decision.kind === 'workout_complete') {
+      setFocusedSetKey(null);
+      haptics.workoutSaved();
+    }
+  };
+
+  const showBulkFeedback = (exerciseId: string, message: string, isError: boolean): void => {
+    setBulkLogFeedback({ exerciseId, message, isError });
+    if (bulkFeedbackTimerRef.current) {
+      clearTimeout(bulkFeedbackTimerRef.current);
+    }
+    bulkFeedbackTimerRef.current = setTimeout(() => {
+      bulkFeedbackTimerRef.current = null;
+      setBulkLogFeedback(null);
+    }, tokens.motion.durationMs.autoAdvanceBanner * 5);
+  };
+
+  const handleLogAllExerciseSets = async (exIdx: number): Promise<void> => {
+    const sessionBefore = useActiveSessionStore.getState().activeSession;
+    const exBefore = sessionBefore?.exercises[exIdx];
+    if (!sessionBefore || !exBefore || bulkLoggingExerciseId !== null) return;
+
+    const wasExerciseDoneBefore = isExerciseFullyCompleted(exBefore);
+    setBulkLoggingExerciseId(exBefore.id);
+    try {
+      const result = await logAllExerciseSets(exIdx);
+      if (result.loggedCount === 0) {
+        haptics.destructiveConfirm();
+        showBulkFeedback(
+          exBefore.id,
+          exBefore.bodyweight
+            ? 'Enter reps on at least one set first'
+            : 'Enter load & reps on at least one set first',
+          true
+        );
+        return;
+      }
+
+      haptics.confirm();
+      if (result.skippedCount > 0) {
+        showBulkFeedback(
+          exBefore.id,
+          `Logged ${result.loggedCount} · ${result.skippedCount} blank skipped`,
+          false
+        );
+      } else {
+        setBulkLogFeedback(null);
+      }
+
+      const sessionAfter = useActiveSessionStore.getState().activeSession;
+      if (!sessionAfter) return;
+      const exAfter = sessionAfter.exercises[exIdx];
+      if (!exAfter) return;
+
+      const decision = computePostSetAutoJump({
+        exercises: sessionAfter.exercises,
+        exerciseIndex: exIdx,
+        completedSetIndex: Math.max(0, exAfter.sets.length - 1),
+        autoAdvanceEnabled: autoAdvanceExercise,
+        wasAlreadyCompletedBeforeLog: wasExerciseDoneBefore,
+      });
+
+      if (decision.kind === 'next_set') {
+        const nextSet = exAfter.sets[decision.setIndex];
+        if (nextSet) {
+          setFocusedSetKey(`${exAfter.id}:${nextSet.id}`);
+        }
+        return;
+      }
+
+      if (decision.kind === 'advance_exercise') {
+        const doneEx = sessionAfter.exercises[decision.completedExerciseIndex];
+        const nextEx = sessionAfter.exercises[decision.nextExerciseIndex];
+        if (!doneEx || !nextEx) return;
+        setCompletingBanner({
+          exerciseId: doneEx.id,
+          index: decision.completedExerciseIndex,
+        });
+        if (autoAdvanceTimerRef.current) {
+          clearTimeout(autoAdvanceTimerRef.current);
+        }
+        autoAdvanceTimerRef.current = setTimeout(() => {
+          autoAdvanceTimerRef.current = null;
+          setCompletingBanner(null);
+          const latestSession = useActiveSessionStore.getState().activeSession;
+          if (!latestSession) return;
+          setCollapsedMap((prev) => ({
+            ...prev,
+            [doneEx.id]: true,
+            [nextEx.id]: false,
+          }));
+          const nextIdx = findNextUnloggedSetIndex(nextEx, -1);
+          const nextSet = nextIdx !== null ? nextEx.sets[nextIdx] : null;
+          setFocusedSetKey(nextSet ? `${nextEx.id}:${nextSet.id}` : null);
+          try {
+            listRef.current?.scrollToIndex({
+              index: decision.nextExerciseIndex,
+              animated: !reducedMotion,
+              viewPosition: 0.08,
+            });
+          } catch {
+            // Ignore unmeasured index scroll errors.
+          }
+        }, tokens.motion.durationMs.autoAdvanceBanner);
+        return;
+      }
+
+      if (decision.kind === 'workout_complete') {
+        setFocusedSetKey(null);
+        haptics.workoutSaved();
+      }
+    } catch {
+      haptics.destructiveConfirm();
+      showBulkFeedback(exBefore.id, 'Could not log sets. Please try again.', true);
+    } finally {
+      setBulkLoggingExerciseId(null);
     }
   };
 
@@ -386,6 +747,17 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
 
     const workingSets = ex.sets.filter((s) => s.setType !== 'warmup');
     const completedWorkingCount = workingSets.filter((s) => s.isCompleted).length;
+    const unloggedSets = ex.sets.filter((s) => !s.isCompleted);
+    const readyToLogCount = unloggedSets.filter((s) => {
+      const validLoad = ex.bodyweight
+        ? s.weightKg === null || (Number.isFinite(s.weightKg) && s.weightKg >= 0)
+        : s.weightKg !== null && Number.isFinite(s.weightKg) && s.weightKg > 0;
+      return validLoad && Number.isInteger(s.reps) && s.reps > 0;
+    }).length;
+    const isCoachVisible =
+      coachVisibilityMap[ex.id] !== undefined
+        ? coachVisibilityMap[ex.id]
+        : completedWorkingCount === 0;
     const allDone = isExerciseCompleted(ex);
     const isCollapsed = Boolean(collapsedMap[ex.id]);
     const hasPR = workingSets.some((s) => s.isCompleted && s.isPR);
@@ -441,135 +813,103 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
           />
         )}
 
-        {!isCollapsed && (
-          <View style={styles.exerciseMetaRow}>
-            <Text
-              style={[
-                styles.exerciseMetaText,
-                {
-                  color: tokens.color.accent.ember,
-                  fontFamily: tokens.typography.family.mono,
-                },
-              ]}
-            >
-              {`E${exIdx + 1} / ${activeSession?.exercises.length ?? 1} · ${muscleTag}`}
-            </Text>
-            <View style={styles.exerciseMetaActions}>
+        <GestureDetector gesture={exerciseSwipeGesture}>
+          <View>
+            {!isCollapsed && (
+              <View style={styles.exerciseMetaRow}>
+                <Text
+                  style={[
+                    styles.exerciseMetaText,
+                    {
+                      color: tokens.color.accent.ember,
+                      fontFamily: tokens.typography.family.mono,
+                    },
+                  ]}
+                >
+                  {`E${exIdx + 1} / ${activeSession?.exercises.length ?? 1} · ${muscleTag}`}
+                </Text>
+                <View style={styles.exerciseMetaActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isCoachVisible
+                        ? `Hide coach suggestion for ${ex.name}`
+                        : `Show coach suggestion for ${ex.name}`
+                    }
+                    onPress={() => {
+                      haptics.lightTick();
+                      setCoachVisibilityMap((prev) => ({
+                        ...prev,
+                        [ex.id]: !isCoachVisible,
+                      }));
+                    }}
+                    style={styles.headerIconBtn}
+                  >
+                    <CoachInfoIcon
+                      size={17}
+                      color={
+                        isCoachVisible
+                          ? tokens.color.accent.ember
+                          : tokens.color.text.secondary
+                      }
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Lift history and notes for ${ex.name}`}
+                    onPress={() => {
+                      haptics.lightTick();
+                      setHistoryPeekExercise(ex);
+                    }}
+                    style={styles.headerIconBtn}
+                  >
+                    <HistoryIcon
+                      size={17}
+                      color={stickyNote ? tokens.color.accent.ember : tokens.color.text.secondary}
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Exercise options for ${ex.name}`}
+                    onPress={() => setExerciseOptionsIndex(exIdx)}
+                    style={styles.headerIconBtn}
+                  >
+                    <MoreIcon size={18} color={tokens.color.text.secondary} />
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {/* Exercise deck header */}
+            <View style={[styles.exerciseHeader, isCollapsed && styles.exerciseHeaderCollapsed]}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Lift history and notes for ${ex.name}`}
+                accessibilityLabel={
+                  isCollapsed
+                    ? `Expand ${ex.name}`
+                    : `Open lift history for ${ex.name}`
+                }
                 onPress={() => {
                   haptics.lightTick();
-                  setHistoryPeekExercise(ex);
+                  if (isCollapsed) {
+                    setCollapsedMap(
+                      Object.fromEntries(
+                        (activeSession?.exercises ?? []).map((item, index) => [
+                          item.id,
+                          index !== exIdx,
+                        ])
+                      )
+                    );
+                  } else {
+                    setHistoryPeekExercise(ex);
+                  }
                 }}
-                style={styles.headerIconBtn}
+                style={styles.exerciseTitlePress}
               >
-                <HistoryIcon
-                  size={17}
-                  color={stickyNote ? tokens.color.accent.ember : tokens.color.text.secondary}
-                />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Exercise options for ${ex.name}`}
-                onPress={() => setExerciseOptionsIndex(exIdx)}
-                style={styles.headerIconBtn}
-              >
-                <MoreIcon size={18} color={tokens.color.text.secondary} />
-              </Pressable>
-            </View>
-          </View>
-        )}
-
-        {/* Exercise deck header */}
-        <View style={[styles.exerciseHeader, isCollapsed && styles.exerciseHeaderCollapsed]}>
-          <GestureDetector gesture={exerciseSwipeGesture}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              isCollapsed
-                ? `Expand ${ex.name}`
-                : `Open lift history for ${ex.name}`
-            }
-            onPress={() => {
-              haptics.lightTick();
-              if (isCollapsed) {
-                setCollapsedMap(
-                  Object.fromEntries(
-                    (activeSession?.exercises ?? []).map((item, index) => [
-                      item.id,
-                      index !== exIdx,
-                    ])
-                  )
-                );
-              } else {
-                setHistoryPeekExercise(ex);
-              }
-            }}
-            style={styles.exerciseTitlePress}
-          >
-            {Boolean(ex.supersetGroupId) && !isCollapsed && (
-              <Text
-                style={[
-                  styles.supersetTag,
-                  {
-                    color: tokens.color.accent.ember,
-                    fontFamily: tokens.typography.family.monoBold,
-                    fontWeight: tokens.typography.weight.bold,
-                  },
-                ]}
-              >
-                SUPERSET
-              </Text>
-            )}
-            <View style={styles.titleLineRow}>
-              {isCollapsed && (
-                <View
-                  style={[
-                    styles.exerciseIndexBadge,
-                    { backgroundColor: tokens.color.bg.surface2 },
-                  ]}
-                >
+                {Boolean(ex.supersetGroupId) && !isCollapsed && (
                   <Text
                     style={[
-                      styles.exerciseIndexText,
-                      {
-                        color: tokens.color.accent.ember,
-                        fontFamily: tokens.typography.family.mono,
-                      },
-                    ]}
-                  >
-                    {`E${exIdx + 1}`}
-                  </Text>
-                </View>
-              )}
-              <Text
-                numberOfLines={2}
-                style={[
-                  styles.exerciseName,
-                  {
-                    color: allDone && isCollapsed
-                      ? tokens.color.text.secondary
-                      : tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.heading,
-                    fontWeight: tokens.typography.weight.bold,
-                    fontSize: isCollapsed ? 16.5 : tokens.typography.size.exercise,
-                    lineHeight: isCollapsed ? 21 : tokens.typography.lineHeight.exercise,
-                  },
-                ]}
-              >
-                {ex.name}
-              </Text>
-              {hasPR && isCollapsed && (
-                <View
-                  style={[
-                    styles.prMicroBadge,
-                    { backgroundColor: tokens.color.accent.emberTint },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.prMicroText,
+                      styles.supersetTag,
                       {
                         color: tokens.color.accent.ember,
                         fontFamily: tokens.typography.family.monoBold,
@@ -577,49 +917,115 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                       },
                     ]}
                   >
-                    PR
+                    SUPERSET
                   </Text>
+                )}
+                <View style={styles.titleLineRow}>
+                  {isCollapsed && (
+                    <View
+                      style={[
+                        styles.exerciseIndexBadge,
+                        { backgroundColor: tokens.color.bg.surface2 },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.exerciseIndexText,
+                          {
+                            color: tokens.color.accent.ember,
+                            fontFamily: tokens.typography.family.mono,
+                          },
+                        ]}
+                      >
+                        {`E${exIdx + 1}`}
+                      </Text>
+                    </View>
+                  )}
+                  <Text
+                    numberOfLines={2}
+                    style={[
+                      styles.exerciseName,
+                      isCollapsed && styles.flexOne,
+                      {
+                        color: allDone && isCollapsed
+                          ? tokens.color.text.secondary
+                          : tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.bold,
+                        fontSize: isCollapsed ? 16 : tokens.typography.size.exercise,
+                        lineHeight: isCollapsed ? 21 : tokens.typography.lineHeight.exercise,
+                      },
+                    ]}
+                  >
+                    {ex.name}
+                  </Text>
+                  {hasPR && isCollapsed && (
+                    <View
+                      style={[
+                        styles.prMicroBadge,
+                        { backgroundColor: tokens.color.accent.emberTint },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.prMicroText,
+                          {
+                            color: tokens.color.accent.ember,
+                            fontFamily: tokens.typography.family.monoBold,
+                            fontWeight: tokens.typography.weight.bold,
+                          },
+                        ]}
+                      >
+                        PR
+                      </Text>
+                    </View>
+                  )}
                 </View>
-              )}
-            </View>
-          </Pressable>
-          </GestureDetector>
-
-          <View style={styles.exerciseHeaderRight}>
-            {isCollapsed && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Expand ${ex.name}; ${targetLabel}`}
-                onPress={() => {
-                  haptics.lightTick();
-                  setCollapsedMap((prev) => ({ ...prev, [ex.id]: false }));
-                }}
-                style={styles.targetToggleBtn}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.targetMono,
-                    {
-                      color: allDone
-                        ? tokens.color.accent.ember
-                        : tokens.color.text.muted,
-                      fontFamily: allDone
-                        ? tokens.typography.family.monoBold
-                        : tokens.typography.family.mono,
-                      fontWeight: allDone
-                        ? tokens.typography.weight.bold
-                        : tokens.typography.weight.regular,
-                    },
-                  ]}
-                >
-                  {targetLabel}
-                </Text>
               </Pressable>
-            )}
 
+              <View style={styles.exerciseHeaderRight}>
+                {isCollapsed && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Expand ${ex.name}; ${targetLabel}`}
+                    onPress={() => {
+                      haptics.lightTick();
+                      setCollapsedMap(
+                        Object.fromEntries(
+                          (activeSession?.exercises ?? []).map((item, index) => [
+                            item.id,
+                            index !== exIdx,
+                          ])
+                        )
+                      );
+                    }}
+                    style={styles.targetToggleBtn}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.targetMono,
+                        {
+                          color: allDone
+                            ? tokens.color.accent.ember
+                            : tokens.color.text.muted,
+                          fontFamily: allDone
+                            ? tokens.typography.family.monoBold
+                            : tokens.typography.family.mono,
+                          fontWeight: allDone
+                            ? tokens.typography.weight.bold
+                            : tokens.typography.weight.regular,
+                        },
+                      ]}
+                    >
+                      {targetLabel}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
           </View>
-        </View>
+        </GestureDetector>
 
         {!isCollapsed && (
           <Animated.View
@@ -634,7 +1040,39 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                 : FadeOut.duration(tokens.motion.durationMs.fast)
             }
           >
-            {!coachCollapsedMap[ex.id] && (
+            {completingBanner?.exerciseId === ex.id && (
+              <Animated.View
+                entering={
+                  reducedMotion ? undefined : FadeIn.duration(tokens.motion.durationMs.fast)
+                }
+                exiting={
+                  reducedMotion ? undefined : FadeOut.duration(tokens.motion.durationMs.fast)
+                }
+                style={[
+                  styles.completeBanner,
+                  {
+                    backgroundColor: tokens.color.accent.emberTint,
+                    borderColor: tokens.color.accent.emberBorder,
+                    borderRadius: tokens.radius.sm,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.completeBannerText,
+                    {
+                      color: tokens.color.accent.ember,
+                      fontFamily: tokens.typography.family.monoBold,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {`E${completingBanner.index + 1} Complete ✓`}
+                </Text>
+              </Animated.View>
+            )}
+
+            {isCoachVisible && (
               <View
                 style={[
                   styles.coachCard,
@@ -692,9 +1130,9 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                       reps: prescription.targetReps,
                       rir: targetRir,
                     });
-                    setCoachCollapsedMap((previous) => ({
+                    setCoachVisibilityMap((previous) => ({
                       ...previous,
-                      [ex.id]: true,
+                      [ex.id]: false,
                     }));
                   }}
                 />
@@ -826,6 +1264,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
 
               const isSpecialSetType = setRow.setType !== 'working';
               const isIntensityType = setRow.setType === 'drop' || setRow.setType === 'failure';
+              const isFocusedSet = !setRow.isCompleted && focusedSetKey === `${ex.id}:${setRow.id}`;
 
               return (
                 <SwipeRow
@@ -833,7 +1272,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                   foregroundColor={rowBgColor}
                   onSwipeRightLog={() => {
                     haptics.confirm();
-                    void toggleSetCompleted(exIdx, sIdx);
+                    void handleToggleSetLogged(exIdx, sIdx);
                   }}
                   onSwipeLeftDelete={() => {
                     haptics.destructiveConfirm();
@@ -845,7 +1284,9 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                       styles.setRowOuter,
                       {
                         backgroundColor: rowBgColor,
-                        borderColor: tokens.color.border.hairline,
+                        borderColor: isFocusedSet
+                          ? tokens.color.accent.ember
+                          : tokens.color.border.hairline,
                       },
                     ]}
                   >
@@ -954,26 +1395,32 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                           styles.weightStepper,
                           {
                             backgroundColor: tokens.color.bg.surface1,
-                            borderColor: tokens.color.border.hairline,
+                            borderColor:
+                              activeInputCellKey === `${ex.id}:${setRow.id}:weight`
+                                ? tokens.color.accent.ember
+                                : tokens.color.border.hairline,
                           },
                         ]}
                       >
-                        <Pressable
-                          accessibilityRole="button"
+                        <StepperButton
+                          symbol="−"
                           accessibilityLabel={`Decrease load for set ${badge}`}
-                          hitSlop={4}
-                          onPress={() => void stepSetValue(exIdx, sIdx, 'weight', -1)}
-                          style={styles.stepperButton}
-                        >
-                          <Text style={[styles.stepperSign, { color: tokens.color.text.secondary }]}>−</Text>
-                        </Pressable>
+                          textColor={tokens.color.text.secondary}
+                          buttonStyle={styles.stepperButton}
+                          onStep={() => void stepSetValue(exIdx, sIdx, 'weight', -1)}
+                        />
                         {ex.bodyweight ? (
                           <Text style={[styles.stepperNumber, { color: tokens.color.text.secondary }]}>BW</Text>
                         ) : (
                           <InlineSetInput
                             value={weightValueText}
                             placeholder="—"
+                            placeholderTextColor={tokens.color.text.muted}
+                            accessibilityLabel={`Load in ${unit} for set ${badge}`}
                             keyboardType="decimal-pad"
+                            onFocusChange={(focused) =>
+                              setActiveInputCellKey(focused ? `${ex.id}:${setRow.id}:weight` : null)
+                            }
                             onCommit={(value) => void commitSetValue(exIdx, sIdx, 'weight', value)}
                             style={[
                               styles.stepperNumber,
@@ -987,15 +1434,13 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                             ]}
                           />
                         )}
-                        <Pressable
-                          accessibilityRole="button"
+                        <StepperButton
+                          symbol="+"
                           accessibilityLabel={`Increase load for set ${badge}`}
-                          hitSlop={4}
-                          onPress={() => void stepSetValue(exIdx, sIdx, 'weight', 1)}
-                          style={styles.stepperButton}
-                        >
-                          <Text style={[styles.stepperSign, { color: tokens.color.text.secondary }]}>+</Text>
-                        </Pressable>
+                          textColor={tokens.color.text.secondary}
+                          buttonStyle={styles.stepperButton}
+                          onStep={() => void stepSetValue(exIdx, sIdx, 'weight', 1)}
+                        />
                       </View>
 
                       {/* Repetition stepper */}
@@ -1004,23 +1449,29 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                           styles.repsStepper,
                           {
                             backgroundColor: tokens.color.bg.surface1,
-                            borderColor: tokens.color.border.hairline,
+                            borderColor:
+                              activeInputCellKey === `${ex.id}:${setRow.id}:reps`
+                                ? tokens.color.accent.ember
+                                : tokens.color.border.hairline,
                           },
                         ]}
                       >
-                        <Pressable
-                          accessibilityRole="button"
+                        <StepperButton
+                          symbol="−"
                           accessibilityLabel={`Decrease reps for set ${badge}`}
-                          hitSlop={4}
-                          onPress={() => void stepSetValue(exIdx, sIdx, 'reps', -1)}
-                          style={styles.repsStepperButton}
-                        >
-                          <Text style={[styles.stepperSign, { color: tokens.color.text.secondary }]}>−</Text>
-                        </Pressable>
+                          textColor={tokens.color.text.secondary}
+                          buttonStyle={styles.repsStepperButton}
+                          onStep={() => void stepSetValue(exIdx, sIdx, 'reps', -1)}
+                        />
                         <InlineSetInput
                           value={repsValueText}
                           placeholder="—"
+                          placeholderTextColor={tokens.color.text.muted}
+                          accessibilityLabel={`Reps for set ${badge}`}
                           keyboardType="number-pad"
+                          onFocusChange={(focused) =>
+                            setActiveInputCellKey(focused ? `${ex.id}:${setRow.id}:reps` : null)
+                          }
                           onCommit={(value) => void commitSetValue(exIdx, sIdx, 'reps', value)}
                           style={[
                             styles.stepperNumber,
@@ -1033,15 +1484,13 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                             },
                           ]}
                         />
-                        <Pressable
-                          accessibilityRole="button"
+                        <StepperButton
+                          symbol="+"
                           accessibilityLabel={`Increase reps for set ${badge}`}
-                          hitSlop={4}
-                          onPress={() => void stepSetValue(exIdx, sIdx, 'reps', 1)}
-                          style={styles.repsStepperButton}
-                        >
-                          <Text style={[styles.stepperSign, { color: tokens.color.text.secondary }]}>+</Text>
-                        </Pressable>
+                          textColor={tokens.color.text.secondary}
+                          buttonStyle={styles.repsStepperButton}
+                          onStep={() => void stepSetValue(exIdx, sIdx, 'reps', 1)}
+                        />
                       </View>
 
                       {/* Tap-cycle RIR */}
@@ -1095,7 +1544,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                             return;
                           }
                           haptics.confirm();
-                          void toggleSetCompleted(exIdx, sIdx);
+                          void handleToggleSetLogged(exIdx, sIdx);
                         }}
                         style={[
                           styles.colDone,
@@ -1124,6 +1573,22 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
               );
             })}
 
+            {bulkLogFeedback?.exerciseId === ex.id && (
+              <Text
+                style={[
+                  styles.bulkFeedbackText,
+                  {
+                    color: bulkLogFeedback.isError
+                      ? tokens.color.semantic.danger
+                      : tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.mono,
+                  },
+                ]}
+              >
+                {bulkLogFeedback.message}
+              </Text>
+            )}
+
             <View style={styles.exerciseFooter}>
               <Pressable
                 accessibilityRole="button"
@@ -1146,6 +1611,60 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                   + ADD SET
                 </Text>
               </Pressable>
+
+              {unloggedSets.length > 0 && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    readyToLogCount > 0
+                      ? `Log all ${readyToLogCount} filled sets for ${ex.name}`
+                      : `Log all sets for ${ex.name}`
+                  }
+                  disabled={bulkLoggingExerciseId === ex.id}
+                  hitSlop={HIT_SLOP_48}
+                  onPress={() => void handleLogAllExerciseSets(exIdx)}
+                  style={({ pressed }) => [
+                    styles.logAllPill,
+                    {
+                      backgroundColor: pressed
+                        ? tokens.color.bg.well
+                        : tokens.color.bg.surface2,
+                      borderColor:
+                        readyToLogCount > 0
+                          ? tokens.color.border.control
+                          : tokens.color.border.hairline,
+                      borderRadius: tokens.radius.pill,
+                      opacity: readyToLogCount > 0 ? 1 : 0.55,
+                    },
+                  ]}
+                >
+                  <CheckIcon
+                    size={12}
+                    color={
+                      readyToLogCount > 0
+                        ? tokens.color.accent.ember
+                        : tokens.color.text.muted
+                    }
+                    strokeWidth={2.4}
+                  />
+                  <Text
+                    style={[
+                      styles.logAllPillText,
+                      {
+                        color:
+                          readyToLogCount > 0
+                            ? tokens.color.text.primary
+                            : tokens.color.text.muted,
+                        fontFamily: tokens.typography.family.monoBold,
+                        fontWeight: tokens.typography.weight.bold,
+                      },
+                    ]}
+                  >
+                    {readyToLogCount > 0 ? `LOG ALL (${readyToLogCount})` : 'LOG ALL'}
+                  </Text>
+                </Pressable>
+              )}
+
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Swap ${ex.name}`}
@@ -1212,7 +1731,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
             ? 'loading'
             : status === 'error'
               ? 'error'
-              : !activeSession
+              : !activeSession && !finishSheetVisible
                 ? 'empty'
                 : 'content'
         }
@@ -1220,7 +1739,12 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
         emptyTitle="No active workout"
         emptySubtitle="Start a scheduled session from Train or Today to begin logging sets."
         emptyActionLabel="Back to Today"
-        onEmptyAction={() => navigation.goBack()}
+        onEmptyAction={() =>
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'MainTabs', params: { screen: 'Today' } }],
+          })
+        }
       >
         {activeSession && (
           <View style={styles.flexOne}>
@@ -1235,6 +1759,7 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Back"
+                  hitSlop={HIT_SLOP_48}
                   onPress={() => {
                     haptics.lightTick();
                     navigation.goBack();
@@ -1295,38 +1820,41 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                       {readinessMode.toUpperCase()}
                     </Text>
                   </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Finish workout"
-                    hitSlop={HIT_SLOP_48}
-                    onPress={() => {
-                      haptics.lightTick();
-                      setFinishSheetVisible(true);
-                    }}
-                    style={[
-                      styles.finishBtn,
-                      {
-                          backgroundColor: tokens.color.control.primaryBg,
-                          borderColor: tokens.color.control.primaryBg,
-                        borderRadius: 18,
-                      },
-                    ]}
-                  >
-                    <Text
+                  <Animated.View style={finishPulseStyle}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Finish workout"
+                      hitSlop={HIT_SLOP_48}
+                      onPress={() => {
+                        haptics.lightTick();
+                        setFinishSheetVisible(true);
+                      }}
                       style={[
-                        styles.finishBtnText,
+                        styles.finishBtn,
                         {
-                          color: tokens.color.control.primaryInk,
-                          fontFamily: tokens.typography.family.heading,
-                          fontWeight: tokens.typography.weight.bold,
+                          backgroundColor: tokens.color.control.primaryBg,
+                          borderColor: allWorkoutSetsComplete
+                            ? tokens.color.accent.ember
+                            : tokens.color.control.primaryBg,
+                          borderWidth: allWorkoutSetsComplete ? 1.5 : 1,
+                          borderRadius: 18,
                         },
                       ]}
                     >
-                      FINISH
-                    </Text>
-                  </Pressable>
+                      <Text
+                        style={[
+                          styles.finishBtnText,
+                          {
+                            color: tokens.color.control.primaryInk,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.bold,
+                          },
+                        ]}
+                      >
+                        FINISH
+                      </Text>
+                    </Pressable>
+                  </Animated.View>
                 </View>
               </View>
               <View style={styles.sessionSummary}>
@@ -1361,7 +1889,16 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                     onPress={() => setSwapPickerIndex(0)}
                     style={styles.reorderLink}
                   >
-                    <Text style={[styles.reorderText, { color: tokens.color.accent.ember }]}>
+                    <Text
+                      style={[
+                        styles.reorderText,
+                        {
+                          color: tokens.color.accent.ember,
+                          fontFamily: tokens.typography.family.heading,
+                          fontWeight: tokens.typography.weight.semibold,
+                        },
+                      ]}
+                    >
                       Reorder
                     </Text>
                   </Pressable>
@@ -1430,10 +1967,10 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
                 showsVerticalScrollIndicator={false}
                 showsHorizontalScrollIndicator={false}
                 renderItem={renderExerciseSection}
-                extraData={{ exerciseStickyNotes, collapsedMap }}
+                extraData={{ exerciseStickyNotes, collapsedMap, focusedSetKey, completingBanner }}
                 contentContainerStyle={[
                   styles.listContent,
-                  { paddingBottom: 96 + insets.bottom },
+                  { paddingBottom: 112 + insets.bottom },
                 ]}
                 keyboardShouldPersistTaps="handled"
                 ListFooterComponent={
@@ -1451,8 +1988,39 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
               />
             </View>
 
-            {/* Compact rest timer remains docked below the workout ledger. */}
+            {/* Compact rest timer + workout completion prompt docked below ledger */}
             <View style={styles.bottomDock}>
+              {allWorkoutSetsComplete && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="All sets complete, finish workout"
+                  onPress={() => {
+                    haptics.lightTick();
+                    setFinishSheetVisible(true);
+                  }}
+                  style={[
+                    styles.allDonePrompt,
+                    {
+                      backgroundColor: tokens.color.bg.surface1,
+                      borderColor: tokens.color.accent.emberBorder,
+                      borderRadius: tokens.radius.card,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.allDonePromptText,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.semibold,
+                      },
+                    ]}
+                  >
+                    All sets complete · Finish workout →
+                  </Text>
+                </Pressable>
+              )}
               <LiveRestTimerPill />
             </View>
 
@@ -1764,22 +2332,29 @@ export function WorkoutLoggerScreen({ navigation }: Props): React.JSX.Element {
               onClose={() => setReadinessSheetVisible(false)}
             />
 
-            {/* Continuous Finish -> Session Complete -> Share Sheet */}
-            <FinishWorkoutChainSheet
-              visible={finishSheetVisible}
-              onCancel={() => setFinishSheetVisible(false)}
-              onCompleteDismiss={() => {
-                setFinishSheetVisible(false);
-                navigation.goBack();
-              }}
-              onDiscardComplete={() => {
-                setFinishSheetVisible(false);
-                navigation.goBack();
-              }}
-            />
           </View>
         )}
       </ScreenStateFrame>
+
+      {/* Continuous Finish -> Session Complete -> Share Sheet (kept mounted outside activeSession guard) */}
+      <FinishWorkoutChainSheet
+        visible={finishSheetVisible}
+        onCancel={() => setFinishSheetVisible(false)}
+        onCompleteDismiss={() => {
+          setFinishSheetVisible(false);
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'MainTabs', params: { screen: 'Today' } }],
+          });
+        }}
+        onDiscardComplete={() => {
+          setFinishSheetVisible(false);
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'MainTabs', params: { screen: 'Today' } }],
+          });
+        }}
+      />
     </View>
   );
 }
@@ -1841,7 +2416,6 @@ const styles = StyleSheet.create({
   },
   reorderText: {
     fontSize: 12,
-    fontWeight: '600',
   },
   headerMetricsMono: {
     fontSize: 12.5,
@@ -2066,9 +2640,8 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   stickyNoteText: {
-    paddingHorizontal: 12,
-    fontSize: 10,
-    lineHeight: 14,
+    fontSize: 10.5,
+    lineHeight: 15,
     includeFontPadding: false,
   },
   coachCard: {
@@ -2273,6 +2846,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
+  },
+  logAllPill: {
+    minHeight: 32,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  logAllPillText: {
+    fontSize: 10,
+    letterSpacing: 0.6,
+    includeFontPadding: false,
+  },
+  bulkFeedbackText: {
+    paddingHorizontal: 14,
+    paddingTop: 4,
+    paddingBottom: 2,
+    fontSize: 11,
+    includeFontPadding: false,
   },
   listFooter: {
     paddingHorizontal: 16,
@@ -2304,7 +2900,6 @@ const styles = StyleSheet.create({
   },
   optionTitle: {
     fontSize: 15,
-    fontWeight: '600',
     includeFontPadding: false,
   },
   optionHint: {
@@ -2313,5 +2908,31 @@ const styles = StyleSheet.create({
   },
   sheetFooterStack: {
     gap: 8,
+  },
+  completeBanner: {
+    marginHorizontal: 14,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  completeBannerText: {
+    fontSize: 12,
+    letterSpacing: 0.6,
+    includeFontPadding: false,
+  },
+  allDonePrompt: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  allDonePromptText: {
+    fontSize: 14,
+    includeFontPadding: false,
   },
 });

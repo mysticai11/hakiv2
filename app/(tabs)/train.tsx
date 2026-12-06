@@ -99,7 +99,8 @@ export function TrainScreen(): React.JSX.Element {
                 styles.microCaps,
                 {
                   color: tokens.color.text.muted,
-                  fontFamily: tokens.typography.family.heading,
+                  fontFamily: tokens.typography.family.mono,
+                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             >
@@ -342,10 +343,7 @@ export function TrainScreen(): React.JSX.Element {
                   haptics.lightTick();
                   navigation.navigate('SplitManager');
                 }}
-                style={[
-                  styles.utilityRow,
-                  { borderTopColor: tokens.color.border.hairline },
-                ]}
+                style={styles.utilityRowFirst}
               >
                 <CalendarIcon size={20} color={tokens.color.text.secondary} />
                 <Text
@@ -420,10 +418,8 @@ export function TrainScreen(): React.JSX.Element {
                 }}
                 style={[
                   styles.utilityRow,
-                  styles.utilityRowLast,
                   {
                     borderTopColor: tokens.color.border.hairline,
-                    borderBottomColor: tokens.color.border.hairline,
                   },
                 ]}
               >
@@ -468,7 +464,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 40,
-    gap: 28,
+    gap: 16,
   },
   headerBlock: {
     gap: 2,
@@ -561,6 +557,13 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     includeFontPadding: false,
   },
+  utilityRowFirst: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 12,
+  },
   utilityRow: {
     minHeight: 52,
     flexDirection: 'row',
@@ -568,9 +571,6 @@ const styles = StyleSheet.create({
     gap: 14,
     borderTopWidth: 0.75,
     paddingVertical: 12,
-  },
-  utilityRowLast: {
-    borderBottomWidth: 0.75,
   },
   utilityLabel: {
     flex: 1,

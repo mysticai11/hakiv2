@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
   buildMonthlyRecapModel,
   buildWeeklyRecapModel,
@@ -41,6 +43,24 @@ export function RecapSheet({
   const [posterTheme, setPosterTheme] = useState<ThemeMode>(appTheme);
   const [exporting, setExporting] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const recapSwipeGesture = useMemo(() => {
+    const swipeKind = (direction: -1 | 1): void => {
+      const next: 'weekly' | 'monthly' = direction > 0 ? 'monthly' : 'weekly';
+      if (next === kind) return;
+      haptics.clockTick();
+      setKind(next);
+      setToastMsg(null);
+    };
+    return Gesture.Pan()
+      .activeOffsetX([-20, 20])
+      .failOffsetY([-12, 12])
+      .onEnd((event) => {
+        if (Math.abs(event.translationX) >= 48) {
+          scheduleOnRN(swipeKind, event.translationX < 0 ? 1 : -1);
+        }
+      });
+  }, [kind]);
 
   const previewTokens = useMemo(() => getThemeTokens(posterTheme), [posterTheme]);
 
@@ -193,7 +213,8 @@ export function RecapSheet({
           ]}
         />
 
-        {/* Borderless Swiss Preview Sheet */}
+        {/* Borderless Swiss Preview Sheet (swipe to toggle Weekly <-> Monthly) */}
+        <GestureDetector gesture={recapSwipeGesture}>
         <View
           style={[
             styles.card,
@@ -431,6 +452,7 @@ export function RecapSheet({
             </>
           )}
         </View>
+        </GestureDetector>
 
         {toastMsg && (
           <View

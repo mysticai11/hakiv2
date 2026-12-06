@@ -149,6 +149,7 @@ interface MeasurementRow extends Record<string, unknown> {
   shoulders_cm: number | null;
   neck_cm: number | null;
   calves_cm: number | null;
+  body_fat_pct?: number | null;
   note: string | null;
   created_at: string | null;
 }
@@ -575,8 +576,8 @@ export class VaultRepository {
     await this.db.run(
       `INSERT INTO measurement_entries (
         id, profile_id, date_key, waist_cm, chest_cm, arms_cm, thighs_cm,
-        shoulders_cm, neck_cm, calves_cm, note, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        shoulders_cm, neck_cm, calves_cm, body_fat_pct, note, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         date_key = excluded.date_key,
         waist_cm = excluded.waist_cm,
@@ -586,6 +587,7 @@ export class VaultRepository {
         shoulders_cm = excluded.shoulders_cm,
         neck_cm = excluded.neck_cm,
         calves_cm = excluded.calves_cm,
+        body_fat_pct = excluded.body_fat_pct,
         note = excluded.note`,
       [
         entry.id,
@@ -598,6 +600,7 @@ export class VaultRepository {
         entry.shouldersCm ?? null,
         entry.neckCm ?? null,
         entry.calvesCm ?? null,
+        entry.bodyFatPct ?? null,
         entry.note ?? null,
         entry.createdAt ?? null,
       ]
@@ -673,6 +676,7 @@ export class VaultRepository {
           shouldersCm: m.shoulders_cm,
           neckCm: m.neck_cm,
           calvesCm: m.calves_cm,
+          bodyFatPct: m.body_fat_pct ?? null,
           note: m.note ?? undefined,
           createdAt: m.created_at ?? undefined,
         })),

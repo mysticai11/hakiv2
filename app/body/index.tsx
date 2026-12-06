@@ -9,7 +9,10 @@ import {
 } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
   addDaysToDateKey,
   computeBodyWeightProgress,
@@ -28,7 +31,6 @@ import {
 import { getLocalDateKey } from '../../src/domain/program';
 import type { MeasurementEntry, WeightEntry, WeightGoal } from '../../src/domain/types';
 import { snapVernierValue } from '../../src/domain/vernier';
-import Svg, { Line, Path, Rect } from 'react-native-svg';
 import { haptics } from '../../src/native/haptics';
 import type { BodySubTab, RootStackParamList } from '../../src/navigation/types';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -44,7 +46,6 @@ import { CustomKeypad } from '../../src/ui/keypad/CustomKeypad';
 import type { KeypadDraftState } from '../../src/ui/keypad/keypadLogic';
 import { Button } from '../../src/ui/primitives/Button';
 import { ChartLowData } from '../../src/ui/primitives/ChartLowData';
-import { ForgedSurface } from '../../src/ui/primitives/ForgedSurface';
 import { SegmentedControl } from '../../src/ui/primitives/SegmentedControl';
 import { SheetScaffold } from '../../src/ui/primitives/SheetScaffold';
 import { SwipeRow } from '../../src/ui/primitives/SwipeRow';
@@ -52,30 +53,145 @@ import { SwipeRow } from '../../src/ui/primitives/SwipeRow';
 export type MeasurementSiteKey =
   | 'waistCm'
   | 'chestCm'
+  | 'shouldersCm'
   | 'armsCm'
   | 'thighsCm'
-  | 'shouldersCm'
+  | 'calvesCm'
   | 'neckCm'
-  | 'calvesCm';
+  | 'bodyFatPct';
 
 interface SiteSpec {
   readonly key: MeasurementSiteKey;
   readonly label: string;
-  readonly defaultCm: number;
+  readonly unitLabel: 'cm' | '%';
+  readonly defaultVal: number;
+  readonly min: number;
+  readonly max: number;
   readonly isBilateral?: boolean;
 }
 
 export const MEASUREMENT_SITES: readonly SiteSpec[] = [
-  { key: 'waistCm', label: 'Waist', defaultCm: 80.0 },
-  { key: 'chestCm', label: 'Chest', defaultCm: 100.0 },
-  { key: 'armsCm', label: 'Arms', defaultCm: 36.0, isBilateral: true },
-  { key: 'thighsCm', label: 'Thighs', defaultCm: 58.0, isBilateral: true },
-  { key: 'shouldersCm', label: 'Shoulders', defaultCm: 118.0 },
-  { key: 'neckCm', label: 'Neck', defaultCm: 38.0 },
-  { key: 'calvesCm', label: 'Calves', defaultCm: 37.0, isBilateral: true },
+  { key: 'waistCm', label: 'Waist', unitLabel: 'cm', defaultVal: 80.0, min: 40, max: 180 },
+  { key: 'chestCm', label: 'Chest', unitLabel: 'cm', defaultVal: 100.0, min: 55, max: 180 },
+  { key: 'shouldersCm', label: 'Shoulders', unitLabel: 'cm', defaultVal: 118.0, min: 70, max: 200 },
+  { key: 'armsCm', label: 'Arms', unitLabel: 'cm', defaultVal: 36.0, min: 18, max: 70, isBilateral: true },
+  { key: 'thighsCm', label: 'Thighs', unitLabel: 'cm', defaultVal: 58.0, min: 30, max: 110, isBilateral: true },
+  { key: 'calvesCm', label: 'Calves', unitLabel: 'cm', defaultVal: 37.0, min: 20, max: 70, isBilateral: true },
+  { key: 'neckCm', label: 'Neck', unitLabel: 'cm', defaultVal: 38.0, min: 22, max: 65 },
+  { key: 'bodyFatPct', label: 'Body Fat', unitLabel: '%', defaultVal: 15.0, min: 3, max: 55 },
 ];
 
 type DateChipMode = 'today' | 'yesterday' | 'pick';
+type SiteSheetMode = 'detail' | 'log';
+
+function formatSiteValue(val: number, unitLabel: 'cm' | '%'): string {
+  const num = formatLoadNumber(val, 'kg');
+  return unitLabel === '%' ? `${num}%` : `${num} cm`;
+}
+
+function formatSiteDelta(delta: number, unitLabel: 'cm' | '%'): string {
+  const rounded = Math.round(delta * 10) / 10;
+  if (rounded === 0) return unitLabel === '%' ? '0.0%' : '0.0 cm';
+  const sign = rounded > 0 ? '+' : '−';
+  const abs = formatBodyweightNumber(Math.abs(rounded), 'kg');
+  return unitLabel === '%' ? `${sign}${abs}%` : `${sign}${abs} cm`;
+}
+
+function MiniSiteSparkline({
+  values,
+  unitLabel,
+}: {
+  readonly values: readonly number[];
+  readonly unitLabel: 'cm' | '%';
+}): React.JSX.Element {
+  const tokens = useTheme();
+  // Values arrive newest-first; reverse for chronological left -> right
+  const chrono = useMemo(() => [...values].reverse().slice(-12), [values]);
+  const minVal = Math.min(...chrono);
+  const maxVal = Math.max(...chrono);
+  const pad = Math.max(0.5, (maxVal - minVal) * 0.22);
+  const low = minVal - pad;
+  const high = maxVal + pad;
+  const left = 12;
+  const right = 268;
+  const top = 12;
+  const bottom = 74;
+
+  const points = chrono.map((v, idx) => {
+    const x = chrono.length <= 1 ? left : left + (idx / (chrono.length - 1)) * (right - left);
+    const y = bottom - ((v - low) / (high - low || 1)) * (bottom - top);
+    return { x, y, v };
+  });
+  const pathD = points
+    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${Math.round(p.x * 10) / 10} ${Math.round(p.y * 10) / 10}`)
+    .join(' ');
+  const lastPt = points[points.length - 1];
+
+  return (
+    <View
+      style={[
+        styles.sparklineWell,
+        {
+          backgroundColor: tokens.color.bg.well,
+          borderColor: tokens.color.border.hairline,
+          borderRadius: tokens.radius.md,
+        },
+      ]}
+    >
+      <View style={styles.sparklineHeader}>
+        <Text
+          style={[
+            styles.caption,
+            { color: tokens.color.text.muted, fontFamily: tokens.typography.family.mono },
+          ]}
+        >
+          TREND ({chrono.length} LOGS)
+        </Text>
+        <Text
+          style={[
+            styles.caption,
+            { color: tokens.color.text.secondary, fontFamily: tokens.typography.family.mono },
+          ]}
+        >
+          {`${formatSiteValue(minVal, unitLabel)} – ${formatSiteValue(maxVal, unitLabel)}`}
+        </Text>
+      </View>
+      <Svg width="100%" height={86} viewBox="0 0 280 86">
+        <Line
+          x1={left}
+          y1={top}
+          x2={right}
+          y2={top}
+          stroke={tokens.color.chart.gridLine}
+          strokeDasharray="2 4"
+          strokeWidth={1}
+        />
+        <Line
+          x1={left}
+          y1={bottom}
+          x2={right}
+          y2={bottom}
+          stroke={tokens.color.chart.gridLine}
+          strokeDasharray="2 4"
+          strokeWidth={1}
+        />
+        {pathD.length > 0 && (
+          <Path
+            d={pathD}
+            fill="none"
+            stroke={tokens.color.accent.ember}
+            strokeWidth={2.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+        {lastPt && (
+          <Circle cx={lastPt.x} cy={lastPt.y} r={4} fill={tokens.color.accent.ember} />
+        )}
+      </Svg>
+    </View>
+  );
+}
 
 interface WeightProjectionChartProps {
   readonly weights: readonly WeightEntry[];
@@ -109,16 +225,14 @@ function WeightProjectionChart({
   const padding = Math.max(0.5, (maxValue - minValue) * 0.16);
   const low = minValue - padding;
   const high = maxValue + padding;
-  const left = 32;
-  const right = 294;
+  const left = 24;
+  const right = 296;
   const top = 18;
-  const bottom = 138;
+  const bottom = 142;
   const yFor = (value: number): number =>
     bottom - ((value - low) / (high - low || 1)) * (bottom - top);
   const xForIndex = (index: number): number =>
-    series.length <= 1
-      ? left
-      : left + (index / (series.length - 1)) * 174;
+    series.length <= 1 ? left : left + (index / (series.length - 1)) * 184;
   const trendPath = series
     .map((point, index) => `${index === 0 ? 'M' : 'L'} ${xForIndex(index)} ${yFor(point.smoothedKg)}`)
     .join(' ');
@@ -138,15 +252,28 @@ function WeightProjectionChart({
       : `M ${finalX} ${finalY} L ${projectionX(arrivalDays)} ${goalY}`;
 
   return (
-    <View style={styles.projectionCard}>
+    <View
+      style={[
+        styles.surfaceCard,
+        {
+          backgroundColor: tokens.color.bg.surface1,
+          borderColor: tokens.color.border.hairline,
+          borderRadius: tokens.radius.card,
+        },
+      ]}
+    >
       <View style={styles.projectionHeader}>
         <Text
           style={[
             styles.projectionTitle,
-            { color: tokens.color.text.primary, fontFamily: tokens.typography.family.heading },
+            {
+              color: tokens.color.text.primary,
+              fontFamily: tokens.typography.family.heading,
+              fontWeight: tokens.typography.weight.bold,
+            },
           ]}
         >
-          Bodyweight goal projection
+          Trend & Goal Projection
         </Text>
         <Text
           style={[
@@ -154,9 +281,10 @@ function WeightProjectionChart({
             { color: tokens.color.text.muted, fontFamily: tokens.typography.family.mono },
           ]}
         >
-          {goal ? formatBodyweight(goal.targetWeightKg, unit) : 'Trend'}
+          {goal ? `TARGET ${formatBodyweight(goal.targetWeightKg, unit)}` : 'EWMA'}
         </Text>
       </View>
+
       <ChartLowData
         title="EWMA TREND"
         currentCount={series.length}
@@ -164,7 +292,12 @@ function WeightProjectionChart({
         unitHint={unit.toUpperCase()}
         readoutValue={latest ? formatBodyweight(latest.smoothedKg, unit) : EMPTY_METRIC}
       >
-        <Svg width="100%" height={164} viewBox="0 0 320 164" accessibilityLabel="Smoothed bodyweight and goal projection chart">
+        <Svg
+          width="100%"
+          height={168}
+          viewBox="0 0 320 168"
+          accessibilityLabel="Smoothed bodyweight and goal projection chart"
+        >
           {[0, 1, 2, 3].map((index) => {
             const y = top + ((bottom - top) / 3) * index;
             return (
@@ -224,37 +357,41 @@ function WeightProjectionChart({
             const y = yFor(point.rawKg);
             return (
               <Path
-              key={point.dateKey}
+                key={point.dateKey}
                 d={`M ${x - 3} ${y - 3} L ${x + 3} ${y + 3} M ${x + 3} ${y - 3} L ${x - 3} ${y + 3}`}
                 fill="none"
                 stroke={tokens.color.text.secondary}
                 strokeWidth={1.5}
-            />
+              />
             );
           })}
         </Svg>
       </ChartLowData>
-      <Text style={[styles.projectionNote, { color: tokens.color.text.secondary }]}>
+
+      <Text
+        style={[
+          styles.projectionNote,
+          { color: tokens.color.text.secondary, fontFamily: tokens.typography.family.body },
+        ]}
+      >
         {series.length < 2
-          ? 'Add one more weigh-in to reveal your trend.'
+          ? 'Log at least 2 weigh-ins to plot your smoothed EWMA trend.'
           : goal && arrivalDays !== null
-            ? 'A window, not a date.'
+            ? `Estimated arrival window: ~${Math.max(1, Math.round(arrivalDays / 7))} wks at current pace.`
             : goal
-              ? 'Projection needs a consistent trend toward your target.'
-              : 'Set a bodyweight goal to see a realistic arrival window.'}
+              ? 'Trend direction does not currently converge toward your target.'
+              : 'Tap Set Goal above to project your arrival window.'}
       </Text>
     </View>
   );
 }
 
 /**
- * Pure Body Screen (2026 Hardware-Instrument Edition):
- * - Borderless 4-tier containment (`bg.canvas` -> `bg.surface1` -> `bg.well` + hairlines).
- * - `Log Weigh-In`: `42 sp` mono hero readout + `64 dp` `VernierRuler` (`0.1` step) +
- *   tap hero numeral to toggle inline `CustomKeypad` (zero Gboard, never clips Save footer),
- *   permanently reserved `18 dp` validation slot, recessed `Today | Yesterday | Pick`,
- *   collapsed `+ Add note`, and machined `Log XX.X kg` Ember CTA.
- * - Zero nutrition or calorie guidance.
+ * Flagship Pure OLED Body Screen:
+ * - Weight Tab: Hero EWMA Trend Card with Set Goal sheet, 168 dp Projection Card, Hairline Ledger.
+ * - Measure Tab: 2-Column Interactive Site Card Grid (Waist, Chest, Shoulders, Arms, Thighs,
+ *   Calves, Neck, Body Fat %) opening a rich Site Detail + Vernier Log TrueSheet.
+ * - Swipe left/right anywhere to switch Weight ⇄ Measure.
  */
 export function BodyScreen(): React.JSX.Element {
   const tokens = useTheme();
@@ -262,6 +399,7 @@ export function BodyScreen(): React.JSX.Element {
   const route = useRoute<RouteProp<RootStackParamList, 'Body'>>();
 
   const profile = useActiveSessionStore((s) => s.profile);
+  const updateProfile = useActiveSessionStore((s) => s.updateProfile);
   const logWeightEntry = useActiveSessionStore((s) => s.logWeightEntry);
   const deleteWeightEntry = useActiveSessionStore((s) => s.deleteWeightEntry);
   const undoDeleteWeight = useActiveSessionStore((s) => s.undoDeleteWeight);
@@ -305,10 +443,15 @@ export function BodyScreen(): React.JSX.Element {
   const [weightNote, setWeightNote] = useState('');
   const [weighInSaveError, setWeighInSaveError] = useState<string | null>(null);
 
-  // Measure tab & hardware dial state
+  // Weight Goal sheet state
+  const [goalSheetVisible, setGoalSheetVisible] = useState(false);
+  const [goalDispVal, setGoalDispVal] = useState<number>(defaultWeightDisp);
+
+  // Measure site detail & log sheet state
   const [selectedSite, setSelectedSite] = useState<MeasurementSiteKey>('waistCm');
-  const [measureSheetVisible, setMeasureSheetVisible] = useState(false);
-  const [measureCmVal, setMeasureCmVal] = useState<number>(80.0);
+  const [siteSheetVisible, setSiteSheetVisible] = useState(false);
+  const [siteSheetMode, setSiteSheetMode] = useState<SiteSheetMode>('detail');
+  const [measureVal, setMeasureVal] = useState<number>(80.0);
   const [measureBuffer, setMeasureBuffer] = useState<string>('80.0');
   const [measureOverwrite, setMeasureOverwrite] = useState<boolean>(true);
   const [measureKeypadOpen, setMeasureKeypadOpen] = useState<boolean>(false);
@@ -319,6 +462,23 @@ export function BodyScreen(): React.JSX.Element {
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [subTab]);
+
+  const bodySwipeGesture = useMemo(() => {
+    const swipeBodyTab = (direction: -1 | 1): void => {
+      const next: BodySubTab = direction > 0 ? 'measure' : 'weight';
+      if (next === subTab) return;
+      haptics.clockTick();
+      setSubTab(next);
+    };
+    return Gesture.Pan()
+      .activeOffsetX([-20, 20])
+      .failOffsetY([-12, 12])
+      .onEnd((event) => {
+        if (Math.abs(event.translationX) >= 50) {
+          scheduleOnRN(swipeBodyTab, event.translationX < 0 ? 1 : -1);
+        }
+      });
   }, [subTab]);
 
   const openWeighInSheet = (): void => {
@@ -335,6 +495,39 @@ export function BodyScreen(): React.JSX.Element {
     setWeighInSheetVisible(true);
   };
 
+  const openGoalSheet = (): void => {
+    haptics.lightTick();
+    const baseKg = profile?.weightGoal?.targetWeightKg ?? weightProgress.latestKg ?? 72.0;
+    setGoalDispVal(snapVernierValue(kgToUnit(baseKg, unit), minWeightDisp, maxWeightDisp, 0.1));
+    setGoalSheetVisible(true);
+  };
+
+  const handleSaveGoal = async (): Promise<void> => {
+    const targetWeightKg = Math.round(unitToKg(goalDispVal, unit) * 10) / 10;
+    const latestKg = weightProgress.latestKg ?? targetWeightKg;
+    const direction: WeightGoal['direction'] =
+      targetWeightKg < latestKg - 0.5
+        ? 'lose'
+        : targetWeightKg > latestKg + 0.5
+          ? 'gain'
+          : 'maintain';
+    await updateProfile({
+      weightGoal: {
+        targetWeightKg,
+        direction,
+        weeklyRateKg: direction === 'maintain' ? 0 : 0.35,
+      },
+    });
+    haptics.workoutSaved();
+    setGoalSheetVisible(false);
+  };
+
+  const handleClearGoal = async (): Promise<void> => {
+    await updateProfile({ weightGoal: null });
+    haptics.lightTick();
+    setGoalSheetVisible(false);
+  };
+
   const weightValidation = useMemo(() => {
     const rawStr = weightKeypadOpen ? weightBuffer.trim() : String(weightDispVal);
     if (!rawStr) return { valid: false, message: '' };
@@ -346,10 +539,7 @@ export function BodyScreen(): React.JSX.Element {
     if (kgVal < 25 || kgVal > 350) {
       return {
         valid: false,
-        message:
-          unit === 'kg'
-            ? 'Range: 25.0–350.0'
-            : 'Range: 55.0–770.0',
+        message: unit === 'kg' ? 'Range: 25.0–350.0' : 'Range: 55.0–770.0',
       };
     }
     return { valid: true, message: '' };
@@ -444,26 +634,40 @@ export function BodyScreen(): React.JSX.Element {
     }
   };
 
-  // Selected site logs
-  const activeSiteSpec =
-    MEASUREMENT_SITES.find((s) => s.key === selectedSite) ?? MEASUREMENT_SITES[0]!;
+  // Site summaries for the 2-column Measure Card Grid
+  const siteCardSummaries = useMemo(() => {
+    return MEASUREMENT_SITES.map((spec) => {
+      const entries = measurements
+        .map((entry) => ({ entry, val: entry[spec.key] ?? null }))
+        .filter(
+          (row): row is { entry: MeasurementEntry; val: number } =>
+            row.val !== null && Number.isFinite(row.val) && row.val > 0
+        );
+      const latest = entries[0] ?? null;
+      const previous = entries[1] ?? null;
+      const delta = latest && previous ? latest.val - previous.val : null;
+      return {
+        spec,
+        entries,
+        latest,
+        delta,
+      };
+    });
+  }, [measurements]);
 
-  const siteLogs = useMemo(() => {
-    return measurements
-      .map((entry) => ({ entry, valueCm: entry[selectedSite] ?? null }))
-      .filter((row): row is { entry: MeasurementEntry; valueCm: number } =>
-        row.valueCm !== null && Number.isFinite(row.valueCm) && row.valueCm > 0
-      );
-  }, [measurements, selectedSite]);
+  const activeSiteSummary =
+    siteCardSummaries.find((s) => s.spec.key === selectedSite) ?? siteCardSummaries[0]!;
+  const activeSiteSpec = activeSiteSummary.spec;
+  const siteLogs = activeSiteSummary.entries;
 
-  const siteHasData = (key: MeasurementSiteKey): boolean =>
-    measurements.some((m) => (m[key] ?? 0) > 0);
-
-  const openMeasureSheet = (): void => {
+  const openSiteSheet = (siteKey: MeasurementSiteKey, mode: SiteSheetMode = 'detail'): void => {
     haptics.lightTick();
-    const baseCm = siteLogs[0]?.valueCm ?? activeSiteSpec.defaultCm;
-    const snapped = snapVernierValue(baseCm, 15, 220, 0.1);
-    setMeasureCmVal(snapped);
+    const summary =
+      siteCardSummaries.find((s) => s.spec.key === siteKey) ?? siteCardSummaries[0]!;
+    setSelectedSite(siteKey);
+    const baseVal = summary.latest?.val ?? summary.spec.defaultVal;
+    const snapped = snapVernierValue(baseVal, summary.spec.min, summary.spec.max, 0.1);
+    setMeasureVal(snapped);
     setMeasureBuffer(formatLoadNumber(snapped, 'kg'));
     setMeasureOverwrite(true);
     setMeasureKeypadOpen(false);
@@ -471,18 +675,23 @@ export function BodyScreen(): React.JSX.Element {
     setMeasureDateChip('today');
     setMeasureCustomDate(todayKey);
     setMeasureSaveError(null);
-    setMeasureSheetVisible(true);
+    // If no logs yet for this site, open directly into logging mode so 1 tap starts logging!
+    setSiteSheetMode(summary.entries.length === 0 ? 'log' : mode);
+    setSiteSheetVisible(true);
   };
 
   const measureValidation = useMemo(() => {
-    const rawStr = measureKeypadOpen ? measureBuffer.trim() : String(measureCmVal);
+    const rawStr = measureKeypadOpen ? measureBuffer.trim() : String(measureVal);
     if (!rawStr) return { valid: false, message: '' };
     const parsed = Number(rawStr);
-    if (!Number.isFinite(parsed) || parsed < 10 || parsed > 250) {
-      return { valid: false, message: 'Enter a measurement between 10 and 250 cm.' };
+    if (!Number.isFinite(parsed) || parsed < activeSiteSpec.min || parsed > activeSiteSpec.max) {
+      return {
+        valid: false,
+        message: `Range: ${activeSiteSpec.min}–${activeSiteSpec.max} ${activeSiteSpec.unitLabel}`,
+      };
     }
     return { valid: true, message: '' };
-  }, [measureKeypadOpen, measureBuffer, measureCmVal]);
+  }, [measureKeypadOpen, measureBuffer, measureVal, activeSiteSpec]);
 
   const handleMeasureDigit = (key: string): void => {
     if (key === '.' && !measureOverwrite && measureBuffer.includes('.')) return;
@@ -491,8 +700,8 @@ export function BodyScreen(): React.JSX.Element {
     setMeasureOverwrite(false);
     setMeasureBuffer(raw);
     const parsed = Number(raw);
-    if (Number.isFinite(parsed) && parsed >= 15 && parsed <= 220) {
-      setMeasureCmVal(snapVernierValue(parsed, 15, 220, 0.1));
+    if (Number.isFinite(parsed) && parsed >= activeSiteSpec.min && parsed <= activeSiteSpec.max) {
+      setMeasureVal(snapVernierValue(parsed, activeSiteSpec.min, activeSiteSpec.max, 0.1));
     }
   };
 
@@ -506,15 +715,20 @@ export function BodyScreen(): React.JSX.Element {
     setMeasureOverwrite(false);
     setMeasureBuffer(next);
     const parsed = Number(next);
-    if (Number.isFinite(parsed) && parsed >= 15 && parsed <= 220) {
-      setMeasureCmVal(snapVernierValue(parsed, 15, 220, 0.1));
+    if (Number.isFinite(parsed) && parsed >= activeSiteSpec.min && parsed <= activeSiteSpec.max) {
+      setMeasureVal(snapVernierValue(parsed, activeSiteSpec.min, activeSiteSpec.max, 0.1));
     }
   };
 
   const handleMeasureStep = (direction: 1 | -1, overrideStep?: number): void => {
     const delta = overrideStep ?? 0.5;
-    const next = snapVernierValue(measureCmVal + direction * delta, 15, 220, 0.1);
-    setMeasureCmVal(next);
+    const next = snapVernierValue(
+      measureVal + direction * delta,
+      activeSiteSpec.min,
+      activeSiteSpec.max,
+      0.1
+    );
+    setMeasureVal(next);
     setMeasureBuffer(formatLoadNumber(next, 'kg'));
     setMeasureOverwrite(true);
   };
@@ -538,8 +752,8 @@ export function BodyScreen(): React.JSX.Element {
   const handleSaveMeasurement = async (): Promise<void> => {
     if (!measureValidation.valid) return;
     setMeasureSaveError(null);
-    const rawVal = measureKeypadOpen ? Number(measureBuffer.trim()) : measureCmVal;
-    const cmVal = Math.round(rawVal * 10) / 10;
+    const rawVal = measureKeypadOpen ? Number(measureBuffer.trim()) : measureVal;
+    const snappedVal = Math.round(rawVal * 10) / 10;
     const dateKey =
       measureDateChip === 'today'
         ? todayKey
@@ -559,11 +773,11 @@ export function BodyScreen(): React.JSX.Element {
     try {
       await logMeasurementEntry({
         dateKey,
-        [selectedSite]: cmVal,
+        [selectedSite]: snappedVal,
         note: sideNote,
       });
       haptics.workoutSaved();
-      setMeasureSheetVisible(false);
+      setSiteSheetMode('detail');
     } catch (err) {
       haptics.destructiveConfirm();
       setMeasureSaveError(
@@ -582,7 +796,7 @@ export function BodyScreen(): React.JSX.Element {
     ? measureBuffer.length > 0
       ? measureBuffer
       : EMPTY_METRIC
-    : formatLoadNumber(measureCmVal, 'kg');
+    : formatLoadNumber(measureVal, 'kg');
 
   return (
     <SafeAreaView
@@ -671,36 +885,77 @@ export function BodyScreen(): React.JSX.Element {
         />
       </View>
 
-      <ScrollView
-        ref={scrollRef}
-        style={styles.flexOne}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        showsHorizontalScrollIndicator={false}
-      >
-        {/* WEIGHT SUB-TAB */}
-        {subTab === 'weight' && (
-          <>
-            <ForgedSurface
-              variant="surface1"
-              showcase
-              radius={tokens.radius.hero}
-              style={styles.heroCard}
-            >
-              <View style={styles.heroTopRow}>
-                <View style={styles.flexOne}>
+      <GestureDetector gesture={bodySwipeGesture}>
+        <ScrollView
+          ref={scrollRef}
+          style={styles.flexOne}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
+        >
+          {/* WEIGHT SUB-TAB */}
+          {subTab === 'weight' && (
+            <>
+              {/* Hero EWMA Trend Card */}
+              <View
+                style={[
+                  styles.heroCard,
+                  {
+                    backgroundColor: tokens.color.bg.surface1,
+                    borderColor: tokens.color.border.hairline,
+                    borderRadius: tokens.radius.hero,
+                  },
+                ]}
+              >
+                <View style={styles.heroHeaderRow}>
                   <Text
                     style={[
                       styles.caption,
                       {
                         color: tokens.color.text.muted,
                         fontFamily: tokens.typography.family.mono,
-                        fontWeight: tokens.typography.weight.regular,
                       },
                     ]}
                   >
-                    LATEST BODYWEIGHT
+                    CURRENT WEIGHT
                   </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Set bodyweight goal"
+                    onPress={openGoalSheet}
+                    style={({ pressed }) => [
+                      styles.goalPillBtn,
+                      {
+                        backgroundColor: pressed
+                          ? tokens.color.bg.well
+                          : tokens.color.bg.surface2,
+                        borderColor: profile?.weightGoal
+                          ? tokens.color.accent.ember
+                          : tokens.color.border.hairline,
+                        borderRadius: tokens.radius.pill,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.goalPillText,
+                        {
+                          color: profile?.weightGoal
+                            ? tokens.color.accent.ember
+                            : tokens.color.text.secondary,
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
+                        },
+                      ]}
+                    >
+                      {profile?.weightGoal
+                        ? `Goal ${formatBodyweight(profile.weightGoal.targetWeightKg, unit)}`
+                        : 'Set Goal'}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.heroReadoutRow}>
                   <Text
                     style={[
                       styles.heroValue,
@@ -713,446 +968,446 @@ export function BodyScreen(): React.JSX.Element {
                   >
                     {formatBodyweight(weightProgress.latestKg, unit)}
                   </Text>
-                  <Text
+                  <View
                     style={[
-                      styles.deltaText,
+                      styles.deltaBadge,
                       {
-                        color: tokens.color.text.secondary,
-                        fontFamily: tokens.typography.family.mono,
-                        fontWeight: tokens.typography.weight.regular,
+                        backgroundColor: tokens.color.bg.well,
+                        borderColor: tokens.color.border.hairline,
+                        borderRadius: tokens.radius.pill,
                       },
                     ]}
                   >
-                    {weightProgress.weeklyDeltaKg !== null
-                      ? `Trend ${formatBodyweightDelta(weightProgress.weeklyDeltaKg, unit)}`
-                      : weightProgress.summary}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.deltaBadgeText,
+                        {
+                          color:
+                            weightProgress.weeklyDeltaKg !== null
+                              ? tokens.color.accent.ember
+                              : tokens.color.text.secondary,
+                          fontFamily: tokens.typography.family.mono,
+                        },
+                      ]}
+                    >
+                      {weightProgress.weeklyDeltaKg !== null
+                        ? `${formatBodyweightDelta(weightProgress.weeklyDeltaKg, unit)}/wk`
+                        : 'Baseline'}
+                    </Text>
+                  </View>
                 </View>
 
                 <Button
                   label="Log weigh-in"
                   tier="primary"
-                  compact
+                  fullWidth
                   onPress={openWeighInSheet}
                 />
               </View>
-            </ForgedSurface>
 
-            <WeightProjectionChart
-              weights={weights}
-              goal={profile?.weightGoal ?? null}
-              weeklyRateKg={weightProgress.weeklyDeltaKg}
-              unit={unit}
-            />
+              <WeightProjectionChart
+                weights={weights}
+                goal={profile?.weightGoal ?? null}
+                weeklyRateKg={weightProgress.weeklyDeltaKg}
+                unit={unit}
+              />
 
-            {lastDeletedWeight && (
-              <View
-                style={[
-                  styles.undoBar,
-                  {
-                    backgroundColor: tokens.color.bg.surface1,
-                    borderRadius: tokens.radius.md,
-                    boxShadow: tokens.shadow.surface,
-                  },
-                ]}
-              >
+              {lastDeletedWeight && (
                 <View
                   style={[
-                    styles.undoBarRail,
-                    { backgroundColor: tokens.color.accent.ember },
-                  ]}
-                />
-                <Text
-                  style={[
-                    styles.undoCopy,
+                    styles.undoBar,
                     {
-                      color: tokens.color.text.primary,
-                      fontFamily: tokens.typography.family.heading,
-                      fontWeight: tokens.typography.weight.semibold,
+                      backgroundColor: tokens.color.bg.surface1,
+                      borderColor: tokens.color.border.hairline,
+                      borderRadius: tokens.radius.md,
                     },
                   ]}
                 >
-                  {`Deleted ${formatBodyweight(lastDeletedWeight.weightKg, unit)}`}
-                </Text>
-                <Button
-                  label="Undo"
-                  tier="secondary"
-                  compact
-                  onPress={() => void undoDeleteWeight()}
-                />
-              </View>
-            )}
-
-            {/* Borderless Hairline Weigh-In Ledger */}
-            <View
-              style={[
-                styles.ledgerPanel,
-                {
-                  backgroundColor: tokens.color.bg.surface1,
-                  borderRadius: tokens.radius.card,
-                  boxShadow: tokens.shadow.surface,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.sectionLabel,
-                  {
-                    color: tokens.color.text.secondary,
-                    fontFamily: tokens.typography.family.heading,
-                    fontWeight: tokens.typography.weight.bold,
-                  },
-                ]}
-              >
-                {`Weigh-in log (${weights.length})`}
-              </Text>
-              {weights.length === 0 ? (
-                <Text
-                  style={[
-                    styles.emptyCopy,
-                    {
-                      color: tokens.color.text.muted,
-                      fontFamily: tokens.typography.family.body,
-                      fontWeight: tokens.typography.weight.regular,
-                    },
-                  ]}
-                >
-                  No weigh-ins logged yet. Tap Log weigh-in above to record your first entry.
-                </Text>
-              ) : (
-                <View style={styles.ledgerList}>
-                  {weights.map((entry, idx) => (
-                    <SwipeRow
-                      key={entry.id}
-                      onDelete={() => void deleteWeightEntry(entry.id)}
-                    >
-                      <View
-                        style={[
-                          styles.entryRow,
-                          {
-                            backgroundColor: tokens.color.bg.surface1,
-                          },
-                          idx > 0 && {
-                            borderTopWidth: StyleSheet.hairlineWidth,
-                            borderTopColor: tokens.color.border.hairline,
-                          },
-                        ]}
-                      >
-                        <View style={styles.flexOne}>
-                          <Text
-                            style={[
-                              styles.entryValue,
-                              {
-                                color: tokens.color.text.primary,
-                                fontFamily: tokens.typography.family.monoBold,
-                                fontWeight: tokens.typography.weight.bold,
-                              },
-                            ]}
-                          >
-                            {formatBodyweight(entry.weightKg, unit)}
-                          </Text>
-                          {entry.note && (
-                            <Text
-                              style={[
-                                styles.entryNote,
-                                {
-                                  color: tokens.color.text.secondary,
-                                  fontFamily: tokens.typography.family.body,
-                                  fontWeight: tokens.typography.weight.regular,
-                                },
-                              ]}
-                            >
-                              {entry.note}
-                            </Text>
-                          )}
-                        </View>
-                        <Text
-                          style={[
-                            styles.entryDate,
-                            {
-                              color: tokens.color.text.muted,
-                              fontFamily: tokens.typography.family.mono,
-                              fontWeight: tokens.typography.weight.regular,
-                            },
-                          ]}
-                        >
-                          {formatDateShort(entry.dateKey)}
-                        </Text>
-                      </View>
-                    </SwipeRow>
-                  ))}
-                </View>
-              )}
-            </View>
-          </>
-        )}
-
-        {/* MEASURE SUB-TAB */}
-        {subTab === 'measure' && (
-          <>
-            {/* Site Selector with Fixed Dot Slot (0 px indent shift across sites) */}
-            <View style={styles.siteGrid}>
-              {MEASUREMENT_SITES.map((site) => {
-                const selected = site.key === selectedSite;
-                const populated = siteHasData(site.key);
-                return (
-                  <Pressable
-                    key={site.key}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Select ${site.label} measurements`}
-                    accessibilityState={{ selected }}
-                    onPress={() => {
-                      haptics.lightTick();
-                      setSelectedSite(site.key);
-                    }}
+                  <View
                     style={[
-                      styles.siteChip,
+                      styles.undoBarRail,
+                      { backgroundColor: tokens.color.accent.ember },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.undoCopy,
                       {
-                        backgroundColor: selected
-                          ? tokens.color.bg.surface2
-                          : tokens.color.bg.well,
-                        borderRadius: tokens.radius.sm,
-                        boxShadow: selected ? tokens.shadow.surface : tokens.shadow.well,
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.semibold,
                       },
                     ]}
                   >
-                    <View style={styles.dotSlot}>
-                      {populated && (
+                    {`Deleted ${formatBodyweight(lastDeletedWeight.weightKg, unit)}`}
+                  </Text>
+                  <Button
+                    label="Undo"
+                    tier="secondary"
+                    compact
+                    onPress={() => void undoDeleteWeight()}
+                  />
+                </View>
+              )}
+
+              {/* Hairline Weigh-In History Ledger */}
+              <View
+                style={[
+                  styles.surfaceCard,
+                  {
+                    backgroundColor: tokens.color.bg.surface1,
+                    borderColor: tokens.color.border.hairline,
+                    borderRadius: tokens.radius.card,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.sectionLabel,
+                    {
+                      color: tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {`Weigh-in history (${weights.length})`}
+                </Text>
+                {weights.length === 0 ? (
+                  <Text
+                    style={[
+                      styles.emptyCopy,
+                      {
+                        color: tokens.color.text.muted,
+                        fontFamily: tokens.typography.family.body,
+                      },
+                    ]}
+                  >
+                    No weigh-ins logged yet. Tap Log weigh-in above to record your first entry.
+                  </Text>
+                ) : (
+                  <View style={styles.ledgerList}>
+                    {weights.map((entry, idx) => (
+                      <SwipeRow
+                        key={entry.id}
+                        onDelete={() => void deleteWeightEntry(entry.id)}
+                      >
                         <View
                           style={[
-                            styles.siteDot,
-                            { backgroundColor: tokens.color.accent.ember },
+                            styles.entryRow,
+                            { backgroundColor: tokens.color.bg.surface1 },
+                            idx > 0 && {
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: tokens.color.border.hairline,
+                            },
                           ]}
-                        />
-                      )}
+                        >
+                          <View style={styles.flexOne}>
+                            <Text
+                              style={[
+                                styles.entryValue,
+                                {
+                                  color: tokens.color.text.primary,
+                                  fontFamily: tokens.typography.family.monoBold,
+                                  fontWeight: tokens.typography.weight.bold,
+                                },
+                              ]}
+                            >
+                              {formatBodyweight(entry.weightKg, unit)}
+                            </Text>
+                            {entry.note && (
+                              <Text
+                                style={[
+                                  styles.entryNote,
+                                  {
+                                    color: tokens.color.text.secondary,
+                                    fontFamily: tokens.typography.family.body,
+                                  },
+                                ]}
+                              >
+                                {entry.note}
+                              </Text>
+                            )}
+                          </View>
+                          <Text
+                            style={[
+                              styles.entryDate,
+                              {
+                                color: tokens.color.text.muted,
+                                fontFamily: tokens.typography.family.mono,
+                              },
+                            ]}
+                          >
+                            {formatDateShort(entry.dateKey)}
+                          </Text>
+                        </View>
+                      </SwipeRow>
+                    ))}
+                  </View>
+                )}
+              </View>
+            </>
+          )}
+
+          {/* MEASURE SUB-TAB — 2-Column Interactive Site Card Grid */}
+          {subTab === 'measure' && (
+            <>
+              <View style={styles.measureIntroRow}>
+                <Text
+                  style={[
+                    styles.caption,
+                    {
+                      color: tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.mono,
+                    },
+                  ]}
+                >
+                  TAP ANY SITE TO INSPECT OR LOG
+                </Text>
+              </View>
+
+              {lastDeletedMeasurement && (
+                <View
+                  style={[
+                    styles.undoBar,
+                    {
+                      backgroundColor: tokens.color.bg.surface1,
+                      borderColor: tokens.color.border.hairline,
+                      borderRadius: tokens.radius.md,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.undoBarRail,
+                      { backgroundColor: tokens.color.accent.ember },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.undoCopy,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.semibold,
+                      },
+                    ]}
+                  >
+                    Measurement deleted
+                  </Text>
+                  <Button
+                    label="Undo"
+                    tier="secondary"
+                    compact
+                    onPress={() => void undoDeleteMeasurement()}
+                  />
+                </View>
+              )}
+
+              <View style={styles.siteCardGrid}>
+                {siteCardSummaries.map(({ spec, latest, delta }) => (
+                  <Pressable
+                    key={spec.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${spec.label}: ${latest ? formatSiteValue(latest.val, spec.unitLabel) : 'not logged'}. Tap to inspect or log.`}
+                    onPress={() => openSiteSheet(spec.key, 'detail')}
+                    style={({ pressed }) => [
+                      styles.siteCard,
+                      {
+                        backgroundColor: pressed
+                          ? tokens.color.bg.surface2
+                          : tokens.color.bg.surface1,
+                        borderColor: tokens.color.border.hairline,
+                        borderRadius: tokens.radius.card,
+                      },
+                    ]}
+                  >
+                    <View style={styles.siteCardHeader}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.siteCardLabel,
+                          {
+                            color: tokens.color.text.secondary,
+                            fontFamily: tokens.typography.family.heading,
+                            fontWeight: tokens.typography.weight.semibold,
+                          },
+                        ]}
+                      >
+                        {spec.label}
+                      </Text>
+                      <View
+                        style={[
+                          styles.siteDot,
+                          {
+                            backgroundColor: latest
+                              ? tokens.color.accent.ember
+                              : tokens.color.border.control,
+                          },
+                        ]}
+                      />
                     </View>
+
                     <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.8}
                       style={[
-                        styles.siteLabel,
+                        styles.siteCardValue,
                         {
-                          color: selected
-                            ? tokens.color.text.primary
-                            : tokens.color.text.secondary,
-                          fontFamily: tokens.typography.family.heading,
-                          fontWeight: selected
-                            ? tokens.typography.weight.semibold
-                            : tokens.typography.weight.medium,
+                          color: latest ? tokens.color.text.primary : tokens.color.text.muted,
+                          fontFamily: tokens.typography.family.monoBold,
+                          fontWeight: tokens.typography.weight.bold,
                         },
                       ]}
                     >
-                      {site.label}
+                      {latest ? formatSiteValue(latest.val, spec.unitLabel) : EMPTY_METRIC}
+                    </Text>
+
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.siteCardMeta,
+                        {
+                          color:
+                            delta !== null
+                              ? tokens.color.accent.ember
+                              : tokens.color.text.muted,
+                          fontFamily: tokens.typography.family.mono,
+                        },
+                      ]}
+                    >
+                      {delta !== null
+                        ? formatSiteDelta(delta, spec.unitLabel)
+                        : latest
+                          ? formatDateShort(latest.entry.dateKey)
+                          : 'Tap to log'}
                     </Text>
                   </Pressable>
-                );
-              })}
-            </View>
-
-            {/* Active Site Summary & Add CTA */}
-            <View
-              style={[
-                styles.heroCard,
-                {
-                  backgroundColor: tokens.color.bg.surface1,
-                  borderRadius: tokens.radius.card,
-                  boxShadow: tokens.shadow.surface,
-                },
-              ]}
-            >
-              <View style={styles.heroTopRow}>
-                <View style={styles.flexOne}>
-                  <Text
-                    style={[
-                      styles.caption,
-                      {
-                        color: tokens.color.text.muted,
-                        fontFamily: tokens.typography.family.mono,
-                        fontWeight: tokens.typography.weight.regular,
-                      },
-                    ]}
-                  >
-                    {`${activeSiteSpec.label.toUpperCase()} · LATEST`}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.heroValue,
-                      {
-                        color: tokens.color.text.primary,
-                        fontFamily: tokens.typography.family.monoBold,
-                        fontWeight: tokens.typography.weight.bold,
-                      },
-                    ]}
-                  >
-                    {siteLogs[0]
-                      ? `${formatLoadNumber(siteLogs[0].valueCm, 'kg')} cm`
-                      : EMPTY_METRIC}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.deltaText,
-                      {
-                        color: tokens.color.text.secondary,
-                        fontFamily: tokens.typography.family.mono,
-                        fontWeight: tokens.typography.weight.regular,
-                      },
-                    ]}
-                  >
-                    {siteLogs[0]
-                      ? formatDateShort(siteLogs[0].entry.dateKey)
-                      : `No ${activeSiteSpec.label.toLowerCase()} measurements yet`}
-                  </Text>
-                </View>
-
-                <Button
-                  label={`Log ${activeSiteSpec.label.toLowerCase()}`}
-                  tier="primary"
-                  compact
-                  onPress={openMeasureSheet}
-                />
+                ))}
               </View>
-            </View>
+            </>
+          )}
+        </ScrollView>
+      </GestureDetector>
 
-            {lastDeletedMeasurement && (
-              <View
-                style={[
-                  styles.undoBar,
+      {/* Weight Goal Editor Sheet */}
+      <SheetScaffold
+        visible={goalSheetVisible}
+        title="Bodyweight Goal"
+        subtitle={`Target weight (${unit})`}
+        onClose={() => setGoalSheetVisible(false)}
+        footer={
+          <View style={styles.goalFooterRow}>
+            {profile?.weightGoal && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear bodyweight goal"
+                onPress={() => void handleClearGoal()}
+                style={({ pressed }) => [
+                  styles.goalClearBtn,
                   {
-                    backgroundColor: tokens.color.bg.surface1,
+                    backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
+                    borderColor: tokens.color.border.hairline,
                     borderRadius: tokens.radius.md,
-                    boxShadow: tokens.shadow.surface,
                   },
                 ]}
               >
-                <View
-                  style={[
-                    styles.undoBarRail,
-                    { backgroundColor: tokens.color.accent.ember },
-                  ]}
-                />
                 <Text
                   style={[
-                    styles.undoCopy,
+                    styles.goalClearText,
                     {
-                      color: tokens.color.text.primary,
+                      color: tokens.color.semantic.danger,
                       fontFamily: tokens.typography.family.heading,
                       fontWeight: tokens.typography.weight.semibold,
                     },
                   ]}
                 >
-                  Measurement deleted
+                  Clear
                 </Text>
-                <Button
-                  label="Undo"
-                  tier="secondary"
-                  compact
-                  onPress={() => void undoDeleteMeasurement()}
-                />
-              </View>
+              </Pressable>
             )}
-
-            {/* Borderless Hairline Per-Site History */}
-            <View
-              style={[
-                styles.ledgerPanel,
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Save bodyweight goal"
+              onPress={() => void handleSaveGoal()}
+              style={({ pressed }) => [
+                styles.emberSaveBtn,
+                styles.flexOne,
                 {
-                  backgroundColor: tokens.color.bg.surface1,
-                  borderRadius: tokens.radius.card,
-                  boxShadow: tokens.shadow.surface,
+                  backgroundColor: pressed
+                    ? tokens.color.bg.surface2
+                    : tokens.color.control.primaryBg,
+                  borderRadius: tokens.radius.md,
                 },
               ]}
             >
               <Text
                 style={[
-                  styles.sectionLabel,
+                  styles.emberSaveText,
                   {
-                    color: tokens.color.text.secondary,
+                    color: tokens.color.control.primaryInk,
                     fontFamily: tokens.typography.family.heading,
                     fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
-                {`${activeSiteSpec.label} history (${siteLogs.length})`}
+                {`Save ${formatBodyweight(unitToKg(goalDispVal, unit), unit)}`}
               </Text>
-              {siteLogs.length === 0 ? (
-                <Text
-                  style={[
-                    styles.emptyCopy,
-                    {
-                      color: tokens.color.text.muted,
-                      fontFamily: tokens.typography.family.body,
-                      fontWeight: tokens.typography.weight.regular,
-                    },
-                  ]}
-                >
-                  Swipe left on any saved entry to delete it with instant Undo.
-                </Text>
-              ) : (
-                <View style={styles.ledgerList}>
-                  {siteLogs.map(({ entry, valueCm }, idx) => (
-                    <SwipeRow
-                      key={entry.id}
-                      onDelete={() => void deleteMeasurementEntry(entry.id)}
-                    >
-                      <View
-                        style={[
-                          styles.entryRow,
-                          { backgroundColor: tokens.color.bg.surface1 },
-                          idx > 0 && {
-                            borderTopWidth: StyleSheet.hairlineWidth,
-                            borderTopColor: tokens.color.border.hairline,
-                          },
-                        ]}
-                      >
-                        <View style={styles.flexOne}>
-                          <Text
-                            style={[
-                              styles.entryValue,
-                              {
-                                color: tokens.color.text.primary,
-                                fontFamily: tokens.typography.family.monoBold,
-                                fontWeight: tokens.typography.weight.bold,
-                              },
-                            ]}
-                          >
-                            {`${formatLoadNumber(valueCm, 'kg')} cm`}
-                          </Text>
-                          {entry.note && (
-                            <Text
-                              style={[
-                                styles.entryNote,
-                                {
-                                  color: tokens.color.text.secondary,
-                                  fontFamily: tokens.typography.family.body,
-                                  fontWeight: tokens.typography.weight.regular,
-                                },
-                              ]}
-                            >
-                              {entry.note}
-                            </Text>
-                          )}
-                        </View>
-                        <Text
-                          style={[
-                            styles.entryDate,
-                            {
-                              color: tokens.color.text.muted,
-                              fontFamily: tokens.typography.family.mono,
-                              fontWeight: tokens.typography.weight.regular,
-                            },
-                          ]}
-                        >
-                          {formatDateShort(entry.dateKey)}
-                        </Text>
-                      </View>
-                    </SwipeRow>
-                  ))}
-                </View>
-              )}
+            </Pressable>
+          </View>
+        }
+      >
+        <View style={styles.formStack}>
+          <View style={styles.heroDialBtn}>
+            <View style={styles.heroDialValueRow}>
+              <Text
+                style={[
+                  styles.dialHeroNum,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {formatBodyweightNumber(unitToKg(goalDispVal, unit), unit)}
+              </Text>
+              <Text
+                style={[
+                  styles.dialHeroUnit,
+                  { color: tokens.color.text.secondary, fontFamily: tokens.typography.family.mono },
+                ]}
+              >
+                {unit}
+              </Text>
             </View>
-          </>
-        )}
-      </ScrollView>
+            <Text
+              style={[
+                styles.dialTapHint,
+                { color: tokens.color.text.muted, fontFamily: tokens.typography.family.mono },
+              ]}
+            >
+              SLIDE TO SET TARGET WEIGHT
+            </Text>
+          </View>
 
-      {/* Hardware Log Weigh-In Sheet (`42 sp` Hero + `64 dp` VernierRuler + inline CustomKeypad) */}
+          <VernierRuler
+            value={goalDispVal}
+            min={minWeightDisp}
+            max={maxWeightDisp}
+            step={0.1}
+            majorEvery={10}
+            midEvery={5}
+            pxPerStep={11}
+            height={64}
+            accessibilityLabel={`Target bodyweight vernier dial in ${unit}`}
+            onChange={setGoalDispVal}
+          />
+        </View>
+      </SheetScaffold>
+
+      {/* Hardware Log Weigh-In Sheet */}
       <SheetScaffold
         visible={weighInSheetVisible}
         title="Log Weigh-In"
@@ -1170,10 +1425,9 @@ export function BodyScreen(): React.JSX.Element {
                 backgroundColor: !weightValidation.valid
                   ? tokens.color.bg.surface2
                   : pressed
-                    ? tokens.color.accent.ember
-                    : tokens.color.accent.emberFill,
+                    ? tokens.color.bg.surface2
+                    : tokens.color.control.primaryBg,
                 borderRadius: tokens.radius.md,
-                boxShadow: weightValidation.valid ? tokens.shadow.surface : undefined,
               },
             ]}
           >
@@ -1182,7 +1436,7 @@ export function BodyScreen(): React.JSX.Element {
                 styles.emberSaveText,
                 {
                   color: weightValidation.valid
-                    ? tokens.color.accent.onEmber
+                    ? tokens.color.control.primaryInk
                     : tokens.color.text.muted,
                   fontFamily: tokens.typography.family.heading,
                   fontWeight: tokens.typography.weight.bold,
@@ -1197,7 +1451,6 @@ export function BodyScreen(): React.JSX.Element {
         }
       >
         <View style={styles.formStack}>
-          {/* Centered `42 sp` Hero Readout — tap to toggle inline CustomKeypad */}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Tap to type bodyweight with keypad"
@@ -1235,11 +1488,7 @@ export function BodyScreen(): React.JSX.Element {
               <Text
                 style={[
                   styles.dialHeroUnit,
-                  {
-                    color: tokens.color.text.secondary,
-                    fontFamily: tokens.typography.family.mono,
-                    fontWeight: tokens.typography.weight.regular,
-                  },
+                  { color: tokens.color.text.secondary, fontFamily: tokens.typography.family.mono },
                 ]}
               >
                 {unit}
@@ -1249,11 +1498,8 @@ export function BodyScreen(): React.JSX.Element {
               style={[
                 styles.dialTapHint,
                 {
-                  color: weightKeypadOpen
-                    ? tokens.color.accent.ember
-                    : tokens.color.text.muted,
+                  color: weightKeypadOpen ? tokens.color.accent.ember : tokens.color.text.muted,
                   fontFamily: tokens.typography.family.mono,
-                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             >
@@ -1261,7 +1507,6 @@ export function BodyScreen(): React.JSX.Element {
             </Text>
           </Pressable>
 
-          {/* Full-Bleed `64 dp` Hardware Vernier Ruler (`0.1` precision) */}
           <VernierRuler
             value={weightDispVal}
             min={minWeightDisp}
@@ -1279,7 +1524,6 @@ export function BodyScreen(): React.JSX.Element {
             }}
           />
 
-          {/* Inline CustomKeypad (never opens Gboard, never clips bottom Save CTA) */}
           {weightKeypadOpen && (
             <View style={[styles.inlineKeypadWrap, { borderRadius: tokens.radius.md }]}>
               <CustomKeypad
@@ -1304,7 +1548,6 @@ export function BodyScreen(): React.JSX.Element {
             </View>
           )}
 
-          {/* Permanently Reserved `18 dp` Validation Slot (0 px bounce) */}
           <View style={styles.validationSlot}>
             {(weighInSaveError || weightValidation.message.length > 0) && (
               <Text
@@ -1348,9 +1591,7 @@ export function BodyScreen(): React.JSX.Element {
                   color: tokens.color.text.primary,
                   backgroundColor: tokens.color.bg.well,
                   borderRadius: tokens.radius.sm,
-                  boxShadow: tokens.shadow.well,
                   fontFamily: tokens.typography.family.mono,
-                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             />
@@ -1396,9 +1637,7 @@ export function BodyScreen(): React.JSX.Element {
                   color: tokens.color.text.primary,
                   backgroundColor: tokens.color.bg.well,
                   borderRadius: tokens.radius.sm,
-                  boxShadow: tokens.shadow.well,
                   fontFamily: tokens.typography.family.body,
-                  fontWeight: tokens.typography.weight.regular,
                 },
               ]}
             />
@@ -1406,219 +1645,357 @@ export function BodyScreen(): React.JSX.Element {
         </View>
       </SheetScaffold>
 
-      {/* Hardware Log Measurement Sheet */}
+      {/* Interactive Site Detail & Vernier Log Sheet */}
       <SheetScaffold
-        visible={measureSheetVisible}
-        title={`Log ${activeSiteSpec.label}`}
-        subtitle="Tape measurement (cm)"
-        onClose={() => setMeasureSheetVisible(false)}
+        visible={siteSheetVisible}
+        title={siteSheetMode === 'log' ? `Log ${activeSiteSpec.label}` : activeSiteSpec.label}
+        subtitle={
+          siteSheetMode === 'log'
+            ? activeSiteSpec.unitLabel === '%'
+              ? 'Body composition (%)'
+              : 'Tape measurement (cm)'
+            : siteLogs[0]
+              ? `Latest: ${formatSiteValue(siteLogs[0].val, activeSiteSpec.unitLabel)}`
+              : 'No measurements logged yet'
+        }
+        onClose={() => setSiteSheetVisible(false)}
         footer={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Save ${activeSiteSpec.label} measurement`}
-            disabled={!measureValidation.valid}
-            onPress={() => void handleSaveMeasurement()}
-            style={({ pressed }) => [
-              styles.emberSaveBtn,
-              {
-                backgroundColor: !measureValidation.valid
-                  ? tokens.color.bg.surface2
-                  : pressed
-                    ? tokens.color.accent.ember
-                    : tokens.color.accent.emberFill,
-                borderRadius: tokens.radius.md,
-                boxShadow: measureValidation.valid ? tokens.shadow.surface : undefined,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.emberSaveText,
+          siteSheetMode === 'detail' ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Log new ${activeSiteSpec.label} measurement`}
+              onPress={() => {
+                haptics.lightTick();
+                const base = siteLogs[0]?.val ?? activeSiteSpec.defaultVal;
+                const snapped = snapVernierValue(base, activeSiteSpec.min, activeSiteSpec.max, 0.1);
+                setMeasureVal(snapped);
+                setMeasureBuffer(formatLoadNumber(snapped, 'kg'));
+                setMeasureOverwrite(true);
+                setMeasureKeypadOpen(false);
+                setSiteSheetMode('log');
+              }}
+              style={({ pressed }) => [
+                styles.emberSaveBtn,
                 {
-                  color: measureValidation.valid
-                    ? tokens.color.accent.onEmber
-                    : tokens.color.text.muted,
-                  fontFamily: tokens.typography.family.heading,
-                  fontWeight: tokens.typography.weight.bold,
+                  backgroundColor: pressed
+                    ? tokens.color.bg.surface2
+                    : tokens.color.control.primaryBg,
+                  borderRadius: tokens.radius.md,
                 },
               ]}
             >
-              {measureValidation.valid
-                ? `Log ${measureHeroDisplay} cm`
-                : 'Enter measurement'}
-            </Text>
-          </Pressable>
-        }
-      >
-        <View style={styles.formStack}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Tap to type ${activeSiteSpec.label} measurement`}
-            onPress={() => {
-              haptics.lightTick();
-              setMeasureBuffer(formatLoadNumber(measureCmVal, 'kg'));
-              setMeasureOverwrite(true);
-              setMeasureKeypadOpen((prev) => !prev);
-            }}
-            style={({ pressed }) => [
-              styles.heroDialBtn,
-              {
-                backgroundColor: measureKeypadOpen
-                  ? tokens.color.bg.surface2
-                  : pressed
-                    ? tokens.color.bg.well
-                    : 'transparent',
-                borderRadius: tokens.radius.md,
-              },
-            ]}
-          >
-            <View style={styles.heroDialValueRow}>
               <Text
                 style={[
-                  styles.dialHeroNum,
+                  styles.emberSaveText,
                   {
-                    color: tokens.color.text.primary,
-                    fontFamily: tokens.typography.family.monoBold,
+                    color: tokens.color.control.primaryInk,
+                    fontFamily: tokens.typography.family.heading,
                     fontWeight: tokens.typography.weight.bold,
                   },
                 ]}
               >
-                {measureHeroDisplay}
+                {`Log ${activeSiteSpec.label}`}
               </Text>
-              <Text
-                style={[
-                  styles.dialHeroUnit,
+            </Pressable>
+          ) : (
+            <View style={styles.goalFooterRow}>
+              {siteLogs.length > 0 && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Back to history"
+                  onPress={() => {
+                    haptics.lightTick();
+                    setSiteSheetMode('detail');
+                  }}
+                  style={({ pressed }) => [
+                    styles.goalClearBtn,
+                    {
+                      backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
+                      borderColor: tokens.color.border.hairline,
+                      borderRadius: tokens.radius.md,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.goalClearText,
+                      {
+                        color: tokens.color.text.primary,
+                        fontFamily: tokens.typography.family.heading,
+                        fontWeight: tokens.typography.weight.semibold,
+                      },
+                    ]}
+                  >
+                    History
+                  </Text>
+                </Pressable>
+              )}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Save ${activeSiteSpec.label} measurement`}
+                disabled={!measureValidation.valid}
+                onPress={() => void handleSaveMeasurement()}
+                style={({ pressed }) => [
+                  styles.emberSaveBtn,
+                  styles.flexOne,
                   {
-                    color: tokens.color.text.secondary,
-                    fontFamily: tokens.typography.family.mono,
-                    fontWeight: tokens.typography.weight.regular,
+                    backgroundColor: !measureValidation.valid
+                      ? tokens.color.bg.surface2
+                      : pressed
+                        ? tokens.color.bg.surface2
+                        : tokens.color.control.primaryBg,
+                    borderRadius: tokens.radius.md,
                   },
                 ]}
               >
-                cm
-              </Text>
+                <Text
+                  style={[
+                    styles.emberSaveText,
+                    {
+                      color: measureValidation.valid
+                        ? tokens.color.control.primaryInk
+                        : tokens.color.text.muted,
+                      fontFamily: tokens.typography.family.heading,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {measureValidation.valid
+                    ? `Save ${measureHeroDisplay}${activeSiteSpec.unitLabel === '%' ? '%' : ' cm'}`
+                    : 'Enter value'}
+                </Text>
+              </Pressable>
             </View>
-            <Text
-              style={[
-                styles.dialTapHint,
+          )
+        }
+      >
+        {siteSheetMode === 'detail' ? (
+          <View style={styles.formStack}>
+            {siteLogs.length >= 2 && (
+              <MiniSiteSparkline
+                values={siteLogs.map((r) => r.val)}
+                unitLabel={activeSiteSpec.unitLabel}
+              />
+            )}
+
+            <View style={styles.ledgerList}>
+              {siteLogs.slice(0, 8).map(({ entry, val }, idx) => (
+                <SwipeRow
+                  key={entry.id}
+                  onDelete={() => void deleteMeasurementEntry(entry.id)}
+                >
+                  <View
+                    style={[
+                      styles.entryRow,
+                      { backgroundColor: tokens.color.bg.surface1 },
+                      idx > 0 && {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: tokens.color.border.hairline,
+                      },
+                    ]}
+                  >
+                    <View style={styles.flexOne}>
+                      <Text
+                        style={[
+                          styles.entryValue,
+                          {
+                            color: tokens.color.text.primary,
+                            fontFamily: tokens.typography.family.monoBold,
+                            fontWeight: tokens.typography.weight.bold,
+                          },
+                        ]}
+                      >
+                        {formatSiteValue(val, activeSiteSpec.unitLabel)}
+                      </Text>
+                      {entry.note && (
+                        <Text
+                          style={[
+                            styles.entryNote,
+                            {
+                              color: tokens.color.text.secondary,
+                              fontFamily: tokens.typography.family.body,
+                            },
+                          ]}
+                        >
+                          {entry.note}
+                        </Text>
+                      )}
+                    </View>
+                    <Text
+                      style={[
+                        styles.entryDate,
+                        { color: tokens.color.text.muted, fontFamily: tokens.typography.family.mono },
+                      ]}
+                    >
+                      {formatDateShort(entry.dateKey)}
+                    </Text>
+                  </View>
+                </SwipeRow>
+              ))}
+            </View>
+          </View>
+        ) : (
+          <View style={styles.formStack}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Tap to type ${activeSiteSpec.label} value`}
+              onPress={() => {
+                haptics.lightTick();
+                setMeasureBuffer(formatLoadNumber(measureVal, 'kg'));
+                setMeasureOverwrite(true);
+                setMeasureKeypadOpen((prev) => !prev);
+              }}
+              style={({ pressed }) => [
+                styles.heroDialBtn,
                 {
-                  color: measureKeypadOpen
-                    ? tokens.color.accent.ember
-                    : tokens.color.text.muted,
-                  fontFamily: tokens.typography.family.mono,
-                  fontWeight: tokens.typography.weight.regular,
+                  backgroundColor: measureKeypadOpen
+                    ? tokens.color.bg.surface2
+                    : pressed
+                      ? tokens.color.bg.well
+                      : 'transparent',
+                  borderRadius: tokens.radius.md,
                 },
               ]}
             >
-              {measureKeypadOpen ? 'KEYPAD ACTIVE' : 'DRAG SCALE OR TAP VALUE'}
-            </Text>
-          </Pressable>
-
-          <VernierRuler
-            value={measureCmVal}
-            min={15}
-            max={220}
-            step={0.1}
-            majorEvery={10}
-            midEvery={5}
-            pxPerStep={11}
-            height={58}
-            accessibilityLabel={`${activeSiteSpec.label} vernier dial in centimeters`}
-            onChange={(nextVal) => {
-              setMeasureCmVal(nextVal);
-              setMeasureBuffer(formatLoadNumber(nextVal, 'kg'));
-              setMeasureOverwrite(true);
-            }}
-          />
-
-          {measureKeypadOpen && (
-            <View style={[styles.inlineKeypadWrap, { borderRadius: tokens.radius.md }]}>
-              <CustomKeypad
-                draft={measureKeypadDraft}
-                unit="kg"
-                stepValue={0.5}
-                isSetAlreadyLogged={false}
-                hideRirBar
-                confirmLabel="SET"
-                setBadgeLabel="CM"
-                onDigit={handleMeasureDigit}
-                onBackspace={handleMeasureBackspace}
-                onStep={handleMeasureStep}
-                onSwitchField={() => undefined}
-                onSelectRir={() => undefined}
-                onLogSet={() => {
-                  haptics.lightTick();
-                  setMeasureKeypadOpen(false);
-                }}
-                onDismiss={() => setMeasureKeypadOpen(false)}
-              />
-            </View>
-          )}
-
-          <View style={styles.validationSlot}>
-            {(measureSaveError || measureValidation.message.length > 0) && (
+              <View style={styles.heroDialValueRow}>
+                <Text
+                  style={[
+                    styles.dialHeroNum,
+                    {
+                      color: tokens.color.text.primary,
+                      fontFamily: tokens.typography.family.monoBold,
+                      fontWeight: tokens.typography.weight.bold,
+                    },
+                  ]}
+                >
+                  {measureHeroDisplay}
+                </Text>
+                <Text
+                  style={[
+                    styles.dialHeroUnit,
+                    { color: tokens.color.text.secondary, fontFamily: tokens.typography.family.mono },
+                  ]}
+                >
+                  {activeSiteSpec.unitLabel}
+                </Text>
+              </View>
               <Text
                 style={[
-                  styles.validationText,
+                  styles.dialTapHint,
                   {
-                    color: measureSaveError
-                      ? tokens.color.semantic.danger
-                      : tokens.color.accent.ember,
-                    fontFamily: tokens.typography.family.body,
-                    fontWeight: tokens.typography.weight.medium,
+                    color: measureKeypadOpen ? tokens.color.accent.ember : tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
                   },
                 ]}
               >
-                {measureSaveError ?? measureValidation.message}
+                {measureKeypadOpen ? 'KEYPAD ACTIVE' : 'DRAG SCALE OR TAP VALUE'}
               </Text>
+            </Pressable>
+
+            <VernierRuler
+              value={measureVal}
+              min={activeSiteSpec.min}
+              max={activeSiteSpec.max}
+              step={0.1}
+              majorEvery={10}
+              midEvery={5}
+              pxPerStep={11}
+              height={58}
+              accessibilityLabel={`${activeSiteSpec.label} vernier dial`}
+              onChange={(nextVal) => {
+                setMeasureVal(nextVal);
+                setMeasureBuffer(formatLoadNumber(nextVal, 'kg'));
+                setMeasureOverwrite(true);
+              }}
+            />
+
+            {measureKeypadOpen && (
+              <View style={[styles.inlineKeypadWrap, { borderRadius: tokens.radius.md }]}>
+                <CustomKeypad
+                  draft={measureKeypadDraft}
+                  unit="kg"
+                  stepValue={0.5}
+                  isSetAlreadyLogged={false}
+                  hideRirBar
+                  confirmLabel="SET"
+                  setBadgeLabel={activeSiteSpec.unitLabel.toUpperCase()}
+                  onDigit={handleMeasureDigit}
+                  onBackspace={handleMeasureBackspace}
+                  onStep={handleMeasureStep}
+                  onSwitchField={() => undefined}
+                  onSelectRir={() => undefined}
+                  onLogSet={() => {
+                    haptics.lightTick();
+                    setMeasureKeypadOpen(false);
+                  }}
+                  onDismiss={() => setMeasureKeypadOpen(false)}
+                />
+              </View>
+            )}
+
+            <View style={styles.validationSlot}>
+              {(measureSaveError || measureValidation.message.length > 0) && (
+                <Text
+                  style={[
+                    styles.validationText,
+                    {
+                      color: measureSaveError
+                        ? tokens.color.semantic.danger
+                        : tokens.color.accent.ember,
+                      fontFamily: tokens.typography.family.body,
+                      fontWeight: tokens.typography.weight.medium,
+                    },
+                  ]}
+                >
+                  {measureSaveError ?? measureValidation.message}
+                </Text>
+              )}
+            </View>
+
+            {activeSiteSpec.isBilateral && (
+              <SegmentedControl<'none' | 'left' | 'right'>
+                compact
+                value={bilateralSide}
+                onChange={setBilateralSide}
+                options={[
+                  { value: 'none', label: 'Both / Avg' },
+                  { value: 'left', label: 'Left' },
+                  { value: 'right', label: 'Right' },
+                ]}
+              />
+            )}
+
+            <SegmentedControl<DateChipMode>
+              compact
+              value={measureDateChip}
+              onChange={setMeasureDateChip}
+              options={[
+                { value: 'today', label: 'Today' },
+                { value: 'yesterday', label: 'Yesterday' },
+                { value: 'pick', label: 'Pick' },
+              ]}
+            />
+
+            {measureDateChip === 'pick' && (
+              <TextInput
+                accessibilityLabel="Custom measurement date YYYY-MM-DD"
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={tokens.color.text.muted}
+                value={measureCustomDate}
+                onChangeText={setMeasureCustomDate}
+                style={[
+                  styles.textInput,
+                  {
+                    color: tokens.color.text.primary,
+                    backgroundColor: tokens.color.bg.well,
+                    borderRadius: tokens.radius.sm,
+                    fontFamily: tokens.typography.family.mono,
+                  },
+                ]}
+              />
             )}
           </View>
-
-          {activeSiteSpec.isBilateral && (
-            <SegmentedControl<'none' | 'left' | 'right'>
-              compact
-              value={bilateralSide}
-              onChange={setBilateralSide}
-              options={[
-                { value: 'none', label: 'Both / Avg' },
-                { value: 'left', label: 'Left' },
-                { value: 'right', label: 'Right' },
-              ]}
-            />
-          )}
-
-          <SegmentedControl<DateChipMode>
-            compact
-            value={measureDateChip}
-            onChange={setMeasureDateChip}
-            options={[
-              { value: 'today', label: 'Today' },
-              { value: 'yesterday', label: 'Yesterday' },
-              { value: 'pick', label: 'Pick' },
-            ]}
-          />
-
-          {measureDateChip === 'pick' && (
-            <TextInput
-              accessibilityLabel="Custom measurement date YYYY-MM-DD"
-              placeholder="YYYY-MM-DD"
-              placeholderTextColor={tokens.color.text.muted}
-              value={measureCustomDate}
-              onChangeText={setMeasureCustomDate}
-              style={[
-                styles.textInput,
-                {
-                  color: tokens.color.text.primary,
-                  backgroundColor: tokens.color.bg.well,
-                  borderRadius: tokens.radius.sm,
-                  boxShadow: tokens.shadow.well,
-                  fontFamily: tokens.typography.family.mono,
-                  fontWeight: tokens.typography.weight.regular,
-                },
-              ]}
-            />
-          )}
-        </View>
+        )}
       </SheetScaffold>
     </SafeAreaView>
   );
@@ -1670,31 +2047,60 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingBottom: 48,
-    gap: 14,
+    paddingBottom: 56,
+    gap: 18,
   },
   heroCard: {
-    padding: 16,
+    padding: 18,
+    gap: 14,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  heroTopRow: {
+  heroHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
+  },
+  goalPillBtn: {
+    minHeight: 34,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  goalPillText: {
+    fontSize: 11,
+    letterSpacing: 0.4,
+  },
+  heroReadoutRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    flexWrap: 'wrap',
+    gap: 10,
   },
   caption: {
     fontSize: 10,
     letterSpacing: 0.9,
   },
   heroValue: {
-    fontSize: 30,
+    fontSize: 34,
     fontVariant: ['tabular-nums'],
-    marginTop: 2,
+    letterSpacing: -0.6,
   },
-  deltaText: {
+  deltaBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  deltaBadgeText: {
     fontSize: 12,
-    marginTop: 3,
     fontVariant: ['tabular-nums'],
+  },
+  surfaceCard: {
+    padding: 18,
+    gap: 12,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   undoBar: {
     position: 'relative',
@@ -1706,6 +2112,7 @@ const styles = StyleSheet.create({
     paddingStart: 16,
     paddingEnd: 12,
     gap: 12,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   undoBarRail: {
     position: 'absolute',
@@ -1717,10 +2124,6 @@ const styles = StyleSheet.create({
   undoCopy: {
     fontSize: 14,
     flex: 1,
-  },
-  ledgerPanel: {
-    padding: 16,
-    gap: 10,
   },
   ledgerList: {
     gap: 0,
@@ -1752,31 +2155,55 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
-  siteGrid: {
+  measureIntroRow: {
+    paddingHorizontal: 2,
+  },
+  siteCardGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 12,
   },
-  siteChip: {
+  siteCard: {
+    width: '48%',
+    flexGrow: 1,
+    minHeight: 106,
+    padding: 15,
+    justifyContent: 'space-between',
+    gap: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  siteCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 44,
-    paddingHorizontal: 12,
+    justifyContent: 'space-between',
     gap: 6,
   },
-  dotSlot: {
-    width: 8,
-    height: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
+  siteCardLabel: {
+    fontSize: 14,
   },
   siteDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
-  siteLabel: {
-    fontSize: 13,
+  siteCardValue: {
+    fontSize: 22,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.4,
+  },
+  siteCardMeta: {
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  sparklineWell: {
+    padding: 12,
+    gap: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  sparklineHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   formStack: {
     gap: 12,
@@ -1832,6 +2259,21 @@ const styles = StyleSheet.create({
   collapsedNoteText: {
     fontSize: 14,
   },
+  goalFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  goalClearBtn: {
+    minHeight: 52,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  goalClearText: {
+    fontSize: 14,
+  },
   emberSaveBtn: {
     minHeight: 52,
     alignItems: 'center',
@@ -1841,9 +2283,6 @@ const styles = StyleSheet.create({
   emberSaveText: {
     fontSize: 15,
     letterSpacing: 0.2,
-  },
-  projectionCard: {
-    gap: 8,
   },
   projectionHeader: {
     flexDirection: 'row',
@@ -1860,7 +2299,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   projectionNote: {
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 17,
   },
 });

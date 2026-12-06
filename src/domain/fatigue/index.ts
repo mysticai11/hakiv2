@@ -453,6 +453,14 @@ export function computeAnatomy14Recovery(params: {
   return out;
 }
 
+export type ReadinessBand = 'RECOVER' | 'STEADY' | 'PUSH';
+
+export function getReadinessBand(score: number): ReadinessBand {
+  if (score < 50) return 'RECOVER';
+  if (score < 80) return 'STEADY';
+  return 'PUSH';
+}
+
 export function getSystemicReadiness(
   workouts: readonly WorkoutRecord[],
   nowMs: number,
@@ -465,8 +473,9 @@ export function getSystemicReadiness(
     0
   );
   const percentage = Math.round(totalFreshness / FATIGUE_REGION_IDS.length);
+  const band = getReadinessBand(percentage);
   const status: SystemicReadinessStatus =
-    percentage < 40 ? 'recover' : percentage < 80 ? 'steady' : 'push';
+    band === 'RECOVER' ? 'recover' : band === 'STEADY' ? 'steady' : 'push';
   return { percentage, status, recoveryMap, preset };
 }
 

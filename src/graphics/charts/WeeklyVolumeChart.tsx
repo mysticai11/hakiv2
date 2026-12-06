@@ -91,8 +91,8 @@ export function WeeklyVolumeChart({
   const padStart = 12;
   const padEnd = 46; // right-aligned 11 sp mono Y-axis ticks
   const padTop = 14;
-  const renderedHeight = displayMode === 'trend' ? height + 12 : height;
-  const padBottom = displayMode === 'trend' ? 38 : 26;
+  const renderedHeight = displayMode === 'trend' ? height + 16 : height;
+  const padBottom = displayMode === 'trend' ? 42 : 26;
   const plotW = Math.max(120, chartWidth - padStart - padEnd);
   const plotH = Math.max(84, renderedHeight - padTop - padBottom);
 
@@ -172,7 +172,11 @@ export function WeeklyVolumeChart({
     : null;
   const readoutValue = displayPoint ? formatVal(displayPoint.value) : null;
   const readoutBadge =
-    displayMode === 'weekly-bars' ? 'THIS WEEK' : displayPoint?.label ?? null;
+    displayMode === 'weekly-bars'
+      ? (displayPoint?.value ?? 0) >= 12
+        ? 'ON TARGET'
+        : 'THIS WEEK'
+      : displayPoint?.label ?? null;
 
   const strokeColor = accentLine
     ? tokens.color.accent.ember
@@ -192,7 +196,7 @@ export function WeeklyVolumeChart({
       const span = Math.max(0.001, axis.max - axis.min);
 
       return (
-        <Canvas style={{ width: chartWidth, height }}>
+        <Canvas style={{ width: chartWidth, height: renderedHeight }}>
           {/* 4 horizontal 0.75dp hairline gridlines at 60% opacity */}
           {axis.ticks.map((tickVal, idx) => {
             const frac = (tickVal - axis.min) / span;
@@ -299,10 +303,16 @@ export function WeeklyVolumeChart({
                       style={[
                         styles.barFill,
                         {
-                          height: `${Math.max(point.value > 0 ? 6 : 2, ratio * 100)}%`,
-                          backgroundColor: active
-                            ? tokens.color.accent.ember
-                            : tokens.color.bg.surface2,
+                          height:
+                            point.value > 0
+                              ? `${Math.max(8, ratio * 100)}%`
+                              : 4,
+                          backgroundColor:
+                            point.value > 0
+                              ? active
+                                ? tokens.color.accent.ember
+                                : tokens.color.text.muted
+                              : tokens.color.border.hairline,
                         },
                       ]}
                     />
@@ -329,7 +339,7 @@ export function WeeklyVolumeChart({
           <GestureDetector gesture={scrubGesture}>
             <View style={{ height: renderedHeight, width: '100%' }}>
               {skiaPlot ?? (
-              <Svg width={chartWidth} height={height}>
+              <Svg width={chartWidth} height={renderedHeight}>
                 {/* 4 horizontal 0.75 dp border.hairline gridlines */}
                 {axis.ticks.map((tickVal, idx) => {
                   const frac = (tickVal - axis.min) / span;
@@ -415,33 +425,44 @@ export function WeeklyVolumeChart({
               );
             })}
 
-            {/* X-axis start & end dates */}
-            {points.length >= 2 && (
-              <View style={[styles.xAxisRow, { paddingStart: padStart, paddingEnd: padEnd }]}>
-                <Text
-                  style={[
-                    styles.xTick,
-                    {
-                      color: tokens.color.chart.axisText,
-                      fontFamily: tokens.typography.family.mono,
-                    },
-                  ]}
-                >
-                  {formatChartDate(points[0]!.dateKey)}
-                </Text>
-                <Text
-                  style={[
-                    styles.xTick,
-                    {
-                      color: tokens.color.chart.axisText,
-                      fontFamily: tokens.typography.family.mono,
-                    },
-                  ]}
-                >
-                  {formatChartDate(points[points.length - 1]!.dateKey)}
-                </Text>
-              </View>
-            )}
+            {/* X-axis start & end dates (disambiguated when multiple sessions fall on the same day) */}
+            {points.length >= 2 && (() => {
+              const firstDate = points[0]!.dateKey;
+              const lastDate = points[points.length - 1]!.dateKey;
+              const sameDay = firstDate === lastDate;
+              const startLabel = sameDay
+                ? `S1 · ${formatChartDate(firstDate)}`
+                : formatChartDate(firstDate);
+              const endLabel = sameDay
+                ? `S${points.length} · ${formatChartDate(lastDate)}`
+                : formatChartDate(lastDate);
+              return (
+                <View style={[styles.xAxisRow, { paddingStart: padStart, paddingEnd: padEnd }]}>
+                  <Text
+                    style={[
+                      styles.xTick,
+                      {
+                        color: tokens.color.chart.axisText,
+                        fontFamily: tokens.typography.family.mono,
+                      },
+                    ]}
+                  >
+                    {startLabel}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.xTick,
+                      {
+                        color: tokens.color.chart.axisText,
+                        fontFamily: tokens.typography.family.mono,
+                      },
+                    ]}
+                  >
+                    {endLabel}
+                  </Text>
+                </View>
+              );
+            })()}
             </View>
           </GestureDetector>
         )}
@@ -468,7 +489,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: 5,
+    bottom: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
@@ -481,10 +502,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'stretch',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingTop: 16,
-    paddingBottom: 12,
-    gap: 8,
+    paddingHorizontal: 14,
+    paddingTop: 18,
+    paddingBottom: 14,
+    gap: 10,
   },
   barColumn: {
     flex: 1,
@@ -499,16 +520,15 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   barFill: {
-    width: '58%',
-    minWidth: 18,
-    maxWidth: 30,
-    borderTopLeftRadius: 8,
-    borderTopRightRadius: 8,
+    width: 24,
+    maxWidth: 28,
+    borderTopLeftRadius: 6,
+    borderTopRightRadius: 6,
   },
   barLabel: {
     width: '100%',
     textAlign: 'center',
-    fontSize: 9.5,
+    fontSize: 10,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },

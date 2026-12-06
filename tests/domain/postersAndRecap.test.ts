@@ -102,7 +102,7 @@ describe('Stage 6 Poster & Recap Layout Engine', () => {
     });
     expect(feedModel.rows).toHaveLength(6);
     expect(feedModel.overflowCount).toBe(2);
-    expect(feedModel.overflowLabel).toBe('+2 more');
+    expect(feedModel.overflowLabel).toBe('+2 more lifts');
     // Canonical top 3 muscles (Back = 6 sets, Chest/Quads/Shoulders = 3 sets -> tonnage breaks tie!)
     expect(feedModel.topMuscles[0]).toBe('Back');
     expect(feedModel.topMuscles).toHaveLength(3);
@@ -114,9 +114,9 @@ describe('Stage 6 Poster & Recap Layout Engine', () => {
       frameMode: 'full',
       hasBackgroundPhoto: false,
     });
-    expect(storyModel.rows).toHaveLength(6);
-    expect(storyModel.overflowCount).toBe(2);
-    expect(storyModel.overflowLabel).toBe('+2 more');
+    expect(storyModel.rows).toHaveLength(3);
+    expect(storyModel.overflowCount).toBe(5);
+    expect(storyModel.overflowLabel).toBe('+5 more lifts');
 
     const selfieStoryModel = buildWorkoutPosterModel({
       workout,
@@ -127,7 +127,7 @@ describe('Stage 6 Poster & Recap Layout Engine', () => {
     });
     expect(selfieStoryModel.rows).toHaveLength(3);
     expect(selfieStoryModel.overflowCount).toBe(5);
-    expect(selfieStoryModel.overflowLabel).toBe('+5 more');
+    expect(selfieStoryModel.overflowLabel).toBe('+5 more lifts');
   });
 
   it('selects heaviest barbell lift for Live Plate Strip and respects custom bar/plate inventory', () => {

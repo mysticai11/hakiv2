@@ -25,7 +25,7 @@ import {
 import { usePreferencesStore } from '../../state/preferencesStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { VernierRuler } from '../controls/VernierRuler';
-import { CheckIcon, PlusIcon } from '../icons/HakiIcons';
+import { CheckIcon, PlusIcon, ShareIcon } from '../icons/HakiIcons';
 import { CustomKeypad } from '../keypad/CustomKeypad';
 import type { KeypadDraftState } from '../keypad/keypadLogic';
 import { SharePosterContent } from '../posters/SharePosterSheet';
@@ -38,19 +38,12 @@ export interface FinishWorkoutChainSheetProps {
   readonly onDiscardComplete: () => void;
 }
 
-type SheetStage = 'review' | 'saved';
+type SheetStage = 'review' | 'complete' | 'share';
 
 /**
- * Continuous 2-Stage Finish Chain (`Review & Lock -> Session Saved & Share`):
+ * Continuous 3-Stage Finish Chain (`Review & Lock -> Session Complete -> Share Poster`):
  * - Stays inside a SINGLE mounted `SheetScaffold`/`TrueSheet` instance so 0 frames of `Today`
- *   ever flash between saving and sharing.
- * - Stage 1: Borderless 3-column summary (`SETS | KG | MIN`), `48 dp` hardware `VernierRuler`
- *   duration scrubber (`1 min` step, `activeOffsetX` locked) + flanking `−5m`/`+5m` steppers +
- *   tap numeric readout to toggle inline `CustomKeypad` (never clips bottom action bar),
- *   quiet `< 10 min` emberTint caption strip, collapsed `+ Add session note`, and dual
- *   `30% Discard (2-tap confirm) / 70% Save Session (Ember)` footer.
- * - Stage 2: In-place morph to `✓ Session Saved` + PR rows + embedded `SharePosterContent`
- *   with live `220 dp` preview, `4:5 | 9:16` switcher, Dark/Light poster theme, and Share/Save.
+ *   ever flash between saving, celebrating, and sharing.
  */
 export function FinishWorkoutChainSheet({
   visible,
@@ -78,9 +71,12 @@ export function FinishWorkoutChainSheet({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [completedSummary, setCompletedSummary] = useState<CompletedWorkoutSummary | null>(null);
   const discardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevVisibleRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (visible && activeSession) {
+    const justOpened = visible && !prevVisibleRef.current;
+    prevVisibleRef.current = visible;
+    if (justOpened && activeSession) {
       const computed = Math.max(1, computeSessionDurationMinutes(activeSession, Date.now()));
       setStage('review');
       setDurationMinutes(computed);
@@ -182,7 +178,7 @@ export function FinishWorkoutChainSheet({
           haptics.workoutSaved();
         }
         setCompletedSummary(result);
-        setStage('saved');
+        setStage('complete');
       } else {
         haptics.destructiveConfirm();
         setSaveError('Could not save workout. Please try again.');
@@ -222,7 +218,7 @@ export function FinishWorkoutChainSheet({
   };
 
   const handleRequestClose = (): void => {
-    if (stage === 'saved') {
+    if (stage === 'complete' || stage === 'share') {
       handleDone();
       return;
     }
@@ -260,18 +256,103 @@ export function FinishWorkoutChainSheet({
       )
     : [];
 
-  const sheetTitle = stage === 'saved' ? 'Session Saved' : 'Finish Session';
+  const completedWorkingSets = completedSummary
+    ? getWorkingSetsCount(completedSummary.workout)
+    : 0;
+  const completedTonnage = completedSummary
+    ? formatTonnage(computeWorkoutVolumeKg(completedSummary.workout), unit, {
+        compactTonnes: true,
+      }).compact
+    : '0';
+
+  const sheetTitle =
+    stage === 'share'
+      ? 'Share Poster'
+      : stage === 'complete'
+        ? 'Session Complete'
+        : 'Finish Session';
   const sheetSubtitle =
-    stage === 'saved' && completedSummary
+    (stage === 'complete' || stage === 'share') && completedSummary
       ? `${completedSummary.workout.name} · ${formatDateShort(completedSummary.workout.dateKey)}`
       : activeSession
         ? `${activeSession.name} · ${formatDateShort(activeSession.dateKey)}`
         : undefined;
 
   const renderFooter = (): React.ReactNode => {
-    if (stage === 'saved') {
-      // Stage 2 footer is rendered inside SharePosterContent.
+    if (stage === 'share') {
       return null;
+    }
+
+    if (stage === 'complete') {
+      return (
+        <View style={styles.dualFooterRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Done and return to Today"
+            onPress={() => {
+              haptics.lightTick();
+              handleDone();
+            }}
+            style={({ pressed }) => [
+              styles.discardBtn,
+              {
+                backgroundColor: pressed ? tokens.color.bg.well : tokens.color.bg.surface2,
+                borderRadius: tokens.radius.md,
+                borderColor: tokens.color.border.hairline,
+                borderWidth: 1,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.discardBtnText,
+                {
+                  color: tokens.color.text.primary,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.semibold,
+                },
+              ]}
+            >
+              Done
+            </Text>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Share workout poster"
+            onPress={() => {
+              haptics.confirm();
+              setStage('share');
+            }}
+            style={({ pressed }) => [
+              styles.saveBtn,
+              styles.shareCtaRow,
+              {
+                backgroundColor: pressed
+                  ? tokens.color.bg.surface2
+                  : tokens.color.control.primaryBg,
+                borderRadius: tokens.radius.md,
+              },
+            ]}
+          >
+            <ShareIcon size={16} color={tokens.color.control.primaryInk} />
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.saveBtnText,
+                {
+                  color: tokens.color.control.primaryInk,
+                  fontFamily: tokens.typography.family.heading,
+                  fontWeight: tokens.typography.weight.bold,
+                },
+              ]}
+            >
+              Share Poster
+            </Text>
+          </Pressable>
+        </View>
+      );
     }
 
     return (
@@ -324,8 +405,8 @@ export function FinishWorkoutChainSheet({
               backgroundColor: saving
                 ? tokens.color.bg.surface2
                 : pressed
-                  ? tokens.color.accent.ember
-                  : tokens.color.accent.emberFill,
+                  ? tokens.color.bg.surface2
+                  : tokens.color.control.primaryBg,
               borderRadius: tokens.radius.md,
               boxShadow: tokens.shadow.surface,
             },
@@ -336,7 +417,7 @@ export function FinishWorkoutChainSheet({
             style={[
               styles.saveBtnText,
               {
-                color: saving ? tokens.color.text.muted : tokens.color.accent.onEmber,
+                color: saving ? tokens.color.text.muted : tokens.color.control.primaryInk,
                 fontFamily: tokens.typography.family.heading,
                 fontWeight: tokens.typography.weight.bold,
               },
@@ -355,6 +436,7 @@ export function FinishWorkoutChainSheet({
       title={sheetTitle}
       subtitle={sheetSubtitle}
       persistentBackdrop
+      compactHeader={stage === 'share'}
       onClose={handleRequestClose}
       footer={renderFooter()}
     >
@@ -801,28 +883,167 @@ export function FinishWorkoutChainSheet({
         </View>
       )}
 
-      {stage === 'saved' && completedSummary && (
+      {stage === 'complete' && completedSummary && (
         <View style={styles.bodyStack}>
-          {/* Ember Confirmation & PRs Strip */}
+          {/* Monumental Done. Celebration Block */}
+          <View style={styles.completeHero}>
+            <View
+              style={[
+                styles.savedCheckBadge,
+                { backgroundColor: tokens.color.accent.emberTint },
+              ]}
+            >
+              <CheckIcon size={18} color={tokens.color.accent.ember} strokeWidth={2.5} />
+            </View>
+            <View style={styles.completeHeroText}>
+              <Text
+                style={[
+                  styles.completeHeadline,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.heading,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                Done.
+              </Text>
+              <Text
+                style={[
+                  styles.completeSubline,
+                  {
+                    color:
+                      completedSummary.prCount > 0
+                        ? tokens.color.accent.ember
+                        : tokens.color.text.secondary,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {completedSummary.prCount > 0
+                  ? completedSummary.prCount === 1
+                    ? 'SAVED · 1 NEW PERSONAL RECORD'
+                    : `SAVED · ${completedSummary.prCount} NEW PERSONAL RECORDS`
+                  : 'SAVED TO OFFLINE VAULT'}
+              </Text>
+            </View>
+          </View>
+
+          {/* 3-Column Completed Telemetry Strip (TIME | SETS | VOLUME) */}
           <View
             style={[
-              styles.savedBanner,
+              styles.summaryStrip,
               {
                 backgroundColor: tokens.color.bg.well,
                 borderRadius: tokens.radius.md,
-                boxShadow: tokens.shadow.well,
+                borderColor: tokens.color.border.hairline,
+                borderWidth: StyleSheet.hairlineWidth,
               },
             ]}
           >
-            <View style={styles.savedStatusRow}>
-              <View
+            <View style={styles.summaryCell}>
+              <Text
                 style={[
-                  styles.savedCheckBadge,
-                  { backgroundColor: tokens.color.accent.emberTint },
+                  styles.cellLabel,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                  },
                 ]}
               >
-                <CheckIcon size={15} color={tokens.color.accent.ember} strokeWidth={2.4} />
-              </View>
+                TIME
+              </Text>
+              <Text
+                style={[
+                  styles.cellValue,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {formatDuration(completedSummary.workout.durationMinutes)}
+              </Text>
+            </View>
+
+            <View
+              style={[styles.cellDivider, { backgroundColor: tokens.color.border.hairline }]}
+            />
+
+            <View style={styles.summaryCell}>
+              <Text
+                style={[
+                  styles.cellLabel,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                  },
+                ]}
+              >
+                SETS
+              </Text>
+              <Text
+                style={[
+                  styles.cellValue,
+                  {
+                    color: tokens.color.text.primary,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {completedWorkingSets}
+              </Text>
+            </View>
+
+            <View
+              style={[styles.cellDivider, { backgroundColor: tokens.color.border.hairline }]}
+            />
+
+            <View style={styles.summaryCell}>
+              <Text
+                style={[
+                  styles.cellLabel,
+                  {
+                    color: tokens.color.text.muted,
+                    fontFamily: tokens.typography.family.mono,
+                  },
+                ]}
+              >
+                VOLUME
+              </Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+                style={[
+                  styles.cellValue,
+                  {
+                    color: tokens.color.accent.ember,
+                    fontFamily: tokens.typography.family.monoBold,
+                    fontWeight: tokens.typography.weight.bold,
+                  },
+                ]}
+              >
+                {completedTonnage}
+              </Text>
+            </View>
+          </View>
+
+          {savedPrRows.length > 0 && (
+            <View
+              style={[
+                styles.savedBanner,
+                {
+                  backgroundColor: tokens.color.bg.well,
+                  borderRadius: tokens.radius.md,
+                  borderColor: tokens.color.border.hairline,
+                  borderWidth: StyleSheet.hairlineWidth,
+                },
+              ]}
+            >
               <Text
                 style={[
                   styles.savedStatusText,
@@ -833,22 +1054,15 @@ export function FinishWorkoutChainSheet({
                   },
                 ]}
               >
-                {completedSummary.prCount > 0
-                  ? completedSummary.prCount === 1
-                    ? 'SAVED · 1 NEW 1RM PR'
-                    : `SAVED · ${completedSummary.prCount} NEW 1RM PRS`
-                  : 'WORKOUT SAVED TO HISTORY'}
+                PERSONAL RECORDS
               </Text>
-            </View>
-
-            {savedPrRows.length > 0 && (
               <View
                 style={[
                   styles.prList,
                   { borderTopColor: tokens.color.border.hairline },
                 ]}
               >
-                {savedPrRows.slice(0, 3).map((pr) => (
+                {savedPrRows.slice(0, 4).map((pr) => (
                   <View key={pr.id} style={styles.prRow}>
                     <Text
                       numberOfLines={1}
@@ -878,11 +1092,14 @@ export function FinishWorkoutChainSheet({
                   </View>
                 ))}
               </View>
-            )}
-          </View>
+            </View>
+          )}
+        </View>
+      )}
 
-          {/* Direct Embedded Share Studio (Live 220 dp Preview + 4:5/9:16 + Dark/Light + Share/Save/Done) */}
-          <SharePosterContent workout={completedSummary.workout} />
+      {stage === 'share' && completedSummary && (
+        <View style={styles.bodyStack}>
+          <SharePosterContent workout={completedSummary.workout} onDone={handleDone} />
         </View>
       )}
     </SheetScaffold>
@@ -897,6 +1114,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  shareCtaRow: {
+    flexDirection: 'row',
+    gap: 8,
   },
   discardBtn: {
     flex: 3,
@@ -918,6 +1139,24 @@ const styles = StyleSheet.create({
   saveBtnText: {
     fontSize: 15,
     letterSpacing: 0.2,
+  },
+  completeHero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 4,
+  },
+  completeHeroText: {
+    flex: 1,
+    gap: 2,
+  },
+  completeHeadline: {
+    fontSize: 28,
+    letterSpacing: -0.6,
+  },
+  completeSubline: {
+    fontSize: 11,
+    letterSpacing: 0.8,
   },
   summaryStrip: {
     flexDirection: 'row',
@@ -1037,18 +1276,13 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   savedBanner: {
-    padding: 12,
+    padding: 14,
     gap: 10,
   },
-  savedStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   savedCheckBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },

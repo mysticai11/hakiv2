@@ -261,3 +261,635 @@ export function getScheduledProgramDay(
   return program.days.find((d) => d.id === slot.dayId) ?? null;
 }
 
+// ============================================================================
+// MULTI-SPLIT PRESET CATALOG & PURE CRUD HELPERS
+// ============================================================================
+
+export type SplitPresetId =
+  | 'fullbody_3d'
+  | 'upper_lower_4d'
+  | 'ppl_6d'
+  | 'phul_4d'
+  | 'linear_5x5_3d'
+  | 'custom';
+
+export interface SplitPresetSpec {
+  readonly id: SplitPresetId;
+  readonly programId: string;
+  readonly name: string;
+  readonly shortLabel: string;
+  readonly frequencyLabel: string;
+  readonly tagline: string;
+  readonly equipmentTags: readonly string[];
+  /** Monday..Sunday active booleans (index 0 = Mon .. 6 = Sun) */
+  readonly cadenceMask: readonly [boolean, boolean, boolean, boolean, boolean, boolean, boolean];
+  readonly weekSchedule: Readonly<Record<string, { readonly rest?: boolean; readonly dayId?: string }>>;
+  readonly days: readonly ProgramDay[];
+}
+
+const UPPER_LOWER_4D_DAYS: readonly ProgramDay[] = [
+  {
+    id: 'U1',
+    title: 'Upper A',
+    lifts: [
+      { exerciseId: 'bench', sets: 3, repMin: 5, repMax: 8, restSec: 180, targetRir: 2 },
+      { exerciseId: 'barbell_row', sets: 3, repMin: 6, repMax: 10, restSec: 150, targetRir: 2 },
+      { exerciseId: 'incline_db_press', sets: 3, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'lat_pulldown', sets: 3, repMin: 8, repMax: 12, restSec: 90, targetRir: 1 },
+      { exerciseId: 'lateral_raise_db', sets: 3, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+      { exerciseId: 'triceps_pushdown', sets: 2, repMin: 10, repMax: 15, restSec: 60, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'L1',
+    title: 'Lower A',
+    lifts: [
+      { exerciseId: 'back_squat', sets: 3, repMin: 5, repMax: 8, restSec: 180, targetRir: 2 },
+      { exerciseId: 'rdl', sets: 3, repMin: 8, repMax: 10, restSec: 150, targetRir: 2 },
+      { exerciseId: 'leg_press', sets: 3, repMin: 10, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'leg_curl', sets: 3, repMin: 10, repMax: 15, restSec: 90, targetRir: 1 },
+      { exerciseId: 'calf_raise', sets: 4, repMin: 12, repMax: 16, restSec: 60, targetRir: 1 },
+      { exerciseId: 'cable_crunch', sets: 3, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'U2',
+    title: 'Upper B',
+    lifts: [
+      { exerciseId: 'ohp', sets: 3, repMin: 6, repMax: 8, restSec: 150, targetRir: 2 },
+      { exerciseId: 'pull_ups', sets: 3, repMin: 6, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'flat_db_press', sets: 3, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'cable_row', sets: 3, repMin: 8, repMax: 12, restSec: 90, targetRir: 1 },
+      { exerciseId: 'face_pull', sets: 3, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+      { exerciseId: 'ez_bar_curl', sets: 3, repMin: 8, repMax: 12, restSec: 75, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'L2',
+    title: 'Lower B',
+    lifts: [
+      { exerciseId: 'deadlift', sets: 2, repMin: 4, repMax: 6, restSec: 240, targetRir: 2 },
+      { exerciseId: 'hack_squat', sets: 3, repMin: 8, repMax: 12, restSec: 150, targetRir: 2 },
+      { exerciseId: 'bulgarian_split_squat', sets: 3, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'leg_extension', sets: 3, repMin: 12, repMax: 15, restSec: 75, targetRir: 1 },
+      { exerciseId: 'seated_calf_raise', sets: 3, repMin: 12, repMax: 18, restSec: 60, targetRir: 1 },
+      { exerciseId: 'hanging_leg_raise', sets: 3, repMin: 10, repMax: 15, restSec: 60, targetRir: 1 },
+    ],
+  },
+];
+
+const PPL_6D_DAYS: readonly ProgramDay[] = [
+  {
+    id: 'PUSH1',
+    title: 'Push A',
+    lifts: [
+      { exerciseId: 'bench', sets: 3, repMin: 5, repMax: 8, restSec: 180, targetRir: 2 },
+      { exerciseId: 'incline_db_press', sets: 3, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'seated_db_press', sets: 3, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'lateral_raise_db', sets: 3, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+      { exerciseId: 'triceps_pushdown', sets: 3, repMin: 10, repMax: 15, restSec: 60, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'PULL1',
+    title: 'Pull A',
+    lifts: [
+      { exerciseId: 'barbell_row', sets: 3, repMin: 6, repMax: 10, restSec: 150, targetRir: 2 },
+      { exerciseId: 'lat_pulldown', sets: 3, repMin: 8, repMax: 12, restSec: 90, targetRir: 2 },
+      { exerciseId: 'cable_row', sets: 3, repMin: 10, repMax: 12, restSec: 90, targetRir: 1 },
+      { exerciseId: 'face_pull', sets: 3, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+      { exerciseId: 'ez_bar_curl', sets: 3, repMin: 8, repMax: 12, restSec: 75, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'LEGS1',
+    title: 'Legs A',
+    lifts: [
+      { exerciseId: 'back_squat', sets: 3, repMin: 5, repMax: 8, restSec: 180, targetRir: 2 },
+      { exerciseId: 'rdl', sets: 3, repMin: 8, repMax: 10, restSec: 150, targetRir: 2 },
+      { exerciseId: 'leg_press', sets: 3, repMin: 10, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'leg_curl', sets: 3, repMin: 10, repMax: 15, restSec: 90, targetRir: 1 },
+      { exerciseId: 'calf_raise', sets: 4, repMin: 12, repMax: 18, restSec: 60, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'PUSH2',
+    title: 'Push B',
+    lifts: [
+      { exerciseId: 'ohp', sets: 3, repMin: 6, repMax: 8, restSec: 150, targetRir: 2 },
+      { exerciseId: 'incline_bench', sets: 3, repMin: 6, repMax: 10, restSec: 150, targetRir: 2 },
+      { exerciseId: 'pec_deck', sets: 3, repMin: 10, repMax: 15, restSec: 75, targetRir: 1 },
+      { exerciseId: 'cable_lateral', sets: 3, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+      { exerciseId: 'overhead_triceps_ext', sets: 3, repMin: 10, repMax: 15, restSec: 75, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'PULL2',
+    title: 'Pull B',
+    lifts: [
+      { exerciseId: 'pull_ups', sets: 3, repMin: 6, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'machine_row', sets: 3, repMin: 8, repMax: 12, restSec: 90, targetRir: 2 },
+      { exerciseId: 'rear_delt_fly', sets: 3, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+      { exerciseId: 'incline_db_curl', sets: 3, repMin: 8, repMax: 12, restSec: 75, targetRir: 1 },
+      { exerciseId: 'hammer_curl', sets: 3, repMin: 10, repMax: 12, restSec: 60, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'LEGS2',
+    title: 'Legs B',
+    lifts: [
+      { exerciseId: 'hack_squat', sets: 3, repMin: 8, repMax: 12, restSec: 150, targetRir: 2 },
+      { exerciseId: 'hip_thrust', sets: 3, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'leg_extension', sets: 3, repMin: 12, repMax: 15, restSec: 75, targetRir: 1 },
+      { exerciseId: 'leg_curl', sets: 3, repMin: 10, repMax: 15, restSec: 90, targetRir: 1 },
+      { exerciseId: 'seated_calf_raise', sets: 4, repMin: 12, repMax: 18, restSec: 60, targetRir: 1 },
+    ],
+  },
+];
+
+const PHUL_4D_DAYS: readonly ProgramDay[] = [
+  {
+    id: 'UP',
+    title: 'Upper Power',
+    lifts: [
+      { exerciseId: 'bench', sets: 4, repMin: 3, repMax: 5, restSec: 180, targetRir: 2 },
+      { exerciseId: 'incline_db_press', sets: 3, repMin: 6, repMax: 10, restSec: 120, targetRir: 2 },
+      { exerciseId: 'barbell_row', sets: 4, repMin: 3, repMax: 5, restSec: 180, targetRir: 2 },
+      { exerciseId: 'lat_pulldown', sets: 3, repMin: 6, repMax: 10, restSec: 120, targetRir: 2 },
+      { exerciseId: 'ohp', sets: 3, repMin: 5, repMax: 8, restSec: 150, targetRir: 2 },
+      { exerciseId: 'barbell_curl', sets: 2, repMin: 6, repMax: 10, restSec: 90, targetRir: 1 },
+      { exerciseId: 'skull_crushers', sets: 2, repMin: 6, repMax: 10, restSec: 90, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'LP',
+    title: 'Lower Power',
+    lifts: [
+      { exerciseId: 'back_squat', sets: 4, repMin: 3, repMax: 5, restSec: 240, targetRir: 2 },
+      { exerciseId: 'deadlift', sets: 3, repMin: 3, repMax: 5, restSec: 240, targetRir: 2 },
+      { exerciseId: 'leg_press', sets: 3, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'leg_curl', sets: 3, repMin: 6, repMax: 10, restSec: 90, targetRir: 1 },
+      { exerciseId: 'calf_raise', sets: 4, repMin: 8, repMax: 12, restSec: 60, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'UH',
+    title: 'Upper Hypertrophy',
+    lifts: [
+      { exerciseId: 'incline_bench', sets: 3, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'pec_deck', sets: 3, repMin: 10, repMax: 15, restSec: 75, targetRir: 1 },
+      { exerciseId: 'cable_row', sets: 3, repMin: 8, repMax: 12, restSec: 90, targetRir: 2 },
+      { exerciseId: 'machine_row', sets: 3, repMin: 8, repMax: 12, restSec: 90, targetRir: 1 },
+      { exerciseId: 'lateral_raise_db', sets: 4, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+      { exerciseId: 'incline_db_curl', sets: 3, repMin: 8, repMax: 12, restSec: 75, targetRir: 1 },
+      { exerciseId: 'rope_pushdown', sets: 3, repMin: 10, repMax: 15, restSec: 60, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'LH',
+    title: 'Lower Hypertrophy',
+    lifts: [
+      { exerciseId: 'front_squat', sets: 3, repMin: 8, repMax: 12, restSec: 150, targetRir: 2 },
+      { exerciseId: 'rdl', sets: 3, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'bulgarian_split_squat', sets: 3, repMin: 10, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'leg_extension', sets: 3, repMin: 12, repMax: 15, restSec: 75, targetRir: 1 },
+      { exerciseId: 'leg_curl', sets: 3, repMin: 12, repMax: 15, restSec: 75, targetRir: 1 },
+      { exerciseId: 'seated_calf_raise', sets: 4, repMin: 12, repMax: 18, restSec: 60, targetRir: 1 },
+    ],
+  },
+];
+
+const LINEAR_5X5_DAYS: readonly ProgramDay[] = [
+  {
+    id: 'A5',
+    title: 'Strength A',
+    lifts: [
+      { exerciseId: 'back_squat', sets: 5, repMin: 5, repMax: 5, restSec: 180, targetRir: 2 },
+      { exerciseId: 'bench', sets: 5, repMin: 5, repMax: 5, restSec: 180, targetRir: 2 },
+      { exerciseId: 'barbell_row', sets: 5, repMin: 5, repMax: 5, restSec: 150, targetRir: 2 },
+    ],
+  },
+  {
+    id: 'B5',
+    title: 'Strength B',
+    lifts: [
+      { exerciseId: 'back_squat', sets: 5, repMin: 5, repMax: 5, restSec: 180, targetRir: 2 },
+      { exerciseId: 'ohp', sets: 5, repMin: 5, repMax: 5, restSec: 180, targetRir: 2 },
+      { exerciseId: 'deadlift', sets: 1, repMin: 5, repMax: 5, restSec: 240, targetRir: 2 },
+    ],
+  },
+];
+
+const CUSTOM_STARTER_DAYS: readonly ProgramDay[] = [
+  {
+    id: 'DAY1',
+    title: 'Day 1',
+    lifts: [
+      { exerciseId: 'bench', sets: 3, repMin: 6, repMax: 10, restSec: 150, targetRir: 2 },
+      { exerciseId: 'lat_pulldown', sets: 3, repMin: 8, repMax: 12, restSec: 90, targetRir: 2 },
+      { exerciseId: 'back_squat', sets: 3, repMin: 6, repMax: 10, restSec: 180, targetRir: 2 },
+    ],
+  },
+];
+
+export const SPLIT_PRESETS: readonly SplitPresetSpec[] = [
+  {
+    id: 'fullbody_3d',
+    programId: FULL_BODY_3DAY_PROGRAM_ID,
+    name: 'Full Body 3-Day',
+    shortLabel: 'Full Body 3d',
+    frequencyLabel: '3 days / wk',
+    tagline: 'Balanced full-body stimulus with maximum recovery between sessions.',
+    equipmentTags: ['Barbell', 'Machines', 'Dumbbells'],
+    cadenceMask: [true, false, true, false, true, false, false],
+    weekSchedule: {
+      '0': { rest: true },
+      '1': { dayId: 'A' },
+      '2': { rest: true },
+      '3': { dayId: 'B' },
+      '4': { rest: true },
+      '5': { dayId: 'C' },
+      '6': { rest: true },
+    },
+    days: DEFAULT_FULL_BODY_DAYS,
+  },
+  {
+    id: 'upper_lower_4d',
+    programId: 'upper-lower-4day-v1',
+    name: 'Upper / Lower 4-Day',
+    shortLabel: 'Upper/Lower 4d',
+    frequencyLabel: '4 days / wk',
+    tagline: 'Classic 2× weekly frequency pairing heavy compounds with targeted volume.',
+    equipmentTags: ['Barbell', 'Cables', 'Dumbbells'],
+    cadenceMask: [true, true, false, true, true, false, false],
+    weekSchedule: {
+      '0': { rest: true },
+      '1': { dayId: 'U1' },
+      '2': { dayId: 'L1' },
+      '3': { rest: true },
+      '4': { dayId: 'U2' },
+      '5': { dayId: 'L2' },
+      '6': { rest: true },
+    },
+    days: UPPER_LOWER_4D_DAYS,
+  },
+  {
+    id: 'ppl_6d',
+    programId: 'ppl-6day-v1',
+    name: 'Push / Pull / Legs (PPL) 6-Day',
+    shortLabel: 'PPL 6d',
+    frequencyLabel: '6 days / wk',
+    tagline: 'High-volume hypertrophy rotation hitting every movement pattern twice weekly.',
+    equipmentTags: ['Full Gym', 'Barbell', 'Cables'],
+    cadenceMask: [true, true, true, true, true, true, false],
+    weekSchedule: {
+      '0': { rest: true },
+      '1': { dayId: 'PUSH1' },
+      '2': { dayId: 'PULL1' },
+      '3': { dayId: 'LEGS1' },
+      '4': { dayId: 'PUSH2' },
+      '5': { dayId: 'PULL2' },
+      '6': { dayId: 'LEGS2' },
+    },
+    days: PPL_6D_DAYS,
+  },
+  {
+    id: 'phul_4d',
+    programId: 'phul-4day-v1',
+    name: 'PHUL 4-Day',
+    shortLabel: 'PHUL 4d',
+    frequencyLabel: '4 days / wk',
+    tagline: 'Power Hypertrophy Upper Lower — heavy strength early week, volume late week.',
+    equipmentTags: ['Barbell', 'Dumbbells', 'Machines'],
+    cadenceMask: [true, true, false, true, true, false, false],
+    weekSchedule: {
+      '0': { rest: true },
+      '1': { dayId: 'UP' },
+      '2': { dayId: 'LP' },
+      '3': { rest: true },
+      '4': { dayId: 'UH' },
+      '5': { dayId: 'LH' },
+      '6': { rest: true },
+    },
+    days: PHUL_4D_DAYS,
+  },
+  {
+    id: 'linear_5x5_3d',
+    programId: 'linear-5x5-3day-v1',
+    name: '5×5 Linear Strength',
+    shortLabel: '5×5 3d',
+    frequencyLabel: '3 days / wk',
+    tagline: 'Minimalist barbell strength foundation focused on progressive 5×5 overload.',
+    equipmentTags: ['Barbell', 'Rack'],
+    cadenceMask: [true, false, true, false, true, false, false],
+    weekSchedule: {
+      '0': { rest: true },
+      '1': { dayId: 'A5' },
+      '2': { rest: true },
+      '3': { dayId: 'B5' },
+      '4': { rest: true },
+      '5': { dayId: 'A5' },
+      '6': { rest: true },
+    },
+    days: LINEAR_5X5_DAYS,
+  },
+  {
+    id: 'custom',
+    programId: 'custom-split-v1',
+    name: 'Custom Split',
+    shortLabel: 'Custom',
+    frequencyLabel: 'Flexible',
+    tagline: 'Start from a clean canvas and craft your exact weekly schedule and lifts.',
+    equipmentTags: ['Custom'],
+    cadenceMask: [true, false, false, false, false, false, false],
+    weekSchedule: {
+      '0': { rest: true },
+      '1': { dayId: 'DAY1' },
+      '2': { rest: true },
+      '3': { rest: true },
+      '4': { rest: true },
+      '5': { rest: true },
+      '6': { rest: true },
+    },
+    days: CUSTOM_STARTER_DAYS,
+  },
+] as const;
+
+export function getSplitPresetSpec(presetId: SplitPresetId): SplitPresetSpec {
+  return SPLIT_PRESETS.find((p) => p.id === presetId) ?? SPLIT_PRESETS[0]!;
+}
+
+export function detectSplitPresetId(program: TrainingProgram | null | undefined): SplitPresetId {
+  if (!program) return 'fullbody_3d';
+  const match = SPLIT_PRESETS.find((p) => p.programId === program.id);
+  return match ? match.id : 'custom';
+}
+
+export function createProgramFromPreset(
+  presetId: SplitPresetId,
+  startDateKey: string | null = null,
+  customExercises: readonly ExerciseDefinition[] = []
+): TrainingProgram {
+  const spec = getSplitPresetSpec(presetId);
+  const daysCopy: ProgramDay[] = spec.days.map((d) => ({
+    ...d,
+    lifts: d.lifts.map((l) => ({ ...l })),
+  }));
+  const scheduleCopy: Record<string, { readonly rest?: boolean; readonly dayId?: string }> = {};
+  for (const wd of WEEKDAY_LABELS) {
+    const key = String(wd.day);
+    scheduleCopy[key] = spec.weekSchedule[key] ? { ...spec.weekSchedule[key] } : { rest: true };
+  }
+  const base = {
+    id: spec.programId,
+    name: spec.name,
+    version: 1,
+    weekSchedule: scheduleCopy,
+    days: daysCopy,
+    block: {
+      startDate: startDateKey,
+      lengthWeeks: 8,
+      deload: false,
+    },
+  };
+  return {
+    ...base,
+    targets: deriveProgramTargets(base, customExercises),
+  };
+}
+
+function finalizeProgramUpdate(
+  program: TrainingProgram,
+  customExercises: readonly ExerciseDefinition[] = []
+): TrainingProgram {
+  return {
+    ...program,
+    targets: deriveProgramTargets(program, customExercises),
+  };
+}
+
+export function addProgramDay(
+  program: TrainingProgram,
+  title?: string,
+  customExercises: readonly ExerciseDefinition[] = []
+): { readonly program: TrainingProgram; readonly newDayId: string } {
+  const existingIds = new Set(program.days.map((d) => d.id));
+  let counter = program.days.length + 1;
+  let newDayId = `DAY${counter}`;
+  while (existingIds.has(newDayId)) {
+    counter += 1;
+    newDayId = `DAY${counter}`;
+  }
+  const newDay: ProgramDay = {
+    id: newDayId,
+    title: title?.trim() || `Training Day ${program.days.length + 1}`,
+    lifts: [],
+  };
+  return {
+    newDayId,
+    program: finalizeProgramUpdate(
+      { ...program, days: [...program.days, newDay] },
+      customExercises
+    ),
+  };
+}
+
+export function renameProgramDay(
+  program: TrainingProgram,
+  dayId: string,
+  title: string
+): TrainingProgram {
+  const clean = title.trim();
+  if (!clean) return program;
+  return {
+    ...program,
+    days: program.days.map((d) => (d.id === dayId ? { ...d, title: clean } : d)),
+  };
+}
+
+export function duplicateProgramDay(
+  program: TrainingProgram,
+  dayId: string,
+  customExercises: readonly ExerciseDefinition[] = []
+): { readonly program: TrainingProgram; readonly newDayId: string } | null {
+  const sourceIdx = program.days.findIndex((d) => d.id === dayId);
+  if (sourceIdx < 0) return null;
+  const source = program.days[sourceIdx]!;
+  const existingIds = new Set(program.days.map((d) => d.id));
+  let counter = program.days.length + 1;
+  let newDayId = `DAY${counter}`;
+  while (existingIds.has(newDayId)) {
+    counter += 1;
+    newDayId = `DAY${counter}`;
+  }
+  const copy: ProgramDay = {
+    id: newDayId,
+    title: `${source.title} (Copy)`,
+    lifts: source.lifts.map((l) => ({ ...l })),
+  };
+  const nextDays = [
+    ...program.days.slice(0, sourceIdx + 1),
+    copy,
+    ...program.days.slice(sourceIdx + 1),
+  ];
+  return {
+    newDayId,
+    program: finalizeProgramUpdate({ ...program, days: nextDays }, customExercises),
+  };
+}
+
+export function deleteProgramDay(
+  program: TrainingProgram,
+  dayId: string,
+  customExercises: readonly ExerciseDefinition[] = []
+): TrainingProgram {
+  if (program.days.length <= 1) return program;
+  const nextDays = program.days.filter((d) => d.id !== dayId);
+  if (nextDays.length === program.days.length) return program;
+  const nextSchedule: Record<string, { readonly rest?: boolean; readonly dayId?: string }> = {};
+  for (const wd of WEEKDAY_LABELS) {
+    const key = String(wd.day);
+    const slot = program.weekSchedule[key];
+    if (slot && slot.dayId === dayId) {
+      nextSchedule[key] = { rest: true };
+    } else {
+      nextSchedule[key] = slot ?? { rest: true };
+    }
+  }
+  return finalizeProgramUpdate(
+    { ...program, days: nextDays, weekSchedule: nextSchedule },
+    customExercises
+  );
+}
+
+export function reorderProgramDay(
+  program: TrainingProgram,
+  dayId: string,
+  direction: -1 | 1
+): TrainingProgram {
+  const idx = program.days.findIndex((d) => d.id === dayId);
+  if (idx < 0) return program;
+  const target = idx + direction;
+  if (target < 0 || target >= program.days.length) return program;
+  const nextDays = [...program.days];
+  const [moved] = nextDays.splice(idx, 1);
+  nextDays.splice(target, 0, moved!);
+  return { ...program, days: nextDays };
+}
+
+export function toggleDayWeekday(
+  program: TrainingProgram,
+  dayId: string,
+  weekdayKey: string,
+  customExercises: readonly ExerciseDefinition[] = []
+): TrainingProgram {
+  const currentSlot = program.weekSchedule[weekdayKey];
+  const isAssignedToThisDay = Boolean(currentSlot && !currentSlot.rest && currentSlot.dayId === dayId);
+  const nextSchedule = {
+    ...program.weekSchedule,
+    [weekdayKey]: isAssignedToThisDay ? { rest: true } : { dayId },
+  };
+  return finalizeProgramUpdate({ ...program, weekSchedule: nextSchedule }, customExercises);
+}
+
+export function addLiftToProgramDay(
+  program: TrainingProgram,
+  dayId: string,
+  exerciseId: string,
+  customExercises: readonly ExerciseDefinition[] = []
+): TrainingProgram {
+  const cat = getExerciseById(exerciseId, customExercises);
+  const [repMinRaw, repMaxRaw] = (cat?.reps ?? '8-12').split('-').map((s) => Number.parseInt(s, 10));
+  const repMin: number =
+    typeof repMinRaw === 'number' && Number.isFinite(repMinRaw) && repMinRaw > 0 ? repMinRaw : 8;
+  const repMax: number =
+    typeof repMaxRaw === 'number' && Number.isFinite(repMaxRaw) && repMaxRaw >= repMin
+      ? repMaxRaw
+      : Math.max(repMin, 12);
+  const newLift = {
+    exerciseId: cat?.id ?? exerciseId,
+    sets: Math.max(1, Math.min(10, cat?.sets ?? 3)),
+    repMin,
+    repMax,
+    restSec: cat?.rest ?? 90,
+    targetRir: 2,
+    cue: cat?.cue,
+  };
+  const nextDays = program.days.map((d) =>
+    d.id === dayId ? { ...d, lifts: [...d.lifts, newLift] } : d
+  );
+  return finalizeProgramUpdate({ ...program, days: nextDays }, customExercises);
+}
+
+export function removeLiftFromProgramDay(
+  program: TrainingProgram,
+  dayId: string,
+  liftIndex: number,
+  customExercises: readonly ExerciseDefinition[] = []
+): TrainingProgram {
+  const nextDays = program.days.map((d) =>
+    d.id === dayId
+      ? { ...d, lifts: d.lifts.filter((_, idx) => idx !== liftIndex) }
+      : d
+  );
+  return finalizeProgramUpdate({ ...program, days: nextDays }, customExercises);
+}
+
+export function reorderLiftInProgramDay(
+  program: TrainingProgram,
+  dayId: string,
+  liftIndex: number,
+  direction: -1 | 1
+): TrainingProgram {
+  const nextDays = program.days.map((d) => {
+    if (d.id !== dayId) return d;
+    const target = liftIndex + direction;
+    if (liftIndex < 0 || target < 0 || target >= d.lifts.length) return d;
+    const nextLifts = [...d.lifts];
+    const [moved] = nextLifts.splice(liftIndex, 1);
+    nextLifts.splice(target, 0, moved!);
+    return { ...d, lifts: nextLifts };
+  });
+  return { ...program, days: nextDays };
+}
+
+export function updateLiftInProgramDay(
+  program: TrainingProgram,
+  dayId: string,
+  liftIndex: number,
+  patch: {
+    readonly sets?: number;
+    readonly repMin?: number;
+    readonly repMax?: number;
+    readonly targetRir?: number | null;
+    readonly restSec?: number;
+  },
+  customExercises: readonly ExerciseDefinition[] = []
+): TrainingProgram {
+  const nextDays = program.days.map((d) => {
+    if (d.id !== dayId) return d;
+    return {
+      ...d,
+      lifts: d.lifts.map((l, idx) => {
+        if (idx !== liftIndex) return l;
+        const sets = patch.sets !== undefined ? Math.max(1, Math.min(10, Math.round(patch.sets))) : l.sets;
+        const repMin = patch.repMin !== undefined ? Math.max(1, Math.min(30, Math.round(patch.repMin))) : l.repMin;
+        const repMax =
+          patch.repMax !== undefined
+            ? Math.max(repMin, Math.min(30, Math.round(patch.repMax)))
+            : Math.max(repMin, l.repMax);
+        const restSec =
+          patch.restSec !== undefined ? Math.max(30, Math.min(360, Math.round(patch.restSec))) : l.restSec;
+        const targetRir =
+          patch.targetRir !== undefined
+            ? patch.targetRir === null
+              ? null
+              : Math.max(0, Math.min(4, Math.round(patch.targetRir)))
+            : l.targetRir;
+        return { ...l, sets, repMin, repMax, restSec, targetRir };
+      }),
+    };
+  });
+  return finalizeProgramUpdate({ ...program, days: nextDays }, customExercises);
+}
+

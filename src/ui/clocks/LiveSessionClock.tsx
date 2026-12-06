@@ -91,7 +91,8 @@ export const LiveSessionClock = React.memo(function LiveSessionClock({
           {
             color: tokens.color.text.primary,
             fontSize: resolvedSize,
-            fontFamily: tokens.typography.family.mono,
+            fontFamily: tokens.typography.family.monoBold,
+            fontWeight: tokens.typography.weight.bold,
           },
         ]}
       >
@@ -113,7 +114,6 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   timeText: {
-    fontWeight: '600',
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },

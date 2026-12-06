@@ -145,26 +145,24 @@ export function HistoryScreen(): React.JSX.Element {
 
   const statsScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
-  const swipeHistoryTab = (direction: -1 | 1): void => {
-    const tabs: readonly HistorySubTab[] = ['workouts', 'calendar', 'stats'];
-    const currentIndex = tabs.indexOf(subTab);
-    const nextIndex = Math.max(0, Math.min(tabs.length - 1, currentIndex + direction));
-    if (nextIndex === currentIndex) return;
-    haptics.clockTick();
-    setSubTab(tabs[nextIndex]!);
-  };
-  const historySwipeGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetX([-20, 20])
-        .failOffsetY([-12, 12])
-        .onEnd((event) => {
-          if (Math.abs(event.translationX) >= 50) {
-            scheduleOnRN(swipeHistoryTab, event.translationX < 0 ? 1 : -1);
-          }
-        }),
-    [subTab]
-  );
+  const historySwipeGesture = useMemo(() => {
+    const swipeHistoryTab = (direction: -1 | 1): void => {
+      const tabs: readonly HistorySubTab[] = ['workouts', 'calendar', 'stats'];
+      const currentIndex = tabs.indexOf(subTab);
+      const nextIndex = Math.max(0, Math.min(tabs.length - 1, currentIndex + direction));
+      if (nextIndex === currentIndex) return;
+      haptics.clockTick();
+      setSubTab(tabs[nextIndex]!);
+    };
+    return Gesture.Pan()
+      .activeOffsetX([-20, 20])
+      .failOffsetY([-12, 12])
+      .onEnd((event) => {
+        if (Math.abs(event.translationX) >= 50) {
+          scheduleOnRN(swipeHistoryTab, event.translationX < 0 ? 1 : -1);
+        }
+      });
+  }, [subTab]);
 
   useEffect(() => {
     if (route.params?.initialTab) {
@@ -311,8 +309,8 @@ export function HistoryScreen(): React.JSX.Element {
 
   const weeklyHardSetPoints = useMemo<ChartDataPoint[]>(() => {
     const currentWeek = getIsoWeekStartKey(todayKey);
-    return Array.from({ length: 8 }, (_, index) => {
-      const weekStart = addDaysToDateKey(currentWeek, (index - 7) * 7);
+    return Array.from({ length: 6 }, (_, index) => {
+      const weekStart = addDaysToDateKey(currentWeek, (index - 5) * 7);
       const weekEnd = addDaysToDateKey(weekStart, 6);
       const sets = workouts
         .filter(
@@ -360,7 +358,7 @@ export function HistoryScreen(): React.JSX.Element {
     }
     if (subTab === 'stats') {
       const vol = formatTonnage(periodStats.volumeKg, unit, { compactTonnes: true }).compact;
-      return `${statsWindowDays}d · ${periodStats.sessions} sessions · ${vol}`;
+      return `${statsWindowDays}d · ${formatSessionCount(periodStats.sessions)} · ${vol}`;
     }
     return `${formatSessionCount(workouts.length)} logged`;
   }, [subTab, workouts, calendarMonth, periodStats, statsWindowDays, unit]);
@@ -1200,9 +1198,11 @@ export function HistoryScreen(): React.JSX.Element {
                   },
                 ]}
               >
-                {fatigueReport.plateauedExercises.length > 0
-                  ? `${fatigueReport.plateauedExercises.length} lift holding steady across 3 sessions.`
-                  : 'Progression and weekly volume landmarks are on track.'}
+                {systemicReadiness.status === 'recover'
+                  ? 'Muscular fatigue is elevated — prioritize recovery or ease loads by 5% at @3 RIR.'
+                  : fatigueReport.plateauedExercises.length > 0
+                    ? `${fatigueReport.plateauedExercises.length} lift holding steady across 3 sessions.`
+                    : 'Progression and weekly volume landmarks are on track.'}
               </Text>
             )}
 
@@ -1387,12 +1387,12 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 112,
+    paddingBottom: 136,
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingBottom: 112,
-    gap: 14,
+    paddingBottom: 148,
+    gap: 20,
   },
   monthHeader: {
     paddingTop: 8,
@@ -1477,8 +1477,8 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   surfacePanel: {
-    padding: 16,
-    gap: 12,
+    padding: 18,
+    gap: 14,
   },
   calHeader: {
     flexDirection: 'row',
@@ -1496,6 +1496,7 @@ const styles = StyleSheet.create({
   },
   calRow: {
     flexDirection: 'row',
+    marginBottom: 4,
   },
   calWeekday: {
     flex: 1,
@@ -1509,17 +1510,17 @@ const styles = StyleSheet.create({
   },
   calCell: {
     width: '14.285%',
-    minHeight: 48,
+    minHeight: 54,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   calTile: {
-    width: 40,
-    height: 44,
+    width: 44,
+    height: 46,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
+    gap: 3,
   },
   calDayNum: {
     fontSize: 14,
@@ -1562,7 +1563,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 20,
     borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 12,
+    paddingTop: 14,
+    marginTop: 4,
   },
   legendItem: {
     flexDirection: 'row',
@@ -1576,14 +1578,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 12,
   },
   drillRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
-    minHeight: 52,
+    paddingVertical: 14,
+    minHeight: 56,
     gap: 10,
   },
   drillRowFirst: {
@@ -1596,8 +1598,8 @@ const styles = StyleSheet.create({
   insightsSection: {
     borderTopWidth: 0.75,
     borderBottomWidth: 0.75,
-    paddingVertical: 14,
-    gap: 8,
+    paddingVertical: 18,
+    gap: 10,
   },
   insightsTopRow: {
     flexDirection: 'row',

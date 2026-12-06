@@ -170,6 +170,18 @@ export interface HakiColorTokens {
     readonly destructiveBorder: string;
     readonly destructiveInk: string;
   };
+  readonly posterSelfie: {
+    readonly cardBg: string;
+    readonly cardBorder: string;
+    readonly topBadgeBg: string;
+    readonly topBadgeBorder: string;
+    readonly topScrim: string;
+    readonly bottomScrim: string;
+    readonly inkPrimary: string;
+    readonly inkSecondary: string;
+    readonly inkMuted: string;
+    readonly accent: string;
+  };
 }
 
 export interface HakiShadowTokens {
@@ -193,6 +205,7 @@ export interface HakiMotionTokens {
     readonly collapse: number;
     readonly prTraverse: number;
     readonly plateFlash: number;
+    readonly autoAdvanceBanner: number;
     readonly reducedFade: number;
   };
   readonly spring: {
@@ -395,12 +408,12 @@ export const DARK_COLORS: HakiColorTokens = {
     level4: '#FF5A1F',
   },
   recovery: {
-    freshFill: '#3F3F46',
+    freshFill: '#1E1E24',
     freshText: '#D4D4D8',
     freshTint: 'rgba(161, 161, 170, 0.12)',
-    recoveringFill: '#F59E0B',
-    recoveringText: '#FBBF24',
-    recoveringTint: 'rgba(245, 158, 11, 0.14)',
+    recoveringFill: '#6B441A',
+    recoveringText: '#E0A358',
+    recoveringTint: 'rgba(107, 68, 26, 0.24)',
     fatiguedFill: '#FF5A1F',
     fatiguedText: '#FF7A4D',
     fatiguedTint: 'rgba(255, 90, 31, 0.14)',
@@ -432,6 +445,18 @@ export const DARK_COLORS: HakiColorTokens = {
     destructiveBg: '#EF4444',
     destructiveBorder: '#EF4444',
     destructiveInk: '#09090B',
+  },
+  posterSelfie: {
+    cardBg: 'rgba(11, 11, 13, 0.88)',
+    cardBorder: 'rgba(255, 255, 255, 0.14)',
+    topBadgeBg: 'rgba(11, 11, 13, 0.72)',
+    topBadgeBorder: 'rgba(255, 255, 255, 0.14)',
+    topScrim: 'rgba(0, 0, 0, 0.56)',
+    bottomScrim: 'rgba(0, 0, 0, 0.80)',
+    inkPrimary: '#F8F8FA',
+    inkSecondary: '#D4D4D8',
+    inkMuted: '#A1A1AA',
+    accent: '#FF5A1F',
   },
 };
 
@@ -505,15 +530,15 @@ export const LIGHT_COLORS: HakiColorTokens = {
     level4: '#C2410C',
   },
   recovery: {
-    freshFill: '#E4E4E7',
+    freshFill: '#E2DFD7',
     freshText: '#3F3F46',
     freshTint: 'rgba(63, 63, 70, 0.08)',
-    recoveringFill: '#FDE68A',
+    recoveringFill: '#DFC5A4',
     recoveringText: '#854D0E',
-    recoveringTint: 'rgba(133, 77, 14, 0.09)',
-    fatiguedFill: '#FED7AA',
+    recoveringTint: 'rgba(133, 77, 14, 0.10)',
+    fatiguedFill: '#C2410C',
     fatiguedText: '#9A3412',
-    fatiguedTint: 'rgba(154, 52, 18, 0.09)',
+    fatiguedTint: 'rgba(154, 52, 18, 0.10)',
   },
   chart: {
     anatomyBase: '#E2DFD7',
@@ -543,6 +568,18 @@ export const LIGHT_COLORS: HakiColorTokens = {
     destructiveBorder: '#B91C1C',
     destructiveInk: '#FFFFFF',
   },
+  posterSelfie: {
+    cardBg: 'rgba(246, 245, 241, 0.94)',
+    cardBorder: 'rgba(18, 18, 20, 0.12)',
+    topBadgeBg: 'rgba(246, 245, 241, 0.94)',
+    topBadgeBorder: 'rgba(18, 18, 20, 0.12)',
+    topScrim: 'rgba(246, 245, 241, 0.32)',
+    bottomScrim: 'rgba(18, 18, 20, 0.28)',
+    inkPrimary: '#121214',
+    inkSecondary: '#3F3F46',
+    inkMuted: '#63636B',
+    accent: '#C2410C',
+  },
 };
 
 const SHARED_MOTION: HakiMotionTokens = {
@@ -557,6 +594,7 @@ const SHARED_MOTION: HakiMotionTokens = {
     collapse: 200,
     prTraverse: 280,
     plateFlash: 400,
+    autoAdvanceBanner: 450,
     reducedFade: 80,
   },
   spring: {

@@ -248,8 +248,11 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
                     backgroundColor: selected
                       ? tokens.color.bg.surface2
                       : tokens.color.bg.well,
+                    borderColor: selected
+                      ? tokens.color.accent.ember
+                      : tokens.color.border.hairline,
+                    borderWidth: 1,
                     borderRadius: tokens.radius.sm,
-                    boxShadow: selected ? tokens.shadow.surface : tokens.shadow.well,
                   },
                 ]}
               >
@@ -297,10 +300,13 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
                   styles.equipChip,
                   {
                     backgroundColor: selected
-                      ? tokens.color.accent.emberTint
+                      ? tokens.color.bg.surface2
                       : tokens.color.bg.well,
+                    borderColor: selected
+                      ? tokens.color.accent.ember
+                      : tokens.color.border.hairline,
+                    borderWidth: 1,
                     borderRadius: tokens.radius.sm,
-                    boxShadow: selected ? undefined : tokens.shadow.well,
                   },
                 ]}
               >
@@ -309,14 +315,12 @@ export function ExerciseLibraryScreen(): React.JSX.Element {
                     styles.equipChipText,
                     {
                       color: selected
-                        ? tokens.color.accent.ember
-                        : tokens.color.text.muted,
-                      fontFamily: selected
-                        ? tokens.typography.family.monoBold
-                        : tokens.typography.family.mono,
+                        ? tokens.color.text.primary
+                        : tokens.color.text.secondary,
+                      fontFamily: tokens.typography.family.heading,
                       fontWeight: selected
-                        ? tokens.typography.weight.bold
-                        : tokens.typography.weight.regular,
+                        ? tokens.typography.weight.semibold
+                        : tokens.typography.weight.medium,
                     },
                   ]}
                 >
