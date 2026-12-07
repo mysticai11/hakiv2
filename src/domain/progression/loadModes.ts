@@ -82,6 +82,8 @@ export interface LoadContext {
   readonly resolvedBodyweightKg?: number | null;
   /** Pre-resolved catalog definition for the current exercise (`O(1)` inside hot set loops). */
   readonly resolvedExerciseDef?: ExerciseDefinition | null;
+  /** Optional shared definition cache across workouts to avoid repeated catalog scans. */
+  readonly resolvedDefsCache?: Map<string, ExerciseDefinition | null>;
 }
 
 export function resolveSetLoadMode(
@@ -145,10 +147,63 @@ export function getWorkoutTonnageWithModes(workout: WorkoutRecord, ctx: LoadCont
         ? resolveBodyweightKgAt(ctx.weights, dateKey)
         : undefined;
   const custom = ctx.customExercises ?? [];
+  const defsCache = ctx.resolvedDefsCache;
   for (const ex of workout.exercises) {
-    const resolvedExerciseDef = getExerciseById(ex.exerciseId || ex.name, custom) ?? null;
-    const dated: LoadContext = { ...ctx, dateKey, resolvedBodyweightKg, resolvedExerciseDef };
-    for (const s of ex.sets) total += getSetTonnageWithModes(s, ex, dated);
+    const cacheKey = ex.exerciseId || ex.name;
+    let resolvedExerciseDef: ExerciseDefinition | null;
+    if (defsCache) {
+      const cached = defsCache.get(cacheKey);
+      if (cached !== undefined) {
+        resolvedExerciseDef = cached;
+      } else {
+        resolvedExerciseDef = getExerciseById(cacheKey, custom) ?? null;
+        defsCache.set(cacheKey, resolvedExerciseDef);
+      }
+    } else {
+      resolvedExerciseDef = getExerciseById(cacheKey, custom) ?? null;
+    }
+    const defaultMode: LoadMode = resolvedExerciseDef
+      ? deriveLoadMode(resolvedExerciseDef)
+      : ex.bodyweight
+        ? 'bw'
+        : 'external';
+    const bwFactor = resolvedExerciseDef ? getBodyweightFactor(resolvedExerciseDef) : 1;
+    const perSideCount = resolvedExerciseDef?.bilateralDumbbell ? 2 : 1;
+    const fallbackBw =
+      resolvedBodyweightKg !== undefined
+        ? resolvedBodyweightKg
+        : ctx.fallbackBodyweightKg ?? null;
+    const bwTerm =
+      typeof fallbackBw === 'number' && Number.isFinite(fallbackBw) && fallbackBw > 0
+        ? fallbackBw
+        : null;
+
+    for (const s of ex.sets) {
+      if (!isWorkingSet(s)) continue;
+      const reps = s.reps ?? 0;
+      if (!Number.isFinite(reps) || reps <= 0) continue;
+      const mode = s.loadMode ?? defaultMode;
+      const entered =
+        Number.isFinite(s.weightKg as number) && (s.weightKg as number) > 0
+          ? (s.weightKg as number)
+          : 0;
+      let totalKg: number;
+      if (mode === 'external') {
+        totalKg = entered;
+      } else if (mode === 'per_side') {
+        totalKg = entered * perSideCount;
+      } else {
+        const snapBw =
+          typeof s.bodyweightKgSnapshot === 'number' && s.bodyweightKgSnapshot > 0
+            ? s.bodyweightKgSnapshot
+            : bwTerm;
+        const bwLoad = snapBw === null ? 0 : snapBw * bwFactor;
+        if (mode === 'bw') totalKg = bwLoad;
+        else if (mode === 'bw_plus') totalKg = bwLoad + entered;
+        else totalKg = snapBw === null ? 0 : Math.max(0, bwLoad - entered);
+      }
+      total += Math.round(totalKg * reps * 100) / 100;
+    }
   }
   return Math.round(total * 100) / 100;
 }

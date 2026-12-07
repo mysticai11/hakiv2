@@ -63,6 +63,7 @@ export const EXPORTED_APP_SETTING_KEYS = [
   'athlete_sex',
   'notes_date_order',
   'training_insights_enabled',
+  'excluded_muscles',
 ] as const;
 
 function parseLoadMode(raw: string | null | undefined): LoadMode | null {

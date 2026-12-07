@@ -151,6 +151,16 @@ export const PROGRAM_TEMPLATES: readonly ProgramTemplate[] = [
       deloadRule: 'Deload every 6–8 weeks or when two lifts stall in the same week.',
     },
   }),
+  fromPreset('prime_hypertrophy_5d', {
+    id: 'prime_hypertrophy_5', name: '5-Day Prime Hypertrophy', level: 'intermediate', focus: ['Hypertrophy', '2× frequency'],
+    credit: 'Classic Chest & Back, Legs & Delts, Arms split with mid-week & Sunday recovery.',
+    summary: 'High-stimulus low-fatigue 5-day bodybuilding split hitting upper, lower, and arms twice weekly.',
+    progression: {
+      strategy: 'standard_double',
+      rule: 'Work hard sets close to failure; when every set reaches the top of the rep range, add a small load step.',
+      deloadRule: 'Take a half-volume recovery week every 6–8 weeks when performance flattens.',
+    },
+  }),
   fromPreset('ppl_6d', {
     id: 'ppl_6', name: 'PPL 6-Day', level: 'intermediate', focus: ['Hypertrophy', 'High frequency'],
     credit: 'Push / Pull / Legs split.',

@@ -75,6 +75,20 @@ export interface DeletedSetUndoSnapshot {
   readonly exerciseName: string;
 }
 
+export interface LastLoggedSetCursor {
+  readonly exerciseIndex: number;
+  readonly setIndex: number;
+  readonly setId: string;
+  readonly exerciseName: string;
+  readonly prevIsCompleted: boolean;
+  readonly prevCompletedAtMs: number | null;
+  readonly prevWeightKg: number | null;
+  readonly prevReps: number;
+  readonly prevRir: number | null;
+  readonly prevEffortSelected: boolean;
+  readonly prevSetType: SetType;
+}
+
 export interface CompletedWorkoutSummary {
   readonly workout: WorkoutRecord;
   readonly prCount: number;
@@ -93,6 +107,7 @@ export interface ActiveSessionStoreState {
   readonly activeSession: ActiveSession | null;
   readonly restTimer: RestTimerState;
   readonly lastDeletedSet: DeletedSetUndoSnapshot | null;
+  readonly lastLoggedSetCursor: LastLoggedSetCursor | null;
   readonly lastDeletedWeight: WeightEntry | null;
   readonly lastDeletedMeasurement: MeasurementEntry | null;
   readonly lastCompletedSummary: CompletedWorkoutSummary | null;
@@ -157,6 +172,7 @@ export interface ActiveSessionStoreState {
   duplicateSet: (exerciseIndex: number, setIndex: number) => Promise<void>;
   deleteSet: (exerciseIndex: number, setIndex: number) => Promise<void>;
   undoDeleteSet: () => Promise<void>;
+  unlogLastCompletedSet: () => Promise<void>;
   clearUndoBanner: () => void;
 
   addSetToExercise: (exerciseIndex: number) => Promise<void>;
@@ -365,6 +381,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
   activeSession: null,
   restTimer: createIdleRestTimerState(),
   lastDeletedSet: null,
+  lastLoggedSetCursor: null,
   lastDeletedWeight: null,
   lastDeletedMeasurement: null,
   lastCompletedSummary: null,
@@ -581,6 +598,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       focusedExerciseIndex: 0,
       focusedSetIndex: 0,
       lastDeletedSet: null,
+      lastLoggedSetCursor: null,
       lastCompletedSummary: null,
     });
     await persistSessionWriteThrough(session, nowMs);
@@ -640,8 +658,22 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       };
     });
 
+    const cursorSnapshot: LastLoggedSetCursor = {
+      exerciseIndex,
+      setIndex,
+      setId: targetSet.id,
+      exerciseName: targetEx.name,
+      prevIsCompleted: targetSet.isCompleted,
+      prevCompletedAtMs: targetSet.completedAtMs ?? null,
+      prevWeightKg: targetSet.weightKg ?? null,
+      prevReps: targetSet.reps,
+      prevRir: targetSet.rir ?? null,
+      prevEffortSelected: Boolean(targetSet.effortSelected),
+      prevSetType: targetSet.setType,
+    };
+
     const nextSession: ActiveSession = { ...baseSession, exercises: updatedExercises };
-    set({ activeSession: nextSession, lastDeletedSet: null });
+    set({ activeSession: nextSession, lastDeletedSet: null, lastLoggedSetCursor: cursorSnapshot });
     await persistSessionWriteThrough(nextSession, nowMs);
 
     const prefs = usePreferencesStore.getState();
@@ -900,7 +932,71 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     await persistSessionWriteThrough(nextSession, nowMs);
   },
 
-  clearUndoBanner: () => set({ lastDeletedSet: null }),
+  clearUndoBanner: () => set({ lastDeletedSet: null, lastLoggedSetCursor: null }),
+
+  unlogLastCompletedSet: async () => {
+    const current = get().activeSession;
+    const cursor = get().lastLoggedSetCursor;
+    if (!current || !cursor) return;
+    let resolvedExIdx = current.exercises.findIndex((ex) =>
+      ex.sets.some((s) => s.id === cursor.setId)
+    );
+    if (resolvedExIdx < 0 && cursor.exerciseIndex >= 0 && cursor.exerciseIndex < current.exercises.length) {
+      resolvedExIdx = cursor.exerciseIndex;
+    }
+    if (resolvedExIdx < 0) {
+      set({ lastLoggedSetCursor: null });
+      return;
+    }
+    const ex = current.exercises[resolvedExIdx];
+    if (!ex) {
+      set({ lastLoggedSetCursor: null });
+      return;
+    }
+    const resolvedSetIdx = ex.sets.findIndex((s) => s.id === cursor.setId);
+    const targetSetIdx =
+      resolvedSetIdx >= 0
+        ? resolvedSetIdx
+        : cursor.setIndex >= 0 && cursor.setIndex < ex.sets.length
+          ? cursor.setIndex
+          : -1;
+    if (targetSetIdx < 0) {
+      set({ lastLoggedSetCursor: null });
+      return;
+    }
+    const nowMs = Date.now();
+    const updatedExercises = current.exercises.map((item, eIdx) => {
+      if (eIdx !== resolvedExIdx) return item;
+      return {
+        ...item,
+        sets: item.sets.map((s, sIdx) =>
+          sIdx === targetSetIdx
+            ? {
+                ...s,
+                weightKg: cursor.prevWeightKg,
+                reps: cursor.prevReps,
+                rir: cursor.prevRir,
+                effortSelected: cursor.prevEffortSelected,
+                setType: cursor.prevSetType,
+                isCompleted: cursor.prevIsCompleted,
+                completedAtMs: cursor.prevCompletedAtMs,
+              }
+            : s
+        ),
+      };
+    });
+    const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
+    set({
+      activeSession: nextSession,
+      lastLoggedSetCursor: null,
+      focusedExerciseIndex: resolvedExIdx,
+      focusedSetIndex: targetSetIdx,
+    });
+    await persistSessionWriteThrough(nextSession, nowMs);
+    if (get().restTimer.endsAtMs !== null) {
+      await get().dismissRest();
+    }
+  },
 
   addSetToExercise: async (exerciseIndex) => {
     const current = get().activeSession;
@@ -989,7 +1085,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       eIdx === exerciseIndex ? { ...item, sets: nextSets } : item
     );
     const nextSession: ActiveSession = { ...baseSession, exercises: updatedExercises };
-    set({ activeSession: nextSession, lastDeletedSet: null });
+    set({ activeSession: nextSession, lastDeletedSet: null, lastLoggedSetCursor: null });
     await persistSessionWriteThrough(nextSession, nowMs);
 
     const prefs = usePreferencesStore.getState();

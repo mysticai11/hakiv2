@@ -34,6 +34,8 @@ export interface FreshGeneratorParams {
   readonly excludeIds?: readonly string[];
   /** Muscles at or above this freshness % are considered trainable. Default 70. */
   readonly freshThreshold?: number;
+  /** Optional user-excluded muscles to never schedule in fresh workouts. */
+  readonly excludedMuscles?: readonly CanonicalMuscleId[];
 }
 
 export type StartingLoadSource = 'history' | 'related_lift' | 'bodyweight' | 'none';
@@ -96,8 +98,9 @@ export function rankExercisesForMuscle(
 export function generateFreshSession(params: FreshGeneratorParams): FreshSession {
   const {
     workouts, nowMs, profile, durationMinutes = 45, preset = 'intermediate', customExercises = [],
-    availablePlatesKg, bodyweightKg = null, excludeIds = [], freshThreshold = 70,
+    availablePlatesKg, bodyweightKg = null, excludeIds = [], freshThreshold = 70, excludedMuscles = [],
   } = params;
+  const excludedMuscleSet = new Set<CanonicalMuscleId>(excludedMuscles);
   const allowed = params.equipment ?? EQUIPMENT_PROFILES[profile];
   const todayKey = getLocalDateKey(nowMs);
   const warnings: string[] = [];
@@ -122,8 +125,15 @@ export function generateFreshSession(params: FreshGeneratorParams): FreshSession
     return (freshness.get(m) ?? 100) * 0.6 + deficit + overload;
   };
 
-  const fresh = CANONICAL_MUSCLE_ORDER.filter((m) => (freshness.get(m) ?? 100) >= freshThreshold && volume[m].status !== 'over_mrv');
-  const resting = CANONICAL_MUSCLE_ORDER.filter((m) => !fresh.includes(m));
+  const fresh = CANONICAL_MUSCLE_ORDER.filter(
+    (m) =>
+      !excludedMuscleSet.has(m) &&
+      (freshness.get(m) ?? 100) >= freshThreshold &&
+      volume[m].status !== 'over_mrv'
+  );
+  const resting = CANONICAL_MUSCLE_ORDER.filter(
+    (m) => !excludedMuscleSet.has(m) && !fresh.includes(m)
+  );
   const ranked = [...fresh].sort((a, b) => score(b) - score(a));
 
   const targetCount = clamp(Math.round(durationMinutes / 11), 3, 8);

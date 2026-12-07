@@ -32,13 +32,13 @@ export const AXIS_SHARE: Readonly<Record<RadarMuscleId, number>> = {
   quads: 1, hamstrings: 1, glutes: 1, calves: 1, core: 1,
 };
 
-export type RadarStatus = 'missing' | 'low' | 'balanced' | 'high';
+export type RadarStatus = 'missing' | 'low' | 'balanced' | 'high' | 'excluded';
 
 export interface RadarAxis {
   readonly muscle: RadarMuscleId;
   readonly weeklySets: number;
   readonly targetSets: number;
-  /** weeklySets / targetSets, clamped 0..1.5 (1 = at MAV share). */
+  /** weeklySets / targetSets, clamped 0..1.5 (1 = at target share). */
   readonly score: number;
   readonly status: RadarStatus;
 }
@@ -52,6 +52,7 @@ export interface MuscleBand {
   readonly status: ReturnType<typeof classifyVolumeLandmark>;
   /** Distinct training days that hit this muscle with >= 2 weighted sets. */
   readonly frequencyPerWeek: number;
+  readonly isExcluded?: boolean;
 }
 
 export interface SplitSuggestion {
@@ -59,15 +60,20 @@ export interface SplitSuggestion {
   readonly kind: 'add_volume' | 'reduce_volume' | 'raise_frequency';
   readonly setsDelta: number;
   readonly exerciseIds: readonly string[];
+  readonly rationale?: string;
 }
 
 export interface SplitSimulation {
   readonly radar: readonly RadarAxis[];
   readonly bands: readonly MuscleBand[];
+  readonly excludedMuscles: readonly CanonicalMuscleId[];
   readonly neglected: readonly CanonicalMuscleId[];
   readonly overreached: readonly CanonicalMuscleId[];
   readonly totalWeeklySets: number;
   readonly trainingDays: number;
+  readonly pushPullRatio: number | null;
+  readonly activeBalancedCount: number;
+  readonly activeTotalCount: number;
   readonly suggestions: readonly SplitSuggestion[];
 }
 
@@ -76,6 +82,8 @@ export interface SimulateOptions {
   readonly customExercises?: readonly ExerciseDefinition[];
   /** Used for suggestions only. */
   readonly availableEquipment?: readonly EquipmentType[];
+  /** User-excluded muscles respected without penalties or warnings. */
+  readonly excludedMuscles?: readonly CanonicalMuscleId[];
 }
 
 function r1(n: number): number {
@@ -83,7 +91,8 @@ function r1(n: number): number {
 }
 
 export function simulateSplit(split: DraftSplit, options: SimulateOptions = {}): SplitSimulation {
-  const { preset = 'intermediate', customExercises = [] } = options;
+  const { preset = 'intermediate', customExercises = [], excludedMuscles = [] } = options;
+  const excludedSet = new Set<CanonicalMuscleId>(excludedMuscles);
   const cycle = Math.max(1, split.cycleLengthDays ?? 7);
   const scale = 7 / cycle;
   const landmarks = getVolumeLandmarksForPreset(preset);
@@ -124,6 +133,9 @@ export function simulateSplit(split: DraftSplit, options: SimulateOptions = {}):
     const canonical = RADAR_TO_CANONICAL[muscle];
     const target = Math.max(1, landmarks[canonical].mav * AXIS_SHARE[muscle]);
     const weekly = r1(axisTotals[muscle]);
+    if (excludedSet.has(canonical)) {
+      return { muscle, weeklySets: weekly, targetSets: Math.round(target * 10) / 10, score: 0, status: 'excluded' as const };
+    }
     const score = Math.min(1.5, Math.round((weekly / target) * 100) / 100);
     const status: RadarStatus =
       weekly === 0 ? 'missing' : weekly < target * 0.55 ? 'low' : weekly > target * 1.25 ? 'high' : 'balanced';
@@ -137,13 +149,31 @@ export function simulateSplit(split: DraftSplit, options: SimulateOptions = {}):
       muscle, weeklySets: weekly, mev: band.mev, mav: band.mav, mrv: band.mrv,
       status: classifyVolumeLandmark(weekly, band),
       frequencyPerWeek: Math.round(freq[muscle] * scale * 10) / 10,
+      isExcluded: excludedSet.has(muscle),
     };
   });
 
-  const neglected = bands.filter((b) => b.status === 'under_mev').map((b) => b.muscle);
-  const overreached = bands.filter((b) => b.status === 'over_mrv').map((b) => b.muscle);
-  const suggestions = buildSuggestions(bands, options);
-  return { radar, bands, neglected, overreached, totalWeeklySets: r1(totalSets * scale), trainingDays, suggestions };
+  const activeBands = bands.filter((b) => !excludedSet.has(b.muscle));
+  const neglected = activeBands.filter((b) => b.status === 'under_mev').map((b) => b.muscle);
+  const overreached = activeBands.filter((b) => b.status === 'over_mrv').map((b) => b.muscle);
+  const activeBalancedCount = activeBands.filter((b) => b.status !== 'under_mev' && b.status !== 'over_mrv').length;
+  const pushSets = canonicalTotals.chest + canonicalTotals.shoulders + canonicalTotals.triceps;
+  const pullSets = canonicalTotals.back + canonicalTotals.biceps;
+  const pushPullRatio = pullSets > 0 ? Math.round((pushSets / pullSets) * 100) / 100 : null;
+  const suggestions = buildSuggestions(activeBands, options);
+  return {
+    radar,
+    bands,
+    excludedMuscles: [...excludedSet],
+    neglected,
+    overreached,
+    totalWeeklySets: r1(totalSets * scale),
+    trainingDays,
+    pushPullRatio,
+    activeBalancedCount,
+    activeTotalCount: activeBands.length,
+    suggestions,
+  };
 }
 
 function buildSuggestions(bands: readonly MuscleBand[], options: SimulateOptions): SplitSuggestion[] {
@@ -151,16 +181,37 @@ function buildSuggestions(bands: readonly MuscleBand[], options: SimulateOptions
   const equipment = options.availableEquipment;
   const pool = [...EXERCISE_CATALOG, ...(options.customExercises ?? [])];
   for (const b of bands) {
+    if (b.isExcluded) continue;
     if (b.status === 'under_mev') {
       const picks = pool
         .filter((e) => e.primaryMuscle === b.muscle && (!equipment || equipment.includes(e.equipment)))
         .slice(0, 3)
         .map((e) => e.id);
-      out.push({ muscle: b.muscle, kind: 'add_volume', setsDelta: Math.ceil(b.mev - b.weeklySets), exerciseIds: picks });
+      const delta = Math.max(1, Math.ceil(b.mev - b.weeklySets));
+      out.push({
+        muscle: b.muscle,
+        kind: 'add_volume',
+        setsDelta: delta,
+        exerciseIds: picks,
+        rationale: `Currently ${b.weeklySets} sets/wk vs ~${b.mev} set baseline for steady growth and balanced joint support.`,
+      });
     } else if (b.status === 'over_mrv') {
-      out.push({ muscle: b.muscle, kind: 'reduce_volume', setsDelta: -Math.ceil(b.weeklySets - b.mrv), exerciseIds: [] });
+      const delta = Math.ceil(b.weeklySets - b.mrv);
+      out.push({
+        muscle: b.muscle,
+        kind: 'reduce_volume',
+        setsDelta: -delta,
+        exerciseIds: [],
+        rationale: `At ${b.weeklySets} sets/wk (above ~${b.mrv} cap); trimming ${delta} sets improves recovery between sessions.`,
+      });
     } else if (b.weeklySets >= b.mev && b.frequencyPerWeek < 1.5 && b.weeklySets >= 8) {
-      out.push({ muscle: b.muscle, kind: 'raise_frequency', setsDelta: 0, exerciseIds: [] });
+      out.push({
+        muscle: b.muscle,
+        kind: 'raise_frequency',
+        setsDelta: 0,
+        exerciseIds: [],
+        rationale: 'Splitting those weekly sets across 2 days usually produces fresher set quality than 1 marathon session.',
+      });
     }
   }
   return out;

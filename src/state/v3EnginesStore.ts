@@ -13,10 +13,40 @@ import {
   programStudio,
   scheduler,
   strategies,
+  type CanonicalMuscleId,
 } from '../domain';
 
 export type AthleteSex = dossier.StandardsSex;
 export type NotesDateOrder = 'dmy' | 'mdy';
+
+const CANONICAL_MUSCLE_SET: ReadonlySet<CanonicalMuscleId> = new Set<CanonicalMuscleId>([
+  'chest',
+  'back',
+  'shoulders',
+  'quads',
+  'hamstrings',
+  'glutes',
+  'biceps',
+  'triceps',
+  'calves',
+  'core',
+]);
+
+function sanitizeExcludedMuscles(raw: unknown): readonly CanonicalMuscleId[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<CanonicalMuscleId>();
+  const out: CanonicalMuscleId[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && CANONICAL_MUSCLE_SET.has(item as CanonicalMuscleId)) {
+      const m = item as CanonicalMuscleId;
+      if (!seen.has(m)) {
+        seen.add(m);
+        out.push(m);
+      }
+    }
+  }
+  return out;
+}
 
 export interface V3EnginesState {
   readonly hydrated: boolean;
@@ -29,6 +59,7 @@ export interface V3EnginesState {
   readonly csvSavedMappings: Readonly<Record<string, string>>;
   readonly athleteSex: AthleteSex;
   readonly notesDateOrder: NotesDateOrder;
+  readonly excludedMuscles: readonly CanonicalMuscleId[];
 
   bindRepository: (repo: VaultRepository | null) => void;
   hydrateFromRepository: (repo: VaultRepository, todayKey: string) => Promise<void>;
@@ -45,6 +76,8 @@ export interface V3EnginesState {
   saveCsvMappings: (mappings: Readonly<Record<string, string>>) => Promise<void>;
   setAthleteSex: (sex: AthleteSex) => Promise<void>;
   setNotesDateOrder: (order: NotesDateOrder) => Promise<void>;
+  toggleExcludedMuscle: (muscle: CanonicalMuscleId) => Promise<void>;
+  setExcludedMuscles: (muscles: readonly CanonicalMuscleId[]) => Promise<void>;
   reset: () => void;
 }
 
@@ -114,6 +147,7 @@ export const useV3EnginesStore = create<V3EnginesState>((set, get) => ({
   csvSavedMappings: {},
   athleteSex: 'unspecified',
   notesDateOrder: 'dmy',
+  excludedMuscles: [],
 
   bindRepository: (repo) => {
     boundRepo = repo;
@@ -131,6 +165,7 @@ export const useV3EnginesStore = create<V3EnginesState>((set, get) => ({
       rawCsvMappings,
       rawSex,
       rawDateOrder,
+      rawExcludedMuscles,
     ] = await Promise.all([
       repo.getSetting<unknown>('strategy_assignments', {}),
       repo.getSetting<unknown>('schedule_overrides', []),
@@ -141,6 +176,7 @@ export const useV3EnginesStore = create<V3EnginesState>((set, get) => ({
       repo.getSetting<unknown>('csv_saved_mappings', {}),
       repo.getSetting<unknown>('athlete_sex', 'unspecified'),
       repo.getSetting<unknown>('notes_date_order', 'dmy'),
+      repo.getSetting<unknown>('excluded_muscles', []),
     ]);
 
     const rawOverrideArr = sanitizeArray<scheduler.ScheduleOverride>(rawOverrides);
@@ -178,6 +214,7 @@ export const useV3EnginesStore = create<V3EnginesState>((set, get) => ({
       csvSavedMappings: sanitizeStringRecord(rawCsvMappings),
       athleteSex: sanitizeAthleteSex(rawSex),
       notesDateOrder: sanitizeDateOrder(rawDateOrder),
+      excludedMuscles: sanitizeExcludedMuscles(rawExcludedMuscles),
     });
   },
 
@@ -306,6 +343,25 @@ export const useV3EnginesStore = create<V3EnginesState>((set, get) => ({
     }
   },
 
+  toggleExcludedMuscle: async (muscle) => {
+    const safe = sanitizeExcludedMuscles([muscle])[0];
+    if (!safe) return;
+    const prev = get().excludedMuscles;
+    const next = prev.includes(safe) ? prev.filter((m) => m !== safe) : [...prev, safe];
+    set({ excludedMuscles: next });
+    if (boundRepo) {
+      await boundRepo.setSetting('excluded_muscles', next);
+    }
+  },
+
+  setExcludedMuscles: async (muscles) => {
+    const next = sanitizeExcludedMuscles(muscles);
+    set({ excludedMuscles: next });
+    if (boundRepo) {
+      await boundRepo.setSetting('excluded_muscles', next);
+    }
+  },
+
   reset: () => {
     boundRepo = null;
     set({
@@ -319,6 +375,7 @@ export const useV3EnginesStore = create<V3EnginesState>((set, get) => ({
       csvSavedMappings: {},
       athleteSex: 'unspecified',
       notesDateOrder: 'dmy',
+      excludedMuscles: [],
     });
   },
 }));

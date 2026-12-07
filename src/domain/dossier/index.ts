@@ -3,7 +3,7 @@
  */
 
 import { isWorkingSet } from '../analytics';
-import { resolveBodyweightKgAt } from '../core/bodyweight';
+import { createBodyweightResolver } from '../core/bodyweight';
 import { addDaysToDateKey, diffDateKeys } from '../core/dateKey';
 import { buildRepMaxEstimates, computeEffortE1RM, REP_MAX_MATRIX_REPS, type RepMaxReps } from '../core/e1rm';
 import { round2 } from '../core/stats';
@@ -94,7 +94,8 @@ export function buildLiftDossier(params: DossierParams): LiftDossier {
   } = params;
   const cat = getExerciseById(exerciseId, customExercises);
   const id = cat?.id ?? exerciseId;
-  const bodyweightKg = params.bodyweightKg ?? resolveBodyweightKgAt(weights, nowDateKey);
+  const resolveBw = createBodyweightResolver(weights);
+  const bodyweightKg = params.bodyweightKg ?? resolveBw(nowDateKey);
 
   const sessions: SessionBest[] = [];
   const actualByReps = new Map<RepMaxReps, { weightKg: number; reps: number; dateKey: string }>();
@@ -109,9 +110,20 @@ export function buildLiftDossier(params: DossierParams): LiftDossier {
     return found;
   };
 
-  for (const w of [...workouts].sort((a, b) => a.dateKey.localeCompare(b.dateKey))) {
+  let isOrdered = true;
+  for (let i = 1; i < workouts.length; i++) {
+    if (workouts[i - 1]!.dateKey.localeCompare(workouts[i]!.dateKey) > 0) {
+      isOrdered = false;
+      break;
+    }
+  }
+  const orderedWorkouts = isOrdered
+    ? workouts
+    : [...workouts].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+  for (const w of orderedWorkouts) {
     let best: SessionBest | null = null;
-    const workoutBw = weights ? resolveBodyweightKgAt(weights, w.dateKey) : bodyweightKg;
+    const workoutBw = weights ? resolveBw(w.dateKey) : bodyweightKg;
     for (const ex of w.exercises) {
       const def = lookupEx(ex);
       if ((def?.id ?? ex.exerciseId) !== id) continue;

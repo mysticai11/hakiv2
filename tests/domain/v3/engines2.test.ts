@@ -108,7 +108,7 @@ describe('progression strategies', () => {
 
 describe('programs + mesocycle', () => {
   it('library templates build valid programs with real catalog ids', () => {
-    expect(PROGRAM_TEMPLATES.map((t) => t.id)).toEqual(['five_by_five', 'greyskull_lp', 'gzclp', 'phul', 'ppl_6', 'upper_lower_4', 'full_body_3']);
+    expect(PROGRAM_TEMPLATES.map((t) => t.id)).toEqual(['five_by_five', 'greyskull_lp', 'gzclp', 'phul', 'prime_hypertrophy_5', 'ppl_6', 'upper_lower_4', 'full_body_3']);
     for (const t of PROGRAM_TEMPLATES) {
       const p = createProgramFromTemplate(t.id, '2026-12-07')!;
       expect(p.days.length).toBeGreaterThan(0);

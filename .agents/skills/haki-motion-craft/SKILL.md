@@ -45,9 +45,16 @@ description: >-
 
 ## 6. Poster Export Pipeline (`PosterStudioScreen`)
 
-- Render off-screen/scaled posters cleanly inside a Skia `<Canvas ref={canvasRef}>` (with crisp RN/SVG fallback on Web/Jest), call `canvasRef.current?.makeImageSnapshot()` -> `image.encodeToBase64()`, write `poster.png` to `FileSystem.cacheDirectory` (`expo-file-system`), and hand off via `expo-sharing` (`shareAsync`) or `expo-media-library` (`saveToLibraryAsync`) with explicit graceful fallback on Web.
+- Render off-screen/scaled posters cleanly inside a Skia `<Canvas ref={canvasRef}>` (complete high-DPI composition including background/photo/scrim, typography, stats, plates, exercise/recap data, carved figure, and nearest-neighbor `ArchivalPixelSeal`, with crisp RN/SVG fallback on Web/Jest), call `canvasRef.current?.makeImageSnapshot()` -> `image.encodeToBase64()`, write `poster.png` to `FileSystem.cacheDirectory` (`expo-file-system`), and hand off via `expo-sharing` (`shareAsync`) or `expo-media-library` (`saveToLibraryAsync`) with explicit graceful fallback on Web.
 
-## 7. ESLint Token & Verification Discipline
+## 7. Cross-Screen Micro-Motion & Calibration Choreography
+
+Every pushed studio screen (`SplitSimulator`, `MesocyclePlanner`, `WorkoutDetail`, `ExerciseLibrary`, `LiftDossier`, `BodyTrend`, `IronPassport`, `PosterStudio`, `SettingsVault`) must use the same critically-damped `Reanimated 4` craft as `Train` and `ActiveWorkout`:
+- **Staggered Entrance:** Major vertical cards/sections enter with `FadeInDown` calibrated to `MOTION.durationMs.enter` (disabled under `useReducedMotion()`).
+- **Structural Reflow:** Dynamic lists (split lifts, workout sets, weigh-ins, tape logs, blocks) apply `LinearTransition.springify().damping(22).stiffness(280)` (`zeta >= 0.90`) so additions/reorders/removals glide smoothly.
+- **Plan Calibration Approval (`~1.8 s`):** Three sequential telemetry checkpoints (`Analyzing weekly volume balance` -> `Checking recovery spacing` -> `Locking progression targets`) drive a spring ring + Tier-3 `<Atlas>` Sakuga lock + `haptics.confirm()` (instant under `useReducedMotion()`).
+
+## 8. ESLint Token & Verification Discipline
 
 - Never write hex colors, `rgba(...)`, physical `marginLeft`/`Right`, `.toFixed()`, inline `kg`/`lb`, `runOnJS`, or raw numeric animation `duration` literals outside `src/theme/` and `src/domain/formatters/`. Register every animation timing in `MOTION.durationMs` and keep every `MOTION.springs` entry critically damped (`zeta >= 0.90`).
 - Verify every brick with `npm.cmd run verify` AND `npm.cmd run build` (cleaning `dist/` after check).

@@ -268,6 +268,7 @@ export function getScheduledProgramDay(
 export type SplitPresetId =
   | 'fullbody_3d'
   | 'upper_lower_4d'
+  | 'prime_hypertrophy_5d'
   | 'ppl_6d'
   | 'phul_4d'
   | 'linear_5x5_3d'
@@ -480,6 +481,65 @@ const LINEAR_5X5_DAYS: readonly ProgramDay[] = [
   },
 ];
 
+const PRIME_HYPERTROPHY_5D_DAYS: readonly ProgramDay[] = [
+  {
+    id: 'CB1',
+    title: 'Chest & Back A',
+    lifts: [
+      { exerciseId: 'incline_bench', sets: 2, repMin: 6, repMax: 10, restSec: 150, targetRir: 2 },
+      { exerciseId: 'machine_row', sets: 2, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'machine_chest_press', sets: 2, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'lat_pulldown', sets: 2, repMin: 8, repMax: 12, restSec: 90, targetRir: 1 },
+      { exerciseId: 'pec_deck', sets: 2, repMin: 10, repMax: 15, restSec: 75, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'LS1',
+    title: 'Legs & Shoulders A',
+    lifts: [
+      { exerciseId: 'leg_press', sets: 2, repMin: 8, repMax: 12, restSec: 150, targetRir: 2 },
+      { exerciseId: 'rdl', sets: 2, repMin: 8, repMax: 12, restSec: 150, targetRir: 2 },
+      { exerciseId: 'leg_extension', sets: 2, repMin: 10, repMax: 15, restSec: 90, targetRir: 1 },
+      { exerciseId: 'leg_curl', sets: 2, repMin: 10, repMax: 15, restSec: 90, targetRir: 1 },
+      { exerciseId: 'shoulder_press_machine', sets: 2, repMin: 6, repMax: 10, restSec: 120, targetRir: 2 },
+      { exerciseId: 'lateral_raise_machine', sets: 3, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'CB2',
+    title: 'Chest & Back B',
+    lifts: [
+      { exerciseId: 'bench', sets: 2, repMin: 6, repMax: 10, restSec: 150, targetRir: 2 },
+      { exerciseId: 'cable_row', sets: 2, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'incline_db_press', sets: 2, repMin: 8, repMax: 12, restSec: 120, targetRir: 2 },
+      { exerciseId: 'close_grip_lat_pulldown', sets: 2, repMin: 8, repMax: 12, restSec: 90, targetRir: 1 },
+      { exerciseId: 'pec_deck', sets: 2, repMin: 10, repMax: 15, restSec: 75, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'ARMS',
+    title: 'Arms',
+    lifts: [
+      { exerciseId: 'ez_bar_curl', sets: 2, repMin: 8, repMax: 12, restSec: 90, targetRir: 1 },
+      { exerciseId: 'overhead_triceps_ext', sets: 2, repMin: 10, repMax: 15, restSec: 90, targetRir: 1 },
+      { exerciseId: 'hammer_curl', sets: 2, repMin: 8, repMax: 12, restSec: 90, targetRir: 1 },
+      { exerciseId: 'triceps_pushdown', sets: 2, repMin: 10, repMax: 15, restSec: 90, targetRir: 1 },
+      { exerciseId: 'incline_db_curl', sets: 2, repMin: 8, repMax: 12, restSec: 75, targetRir: 1 },
+    ],
+  },
+  {
+    id: 'LS2',
+    title: 'Legs & Shoulders B',
+    lifts: [
+      { exerciseId: 'leg_curl', sets: 2, repMin: 10, repMax: 15, restSec: 90, targetRir: 1 },
+      { exerciseId: 'leg_extension', sets: 2, repMin: 10, repMax: 15, restSec: 90, targetRir: 1 },
+      { exerciseId: 'hack_squat', sets: 2, repMin: 8, repMax: 12, restSec: 150, targetRir: 2 },
+      { exerciseId: 'shoulder_press_machine', sets: 2, repMin: 6, repMax: 10, restSec: 120, targetRir: 2 },
+      { exerciseId: 'lateral_raise_db', sets: 3, repMin: 12, repMax: 15, restSec: 60, targetRir: 1 },
+    ],
+  },
+];
+
 const CUSTOM_STARTER_DAYS: readonly ProgramDay[] = [
   {
     id: 'DAY1',
@@ -532,6 +592,26 @@ export const SPLIT_PRESETS: readonly SplitPresetSpec[] = [
       '6': { rest: true },
     },
     days: UPPER_LOWER_4D_DAYS,
+  },
+  {
+    id: 'prime_hypertrophy_5d',
+    programId: 'prime-hypertrophy-5day-v1',
+    name: '5-Day Prime Hypertrophy',
+    shortLabel: 'Prime 5d',
+    frequencyLabel: '5 days / wk',
+    tagline: 'Chest & Back, Legs & Delts, and dedicated Arms with Wednesday & Sunday rest.',
+    equipmentTags: ['Machines', 'Barbell', 'Dumbbells'],
+    cadenceMask: [true, true, false, true, true, true, false],
+    weekSchedule: {
+      '0': { rest: true },
+      '1': { dayId: 'CB1' },
+      '2': { dayId: 'LS1' },
+      '3': { rest: true },
+      '4': { dayId: 'CB2' },
+      '5': { dayId: 'ARMS' },
+      '6': { dayId: 'LS2' },
+    },
+    days: PRIME_HYPERTROPHY_5D_DAYS,
   },
   {
     id: 'ppl_6d',

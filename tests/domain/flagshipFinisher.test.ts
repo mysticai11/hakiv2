@@ -49,8 +49,8 @@ function makeExercise(
 }
 
 describe('Multi-Split Preset Catalog & Full Split Studio CRUD', () => {
-  it('verifies all 6 split presets reference valid catalog exercises and valid schedules', () => {
-    expect(SPLIT_PRESETS).toHaveLength(6);
+  it('verifies all 7 split presets reference valid catalog exercises and valid schedules', () => {
+    expect(SPLIT_PRESETS).toHaveLength(7);
 
     for (const preset of SPLIT_PRESETS) {
       const program = createProgramFromPreset(preset.id, '2026-04-01');

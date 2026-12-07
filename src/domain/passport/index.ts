@@ -8,7 +8,7 @@
  */
 
 import { isWorkingSet } from '../analytics';
-import { resolveBodyweightKgAt } from '../core/bodyweight';
+import { createBodyweightResolver } from '../core/bodyweight';
 import { computeEffortE1RM } from '../core/e1rm';
 import { round2 } from '../core/stats';
 import { getExerciseById } from '../exercises/catalog';
@@ -99,21 +99,32 @@ export function computePassport(params: {
     return def;
   };
 
+  const resolveBw = createBodyweightResolver(weights);
+  const passportSet = new Set<string>(PASSPORT_LIFTS);
+
   for (const w of sorted) {
     days.add(w.dateKey);
     minutes += w.durationMinutes || 0;
-    const bw = resolveBodyweightKgAt(weights, w.dateKey) ?? fallbackBodyweightKg;
-    const workoutCtx = { customExercises, weights, fallbackBodyweightKg, dateKey: w.dateKey, resolvedBodyweightKg: bw };
+    const bw = resolveBw(w.dateKey) ?? fallbackBodyweightKg;
+    const workoutCtx = {
+      customExercises,
+      weights,
+      fallbackBodyweightKg,
+      dateKey: w.dateKey,
+      resolvedBodyweightKg: bw,
+      resolvedDefsCache: catalogCache,
+    };
     tonnage += getWorkoutTonnageWithModes(w, workoutCtx);
     for (const ex of w.exercises) {
       const def = resolveExDef(ex);
       const id = def?.id ?? ex.exerciseId;
       const exCtx = { ...workoutCtx, resolvedExerciseDef: def };
+      const isTrackedLift = passportSet.has(id);
       for (const s of ex.sets) {
         if (!isWorkingSet(s)) continue;
         sets += 1;
         reps += s.reps ?? 0;
-        if (!(PASSPORT_LIFTS as readonly string[]).includes(id)) continue;
+        if (!isTrackedLift) continue;
         const lift = id as PassportLiftId;
         const load = getSetEffectiveLoad(s, ex, exCtx).comparableKg;
         if (load <= 0 || !s.reps || s.reps < 1) continue;

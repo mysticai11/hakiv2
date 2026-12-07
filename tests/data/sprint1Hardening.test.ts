@@ -458,6 +458,7 @@ describe('Sprint 1 — Persistence, Migration, Transaction & Crypto Hardening', 
       csv_saved_mappings: { 'Bench Press': 'bench' },
       athlete_sex: 'unspecified',
       notes_date_order: 'dmy',
+      excluded_muscles: ['calves'],
     };
 
     for (const [k, v] of Object.entries(expectedSettings)) {

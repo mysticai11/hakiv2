@@ -661,6 +661,70 @@ export function computePeriodAnalytics(
   };
 }
 
+export interface PeriodDailyActivityBar {
+  readonly dateKey: string;
+  readonly workingSets: number;
+  readonly volumeKg: number;
+  readonly isActive: boolean;
+}
+
+export interface PeriodConsistencyReport {
+  readonly windowDays: number;
+  readonly activeDays: number;
+  readonly expectedActiveDays: number;
+  readonly consistencyPct: number;
+  readonly dailyBars: readonly PeriodDailyActivityBar[];
+}
+
+/**
+ * Computes window consistency % (active days vs expected target sessions) and exact per-day
+ * activity bars anchored strictly to `anchorDateKey` (`7D / 30D / 90D`).
+ */
+export function computePeriodConsistencyAndDailyBars(
+  workouts: readonly WorkoutRecord[],
+  windowDays: number,
+  anchorDateKey: string,
+  targetDaysPerWeek = 3
+): PeriodConsistencyReport {
+  const safeDays = Math.max(1, Math.floor(windowDays));
+  const safeTarget = Math.max(1, Math.min(7, targetDaysPerWeek || 3));
+  const startKey = addDaysToDateKey(anchorDateKey, -(safeDays - 1));
+
+  const dayMap = new Map<string, { workingSets: number; volumeKg: number }>();
+  for (const w of workouts) {
+    if (!hasCompletedWorkingSets(w) || w.dateKey < startKey || w.dateKey > anchorDateKey) continue;
+    const prev = dayMap.get(w.dateKey) ?? { workingSets: 0, volumeKg: 0 };
+    dayMap.set(w.dateKey, {
+      workingSets: prev.workingSets + getWorkingSetsCount(w),
+      volumeKg: prev.volumeKg + computeWorkoutVolumeKgRaw(w),
+    });
+  }
+
+  const dailyBars: PeriodDailyActivityBar[] = [];
+  for (let i = 0; i < safeDays; i++) {
+    const dateKey = addDaysToDateKey(startKey, i);
+    const agg = dayMap.get(dateKey);
+    dailyBars.push({
+      dateKey,
+      workingSets: agg?.workingSets ?? 0,
+      volumeKg: agg ? Math.round(agg.volumeKg * 100) / 100 : 0,
+      isActive: Boolean(agg && agg.workingSets > 0),
+    });
+  }
+
+  const activeDays = dayMap.size;
+  const expectedActiveDays = Math.max(1, Math.round((safeDays / 7) * safeTarget));
+  const consistencyPct = Math.min(100, Math.round((activeDays / expectedActiveDays) * 100));
+
+  return {
+    windowDays: safeDays,
+    activeDays,
+    expectedActiveDays,
+    consistencyPct,
+    dailyBars,
+  };
+}
+
 export interface SmoothedWeightPoint {
   readonly dateKey: string;
   readonly rawKg: number;

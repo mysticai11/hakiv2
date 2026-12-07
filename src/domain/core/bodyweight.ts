@@ -21,3 +21,37 @@ export function resolveBodyweightKgAt(
   }
   return (before ?? after)?.weightKg ?? null;
 }
+
+/**
+ * Pre-indexed O(log W) resolver for hot multi-thousand-workout loops (`buildLiftDossier`, `computePassport`).
+ */
+export function createBodyweightResolver(
+  weights: readonly WeightEntry[] | null | undefined
+): (dateKey: string) => number | null {
+  if (!weights || weights.length === 0) return () => null;
+  const valid = weights
+    .filter((w) => Number.isFinite(w.weightKg) && w.weightKg > 0 && Boolean(w.dateKey))
+    .slice()
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  if (valid.length === 0) return () => null;
+  if (valid.length === 1) {
+    const only = valid[0]!.weightKg;
+    return () => only;
+  }
+
+  return (dateKey: string) => {
+    let lo = 0;
+    let hi = valid.length - 1;
+    let bestBefore = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (valid[mid]!.dateKey <= dateKey) {
+        bestBefore = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return bestBefore >= 0 ? valid[bestBefore]!.weightKg : valid[0]!.weightKg;
+  };
+}
