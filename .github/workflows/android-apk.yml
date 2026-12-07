@@ -97,10 +97,13 @@ jobs:
       - name: Free runner disk space and configure swap
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
-          sudo dd if=/dev/zero of=/swapfile bs=1M count=6144 status=none
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          SWAP_BYTES="$(free -b | awk '/^Swap:/ {print $2}')"
+          if [ "${SWAP_BYTES:-0}" -lt 5368709120 ]; then
+            sudo dd if=/dev/zero of=/haki-ci-swapfile bs=1M count=4096 status=none
+            sudo chmod 600 /haki-ci-swapfile
+            sudo mkswap /haki-ci-swapfile
+            sudo swapon /haki-ci-swapfile
+          fi
 
       - name: Cap Android CMake Ninja parallelism (-j2)
         run: |
