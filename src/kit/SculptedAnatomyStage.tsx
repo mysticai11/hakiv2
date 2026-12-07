@@ -94,7 +94,7 @@ export function SculptedAnatomyStage({
   focusRestSummary,
   onInspectMuscle,
 }: SculptedAnatomyStageProps): React.JSX.Element {
-  const { mode, palette, fonts, typeScale, radii, spacing, targets, motion } = useTheme();
+  const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = useReducedMotion();
   const [stageSize, setStageSize] = useState({ width: 320, height: 380 });
   const [segWidth, setSegWidth] = useState(124);
@@ -103,8 +103,8 @@ export function SculptedAnatomyStage({
   const pulse = useSharedValue(0);
 
   useEffect(() => {
-    sideProgress.value = withSpring(side === 'front' ? 0 : 1, motion.springs.tactile);
-  }, [side, sideProgress, motion.springs.tactile]);
+    sideProgress.value = withSpring(side === 'front' ? 0 : 1, motion.springs.switch);
+  }, [side, sideProgress, motion.springs.switch]);
 
   useEffect(() => {
     if (reducedMotion) {
@@ -114,18 +114,18 @@ export function SculptedAnatomyStage({
     pulse.value = withRepeat(
       withSequence(
         withTiming(1, {
-          duration: motion.durationMs.wipe * 3,
-          easing: Easing.out(Easing.quad),
+          duration: motion.durationMs.breath,
+          easing: Easing.inOut(Easing.sin),
         }),
         withTiming(0, {
-          duration: motion.durationMs.wipe * 3,
-          easing: Easing.in(Easing.quad),
+          duration: motion.durationMs.breath,
+          easing: Easing.inOut(Easing.sin),
         })
       ),
       -1,
       false
     );
-  }, [reducedMotion, pulse, motion.durationMs.wipe]);
+  }, [reducedMotion, pulse, motion.durationMs.breath]);
 
   const sideRegions = useMemo(
     () => (side === 'front' ? FRONT_ANATOMY_REGIONS : BACK_ANATOMY_REGIONS),
@@ -188,8 +188,8 @@ export function SculptedAnatomyStage({
   }));
 
   const haloStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 0 : 0.72 * (1 - pulse.value * 0.75),
-    transform: [{ scale: 1 + pulse.value * 1.15 }],
+    opacity: reducedMotion ? 0 : 0.42 * (1 - pulse.value * 0.55),
+    transform: [{ scale: 1 + pulse.value * 0.28 }],
   }));
 
   return (
@@ -228,6 +228,7 @@ export function SculptedAnatomyStage({
             pointerEvents="none"
             style={[
               styles.segmentThumb,
+              elevation.surface,
               segSliderStyle,
               {
                 backgroundColor: palette.surface,

@@ -8,15 +8,15 @@ import {
   type GestureResponderEvent,
 } from 'react-native';
 import Animated, {
-  FadeInDown,
+  Easing,
+  FadeIn,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withSequence,
   withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { EXERCISE_CATALOG } from '../../src/domain/exercises/catalog';
 import type { WeightUnit, WorkoutExercise } from '../../src/domain/types';
 import { findNextAutoAdvanceTarget } from '../../src/domain/workout/loggerTransitions';
@@ -24,7 +24,9 @@ import type { AnatomyRegionSpec, AnatomySide } from '../../src/graphics/anatomy/
 import { isSkiaGpuAvailable } from '../../src/graphics/skiaGuard';
 import {
   BrandMark,
+  EarnedVfxBurst,
   EditorialSurface,
+  EditorialToggleRow,
   EffortlessLoggerStage,
   MuscleDiveSheet,
   SculptedAnatomyStage,
@@ -103,8 +105,18 @@ export interface PrototypeGalleryProps {
  * and cross-APK Android haptics validation.
  */
 export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.JSX.Element {
-  const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, toggleThemeWithWipe } =
-    useTheme();
+  const {
+    mode,
+    palette,
+    fonts,
+    typeScale,
+    radii,
+    spacing,
+    targets,
+    motion,
+    elevation,
+    toggleThemeWithWipe,
+  } = useTheme();
   const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
 
@@ -120,10 +132,12 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
   const [restRemainingSec, setRestRemainingSec] = useState(102);
   const [restTotalSec, setRestTotalSec] = useState(120);
   const [undoSnapshot, setUndoSnapshot] = useState<UndoSnapshot | null>(null);
+  const [autoRestEnabled, setAutoRestEnabled] = useState(true);
+  const [chimeEnabled, setChimeEnabled] = useState(true);
+  const [labVfxCount, setLabVfxCount] = useState(0);
   const [lastHapticLabel, setLastHapticLabel] = useState<string>('Tap any cue to feel response');
 
   const tabIndexValue = useSharedValue(0);
-  const labSpringScale = useSharedValue(1);
 
   useEffect(() => {
     const idx = TAB_ORDER.indexOf(activeTab);
@@ -131,8 +145,8 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
       tabIndexValue.value = idx;
       return;
     }
-    tabIndexValue.value = withSpring(idx, motion.springs.tactile);
-  }, [activeTab, reducedMotion, tabIndexValue, motion.springs.tactile]);
+    tabIndexValue.value = withSpring(idx, motion.springs.switch);
+  }, [activeTab, reducedMotion, tabIndexValue, motion.springs.switch]);
 
   useEffect(() => {
     if (restRemainingSec <= 0) return undefined;
@@ -152,10 +166,6 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
         translateX: tabIndexValue.value * tabWidth + (tabWidth - indicatorWidth) * 0.5,
       },
     ],
-  }));
-
-  const labSpringStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: labSpringScale.value }],
   }));
 
   const diveExercises = useMemo(() => {
@@ -234,8 +244,12 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
       setActiveExerciseIndex(transition.exerciseIndex);
       setActiveSetIndex(transition.setIndex);
     }
-    setRestTotalSec(currentEx.defaultRestSec);
-    setRestRemainingSec(currentEx.defaultRestSec);
+    if (autoRestEnabled) {
+      setRestTotalSec(currentEx.defaultRestSec);
+      setRestRemainingSec(currentEx.defaultRestSec);
+    } else {
+      setRestRemainingSec(0);
+    }
   };
 
   const handleAddSet = (exIdx: number) => {
@@ -261,14 +275,11 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
     );
   };
 
-  const triggerLabFeedback = (label: string, fn: () => void) => {
+  const triggerLabFeedback = (label: string, fn: () => void, emitVfx = false) => {
     fn();
     setLastHapticLabel(`Fired: ${label}`);
-    if (!reducedMotion) {
-      labSpringScale.value = withSequence(
-        withSpring(1.06, motion.springs.tactile),
-        withSpring(1, motion.springs.settle)
-      );
+    if (emitVfx) {
+      setLabVfxCount((prev) => prev + 1);
     }
   };
 
@@ -345,7 +356,7 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
           </Pressable>
         </View>
 
-        {/* Active Gallery Workspace with Reanimated Shared-Axis Entrance */}
+        {/* Active Gallery Workspace with Calm Critically-Damped Reveal */}
         <View style={styles.workspace}>
           {activeTab === 'train' ? (
             <Animated.View
@@ -353,7 +364,7 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
               entering={
                 reducedMotion
                   ? undefined
-                  : FadeInDown.duration(motion.durationMs.normal).springify().damping(24)
+                  : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
               }
               style={styles.trainRoot}
             >
@@ -450,7 +461,7 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
               entering={
                 reducedMotion
                   ? undefined
-                  : FadeInDown.duration(motion.durationMs.normal).springify().damping(24)
+                  : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
               }
               style={styles.trainRoot}
             >
@@ -500,15 +511,16 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
               entering={
                 reducedMotion
                   ? undefined
-                  : FadeInDown.duration(motion.durationMs.normal).springify().damping(24)
+                  : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
               }
               style={styles.trainRoot}
             >
               <ScrollView
+                showsVerticalScrollIndicator={false}
                 contentContainerStyle={{
                   paddingHorizontal: spacing.xl,
-                  paddingVertical: spacing.md,
-                  gap: spacing.md,
+                  paddingVertical: spacing.lg,
+                  gap: spacing.lg,
                 }}
               >
                 <View>
@@ -543,41 +555,56 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                   </Text>
                 </View>
 
-                <Animated.View
+                <View
                   style={[
                     styles.labCard,
-                    labSpringStyle,
+                    elevation.surface,
                     {
                       backgroundColor: palette.surface,
                       borderColor: palette.hairline,
+                      borderTopColor: palette.specularRim,
                       borderRadius: radii.lg,
-                      padding: spacing.md,
-                      gap: spacing.sm,
+                      padding: spacing.lg,
+                      gap: spacing.md,
                     },
                   ]}
                 >
-                  <View style={styles.labCardHead}>
-                    <Text
-                      style={{
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.sansSemiBold,
-                        fontSize: typeScale.rowTitle.fontSize,
-                      }}
-                    >
-                      Tactile Feedback &amp; Spring
-                    </Text>
-                    <Text
-                      style={{
-                        color: palette.accent,
-                        fontFamily: fonts.monoMedium,
-                        fontSize: typeScale.monoMicro.fontSize,
-                      }}
-                    >
-                      {lastHapticLabel}
-                    </Text>
+                  <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+                    <Defs>
+                      <LinearGradient id="labCardTactileGrad" x1="0" y1="0" x2="0" y2="1">
+                        <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.9" />
+                        <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="1" />
+                      </LinearGradient>
+                    </Defs>
+                    <Rect width="100%" height="100%" rx={radii.lg} fill="url(#labCardTactileGrad)" />
+                  </Svg>
+                  <View style={styles.labCardHeadRow}>
+                    <View style={styles.labCardHead}>
+                      <Text
+                        style={{
+                          color: palette.inkPrimary,
+                          fontFamily: fonts.sansSemiBold,
+                          fontSize: typeScale.rowTitle.fontSize,
+                        }}
+                      >
+                        Tactile Cues &amp; Earned VFX
+                      </Text>
+                      <Text
+                        style={{
+                          color: palette.accent,
+                          fontFamily: fonts.monoMedium,
+                          fontSize: typeScale.monoMicro.fontSize,
+                        }}
+                      >
+                        {lastHapticLabel}
+                      </Text>
+                    </View>
+                    <View style={styles.labVfxSlot}>
+                      <EarnedVfxBurst testID="lab-earned-vfx" triggerCount={labVfxCount} size={44} />
+                    </View>
                   </View>
 
-                  <View style={[styles.hapticGrid, { rowGap: spacing.xs, columnGap: spacing.xs }]}>
+                  <View style={[styles.hapticGrid, { rowGap: spacing.sm, columnGap: spacing.sm }]}>
                     <TactileButton
                       label="Key Tap"
                       variant="secondary"
@@ -597,13 +624,67 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                       onPress={() => triggerLabFeedback('Log Set (24ms)', () => haptics.logSet())}
                     />
                     <TactileButton
-                      label="PR Pulse"
+                      testID="lab-pr-pulse-btn"
+                      label="PR Pulse + FX"
                       variant="secondary"
                       style={styles.hapticTile}
-                      onPress={() => triggerLabFeedback('PR Dual Pulse', () => haptics.prPulse())}
+                      onPress={() =>
+                        triggerLabFeedback('PR Dual Pulse + Spark', () => haptics.prPulse(), true)
+                      }
                     />
                   </View>
-                </Animated.View>
+                </View>
+
+                <View
+                  style={[
+                    styles.labCard,
+                    elevation.surface,
+                    {
+                      backgroundColor: palette.surface,
+                      borderColor: palette.hairline,
+                      borderTopColor: palette.specularRim,
+                      borderRadius: radii.lg,
+                      padding: spacing.lg,
+                      gap: spacing.xs,
+                    },
+                  ]}
+                >
+                  <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+                    <Defs>
+                      <LinearGradient id="labCardSwitchGrad" x1="0" y1="0" x2="0" y2="1">
+                        <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.9" />
+                        <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="1" />
+                      </LinearGradient>
+                    </Defs>
+                    <Rect width="100%" height="100%" rx={radii.lg} fill="url(#labCardSwitchGrad)" />
+                  </Svg>
+                  <EditorialToggleRow
+                    testID="auto-rest-toggle"
+                    title="Auto-start rest timer"
+                    subtitle="Begin cooldown countdown immediately on set completion"
+                    value={autoRestEnabled}
+                    onValueChange={setAutoRestEnabled}
+                    accessibilityLabel="Auto-start rest timer"
+                  />
+                  <View style={[styles.rowDivider, { backgroundColor: palette.hairline }]} />
+                  <EditorialToggleRow
+                    testID="sound-cue-toggle"
+                    title="Rest completion chime"
+                    subtitle="Subtle acoustic bell when cooldown hits zero"
+                    value={chimeEnabled}
+                    onValueChange={setChimeEnabled}
+                    accessibilityLabel="Rest completion chime"
+                  />
+                  <View style={[styles.rowDivider, { backgroundColor: palette.hairline }]} />
+                  <EditorialToggleRow
+                    testID="paper-canvas-toggle"
+                    title="Museum Paper light canvas"
+                    subtitle="Co-flagship daytime archival paper theme"
+                    value={mode === 'light'}
+                    onValueChange={() => toggleThemeWithWipe(200, 320)}
+                    accessibilityLabel="Toggle Museum Paper light canvas"
+                  />
+                </View>
               </ScrollView>
             </Animated.View>
           ) : null}
@@ -770,9 +851,26 @@ const styles = StyleSheet.create({
   },
   labCard: {
     borderWidth: 1,
+    overflow: 'hidden',
+  },
+  labCardHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
   },
   labCardHead: {
+    flex: 1,
     gap: 4,
+  },
+  labVfxSlot: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowDivider: {
+    height: 1,
   },
   hapticGrid: {
     flexDirection: 'row',

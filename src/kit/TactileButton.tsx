@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Animated, {
+  Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -39,7 +40,7 @@ export function TactileButton({
   accessibilityLabel,
   testID,
 }: TactileButtonProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, motion } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = useReducedMotion();
   const scale = useSharedValue(1);
   const pressOpacity = useSharedValue(1);
@@ -51,8 +52,11 @@ export function TactileButton({
 
   const handlePressIn = () => {
     if (disabled || reducedMotion) return;
-    scale.value = withSpring(0.955, motion.springs.tactile);
-    pressOpacity.value = withTiming(0.86, { duration: motion.durationMs.fast });
+    scale.value = withTiming(0.985, {
+      duration: motion.durationMs.press,
+      easing: Easing.out(Easing.cubic),
+    });
+    pressOpacity.value = withTiming(0.9, { duration: motion.durationMs.press });
   };
 
   const handlePressOut = () => {
@@ -88,10 +92,12 @@ export function TactileButton({
       onPress={handlePress}
       style={[
         styles.base,
+        variant === 'primary' ? elevation.cta : elevation.surface,
         animStyle,
         {
           backgroundColor,
           borderColor: variant === 'primary' ? palette.ctaFill : palette.hairline,
+          borderTopColor: variant === 'primary' ? palette.ctaFill : palette.specularRim,
           borderWidth: variant === 'primary' ? 0 : 1,
           borderRadius: variant === 'stepper' ? radii.sm : radii.pill,
           minHeight: variant === 'primary' ? targets.primary : targets.stepper,

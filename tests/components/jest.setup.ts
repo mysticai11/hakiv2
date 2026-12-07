@@ -30,6 +30,7 @@ jest.mock('react-native-reanimated', () => {
     const builder = {
       duration: () => builder,
       delay: () => builder,
+      easing: () => builder,
       springify: () => builder,
       damping: () => builder,
       stiffness: () => builder,
@@ -73,6 +74,8 @@ jest.mock('react-native-reanimated', () => {
     withDelay: <T,>(_delay: number, anim: T) => anim,
     withRepeat: <T,>(anim: T) => anim,
     withSequence: <T,>(...anims: T[]) => anims[anims.length - 1],
+    interpolateColor: (_value: number, _inputRange: readonly number[], outputRange: readonly string[]) =>
+      outputRange[outputRange.length - 1] ?? 'transparent',
     LinearTransition: makeLayoutAnim(),
     FadeIn: makeLayoutAnim(),
     FadeOut: makeLayoutAnim(),
@@ -86,6 +89,7 @@ jest.mock('react-native-reanimated', () => {
     Easing: {
       linear: (v: number) => v,
       ease: (v: number) => v,
+      sin: (v: number) => v,
       quad: (v: number) => v * v,
       cubic: (v: number) => v * v * v,
       bezier: () => (v: number) => v,

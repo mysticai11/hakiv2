@@ -18,6 +18,7 @@ import {
   type RADII,
   type SPACING,
   type ThemeMode,
+  type ThemeTokens,
   type TOUCH_TARGETS,
   type TYPE_SCALE,
 } from './tokens';
@@ -38,6 +39,7 @@ export interface ThemeContextValue {
   readonly radii: typeof RADII;
   readonly targets: typeof TOUCH_TARGETS;
   readonly motion: typeof MOTION;
+  readonly elevation: ThemeTokens['elevation'];
   readonly fontsLoaded: boolean;
   readonly setMode: (next: ThemeMode) => void;
   readonly toggleThemeWithWipe: (originX?: number, originY?: number) => void;

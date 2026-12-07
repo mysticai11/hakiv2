@@ -8,15 +8,15 @@ import {
   View,
 } from 'react-native';
 import Animated, {
+  Easing,
   FadeInRight,
   LinearTransition,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withSequence,
-  withSpring,
+  withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import {
   formatElapsedClock,
   formatLoadNumber,
@@ -27,6 +27,7 @@ import type { WeightUnit, WorkoutExercise } from '../domain/types';
 import { findNextAutoAdvanceTarget } from '../domain/workout/loggerTransitions';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
+import { EarnedVfxBurst } from './EarnedVfxBurst';
 import { TactileButton } from './TactileButton';
 
 export interface LoggerSetDraft {
@@ -106,15 +107,19 @@ export function EffortlessLoggerStage({
   onAddRestSeconds,
   onSkipRest,
 }: EffortlessLoggerStageProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, motion } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = useReducedMotion();
   const repsInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const [editingWeight, setEditingWeight] = useState<string | null>(null);
   const [editingReps, setEditingReps] = useState<string | null>(null);
+  const [earnedBurstCount, setEarnedBurstCount] = useState(0);
 
-  const weightPop = useSharedValue(1);
-  const repsPop = useSharedValue(1);
-  const restRingPulse = useSharedValue(1);
+  const weightMountRef = useRef(true);
+  const repsMountRef = useRef(true);
+  const weightShiftY = useSharedValue(0);
+  const weightOpacity = useSharedValue(1);
+  const repsShiftY = useSharedValue(0);
+  const repsOpacity = useSharedValue(1);
 
   const activeExercise = exercises[activeExerciseIndex] ?? exercises[0];
   const activeSet = activeExercise?.sets[activeSetIndex] ?? activeExercise?.sets[0];
@@ -123,39 +128,49 @@ export function EffortlessLoggerStage({
   const currentReps = activeSet?.reps ?? 0;
 
   useEffect(() => {
+    if (weightMountRef.current) {
+      weightMountRef.current = false;
+      return;
+    }
     if (reducedMotion) return;
-    weightPop.value = withSequence(
-      withSpring(1.12, motion.springs.tactile),
-      withSpring(1, motion.springs.settle)
-    );
-  }, [currentWeightKg, reducedMotion, weightPop, motion.springs.tactile, motion.springs.settle]);
+    weightShiftY.value = 6;
+    weightOpacity.value = 0.35;
+    weightShiftY.value = withTiming(0, {
+      duration: motion.durationMs.digit,
+      easing: Easing.out(Easing.cubic),
+    });
+    weightOpacity.value = withTiming(1, {
+      duration: motion.durationMs.digit,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [currentWeightKg, reducedMotion, weightShiftY, weightOpacity, motion.durationMs.digit]);
 
   useEffect(() => {
+    if (repsMountRef.current) {
+      repsMountRef.current = false;
+      return;
+    }
     if (reducedMotion) return;
-    repsPop.value = withSequence(
-      withSpring(1.12, motion.springs.tactile),
-      withSpring(1, motion.springs.settle)
-    );
-  }, [currentReps, reducedMotion, repsPop, motion.springs.tactile, motion.springs.settle]);
-
-  useEffect(() => {
-    if (reducedMotion || restRemainingSec <= 0) return;
-    restRingPulse.value = withSequence(
-      withSpring(1.06, motion.springs.tactile),
-      withSpring(1, motion.springs.settle)
-    );
-  }, [restRemainingSec, reducedMotion, restRingPulse, motion.springs.tactile, motion.springs.settle]);
+    repsShiftY.value = 6;
+    repsOpacity.value = 0.35;
+    repsShiftY.value = withTiming(0, {
+      duration: motion.durationMs.digit,
+      easing: Easing.out(Easing.cubic),
+    });
+    repsOpacity.value = withTiming(1, {
+      duration: motion.durationMs.digit,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [currentReps, reducedMotion, repsShiftY, repsOpacity, motion.durationMs.digit]);
 
   const weightAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: weightPop.value }],
+    opacity: weightOpacity.value,
+    transform: [{ translateY: weightShiftY.value }],
   }));
 
   const repsAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: repsPop.value }],
-  }));
-
-  const restPillAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: restRingPulse.value }],
+    opacity: repsOpacity.value,
+    transform: [{ translateY: repsShiftY.value }],
   }));
 
   const autoAdvancePreview = useMemo(() => {
@@ -238,11 +253,12 @@ export function EffortlessLoggerStage({
 
   return (
     <View style={styles.root}>
-      {/* LANE 1: Reserved Context + Non-Colliding Inline Rest Timer */}
+      {/* LANE 1: Reserved Context + Non-Colliding Inline Rest Timer + Dedicated VFX Slot */}
       <View
         style={[
           styles.lane1,
           {
+            backgroundColor: palette.blurScrim,
             borderBottomColor: palette.hairline,
             paddingHorizontal: spacing.xl,
             paddingVertical: spacing.sm,
@@ -277,116 +293,128 @@ export function EffortlessLoggerStage({
           </Text>
         </View>
 
-        <Animated.View
-          testID="rest-timer-lane"
-          style={[
-            styles.restPill,
-            restPillAnimStyle,
-            {
-              backgroundColor: palette.surface,
-              borderColor: restActive ? palette.accentBorder : palette.hairlineStrong,
-              borderRadius: radii.pill,
-              minHeight: targets.min - 4,
-              paddingStart: spacing.sm,
-              paddingEnd: spacing.sm,
-              gap: spacing.xs,
-            },
-          ]}
-        >
-          <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-            <Circle
-              cx="8"
-              cy="8"
-              r="6"
-              stroke={palette.hairlineStrong}
-              strokeWidth="1.8"
-            />
-            {restActive ? (
+        <View style={styles.lane1RightCluster}>
+          <EarnedVfxBurst
+            testID="logger-earned-vfx"
+            triggerCount={earnedBurstCount}
+            size={40}
+            style={{ marginEnd: spacing.xxs }}
+          />
+          <View
+            testID="rest-timer-lane"
+            style={[
+              styles.restPill,
+              elevation.surface,
+              {
+                backgroundColor: palette.surface,
+                borderColor: restActive ? palette.accentBorder : palette.hairlineStrong,
+                borderRadius: radii.pill,
+                minHeight: targets.min - 2,
+                paddingStart: spacing.sm,
+                paddingEnd: restActive ? spacing.xs : spacing.sm,
+                gap: spacing.xs,
+              },
+            ]}
+          >
+            <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
               <Circle
                 cx="8"
                 cy="8"
                 r="6"
-                stroke={palette.accent}
+                stroke={palette.hairlineStrong}
                 strokeWidth="1.8"
-                strokeDasharray={`${ringCircumference} ${ringCircumference}`}
-                strokeDashoffset={ringDashOffset}
-                strokeLinecap="round"
-                transform="rotate(-90 8 8)"
               />
-            ) : null}
-          </Svg>
-          <Text
-            testID="rest-timer-readout"
-            style={[
-              styles.tabnum,
-              {
-                color: restActive ? palette.inkPrimary : palette.inkSecondary,
-                fontFamily: fonts.monoMedium,
-                fontSize: typeScale.monoMeta.fontSize,
-              },
-            ]}
-          >
-            {formatElapsedClock(restActive ? restRemainingSec : activeExercise.defaultRestSec)}
-          </Text>
-          {restActive ? (
-            <>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Add 30 seconds rest"
-                hitSlop={6}
-                onPress={() => {
-                  haptics.keyTap();
-                  onAddRestSeconds(30);
-                }}
-                style={[
-                  styles.restActionChip,
-                  {
-                    backgroundColor: palette.surfaceElevated,
-                    borderRadius: radii.pill,
-                    paddingHorizontal: spacing.xs,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: palette.inkPrimary,
-                    fontFamily: fonts.monoMedium,
-                    fontSize: typeScale.monoMicro.fontSize,
+              {restActive ? (
+                <Circle
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  stroke={palette.accent}
+                  strokeWidth="1.8"
+                  strokeDasharray={`${ringCircumference} ${ringCircumference}`}
+                  strokeDashoffset={ringDashOffset}
+                  strokeLinecap="round"
+                  transform="rotate(-90 8 8)"
+                />
+              ) : null}
+            </Svg>
+            <Text
+              testID="rest-timer-readout"
+              style={[
+                styles.tabnum,
+                {
+                  color: restActive ? palette.inkPrimary : palette.inkSecondary,
+                  fontFamily: fonts.monoMedium,
+                  fontSize: typeScale.monoMeta.fontSize,
+                },
+              ]}
+            >
+              {formatElapsedClock(restActive ? restRemainingSec : activeExercise.defaultRestSec)}
+            </Text>
+            {restActive ? (
+              <View style={[styles.restActionsRow, { gap: spacing.xs }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Add 30 seconds rest"
+                  hitSlop={4}
+                  onPress={() => {
+                    haptics.keyTap();
+                    onAddRestSeconds(30);
                   }}
+                  style={[
+                    styles.restActionChip,
+                    {
+                      backgroundColor: palette.surfaceElevated,
+                      borderColor: palette.hairline,
+                      borderWidth: 1,
+                      borderRadius: radii.pill,
+                      paddingHorizontal: spacing.sm,
+                    },
+                  ]}
                 >
-                  +30s
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Skip active rest timer"
-                hitSlop={6}
-                onPress={() => {
-                  haptics.lightTick();
-                  onSkipRest();
-                }}
-                style={[
-                  styles.restActionChip,
-                  {
-                    paddingHorizontal: 2,
-                  },
-                ]}
-              >
-                <Svg width={14} height={14} viewBox="0 0 14 14" fill="none">
-                  <Path
-                    d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5"
-                    stroke={palette.inkSecondary}
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </Svg>
-              </Pressable>
-            </>
-          ) : null}
-        </Animated.View>
+                  <Text
+                    style={{
+                      color: palette.inkPrimary,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    +30s
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Skip active rest timer"
+                  hitSlop={4}
+                  onPress={() => {
+                    haptics.lightTick();
+                    onSkipRest();
+                  }}
+                  style={[
+                    styles.restActionChip,
+                    {
+                      backgroundColor: palette.surfaceSubtle,
+                      borderRadius: radii.pill,
+                      minWidth: 36,
+                    },
+                  ]}
+                >
+                  <Svg width={14} height={14} viewBox="0 0 14 14" fill="none">
+                    <Path
+                      d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5"
+                      stroke={palette.inkSecondary}
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </Svg>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
+        </View>
       </View>
 
-      {/* LANE 2: Calm Focus Stage with Auto-Jump Slide Entrance */}
+      {/* LANE 2: Calm Focus Stage with Crisp Auto-Jump Directional Entrance */}
       <ScrollView
         style={styles.scrollStage}
         contentContainerStyle={{
@@ -402,7 +430,7 @@ export function EffortlessLoggerStage({
           entering={
             reducedMotion
               ? undefined
-              : FadeInRight.duration(motion.durationMs.normal).springify().damping(22)
+              : FadeInRight.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
           }
         >
           <Text
@@ -455,7 +483,7 @@ export function EffortlessLoggerStage({
               return (
                 <Animated.View
                   key={s.id}
-                  layout={reducedMotion ? undefined : LinearTransition.springify()}
+                  layout={reducedMotion ? undefined : LinearTransition.duration(motion.durationMs.fast)}
                 >
                   <Pressable
                     testID={`logger-set-pill-${idx}`}
@@ -538,18 +566,30 @@ export function EffortlessLoggerStage({
             </Pressable>
           </ScrollView>
 
-          {/* Weight Input Slab (48dp Steppers + Animated Digit Pulse + Tap Auto-Jump) */}
+          {/* Weight Input Slab (48dp Steppers + Vertical Odometer Settle + Directional Surface Depth) */}
           <View
             style={[
               styles.inputSlab,
+              elevation.surface,
               {
                 backgroundColor: palette.surface,
                 borderColor: palette.hairline,
+                borderTopColor: palette.specularRim,
                 borderRadius: radii.lg,
                 padding: spacing.sm,
+                gap: spacing.sm,
               },
             ]}
           >
+            <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+              <Defs>
+                <LinearGradient id="weightSlabGrad" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.85" />
+                  <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.95" />
+                </LinearGradient>
+              </Defs>
+              <Rect width="100%" height="100%" rx={radii.lg} fill="url(#weightSlabGrad)" />
+            </Svg>
             <TactileButton
               testID="weight-step-minus"
               label="−"
@@ -615,19 +655,31 @@ export function EffortlessLoggerStage({
             />
           </View>
 
-          {/* Reps Input Slab (48dp Steppers + Animated Digit Pulse) */}
+          {/* Reps Input Slab (48dp Steppers + Vertical Odometer Settle + Directional Surface Depth) */}
           <View
             style={[
               styles.inputSlab,
+              elevation.surface,
               {
                 backgroundColor: palette.surface,
                 borderColor: palette.hairline,
+                borderTopColor: palette.specularRim,
                 borderRadius: radii.lg,
                 padding: spacing.sm,
+                gap: spacing.sm,
                 marginTop: spacing.sm,
               },
             ]}
           >
+            <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+              <Defs>
+                <LinearGradient id="repsSlabGrad" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.85" />
+                  <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.95" />
+                </LinearGradient>
+              </Defs>
+              <Rect width="100%" height="100%" rx={radii.lg} fill="url(#repsSlabGrad)" />
+            </Svg>
             <TactileButton
               testID="reps-step-minus"
               label="−"
@@ -715,8 +767,8 @@ export function EffortlessLoggerStage({
                   backgroundColor: palette.surfaceSubtle,
                   borderColor: palette.hairline,
                   borderRadius: radii.md,
-                  padding: spacing.xxs,
-                  gap: spacing.xxs,
+                  padding: spacing.xs,
+                  gap: spacing.xs,
                   marginTop: spacing.xs,
                 },
               ]}
@@ -799,20 +851,22 @@ export function EffortlessLoggerStage({
         </Animated.View>
       </ScrollView>
 
-      {/* LANE 3: Grounded 1-Tap Matte Log Action + Smooth Undo */}
+      {/* LANE 3: Grounded 1-Tap Matte Log Action + Anti-Accidental-Touch Undo Separation */}
       <View
         style={[
           styles.lane3,
           {
+            backgroundColor: palette.blurScrim,
+            borderTopColor: palette.hairline,
             paddingHorizontal: spacing.xl,
             paddingBottom: spacing.md,
-            paddingTop: spacing.xs,
+            paddingTop: spacing.sm,
           },
         ]}
       >
         <Animated.View
-          layout={reducedMotion ? undefined : LinearTransition.springify()}
-          style={[styles.actionRow, { gap: spacing.xs }]}
+          layout={reducedMotion ? undefined : LinearTransition.duration(motion.durationMs.fast)}
+          style={[styles.actionRow, { gap: spacing.sm }]}
         >
           <TactileButton
             testID="log-active-set-btn"
@@ -821,6 +875,12 @@ export function EffortlessLoggerStage({
             variant="primary"
             style={styles.logPrimaryBtn}
             onPress={() => {
+              const remainingOtherSets = activeExercise.sets.filter(
+                (s, idx) => !s.isCompleted && idx !== activeSetIndex
+              ).length;
+              if (remainingOtherSets === 0) {
+                setEarnedBurstCount((prev) => prev + 1);
+              }
               haptics.logSet();
               onLogActiveSet();
             }}
@@ -860,14 +920,23 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  lane1RightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
   restPill: {
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
     flexShrink: 0,
   },
+  restActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   restActionChip: {
-    minHeight: 30,
+    minHeight: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -894,6 +963,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderWidth: 1,
+    overflow: 'hidden',
   },
   inputCenter: {
     flex: 1,
@@ -931,7 +1001,9 @@ const styles = StyleSheet.create({
   autoJumpTarget: {
     flexShrink: 1,
   },
-  lane3: {},
+  lane3: {
+    borderTopWidth: 1,
+  },
   actionRow: {
     flexDirection: 'row',
     alignItems: 'center',

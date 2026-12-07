@@ -18,12 +18,25 @@ export interface ShaderSurfaceTokens {
   readonly grainAmp: number;
 }
 
+export interface ElevationStyle {
+  readonly shadowColor: string;
+  readonly shadowOffset: { readonly width: number; readonly height: number };
+  readonly shadowOpacity: number;
+  readonly shadowRadius: number;
+  readonly elevation: number;
+}
+
+export type ElevationLevel = 'surface' | 'raised' | 'cta' | 'floating';
+
 export interface EditorialPalette {
   readonly mode: ThemeMode;
   readonly ground: string;
   readonly surface: string;
   readonly surfaceElevated: string;
   readonly surfaceSubtle: string;
+  readonly surfaceGradient: readonly [string, string];
+  readonly elevatedGradient: readonly [string, string];
+  readonly specularRim: string;
   readonly hairline: string;
   readonly hairlineStrong: string;
   readonly inkPrimary: string;
@@ -39,6 +52,10 @@ export interface EditorialPalette {
   readonly danger: string;
   readonly tabBarBg: string;
   readonly scrim: string;
+  readonly blurScrim: string;
+  readonly shadowColor: string;
+  readonly toggleOffTrack: string;
+  readonly toggleThumb: string;
   readonly shader: ShaderSurfaceTokens;
 }
 
@@ -48,6 +65,9 @@ export const DARK_PALETTE: EditorialPalette = {
   surface: '#141414',
   surfaceElevated: '#1F1F1F',
   surfaceSubtle: 'rgba(244, 242, 236, 0.065)',
+  surfaceGradient: ['#191919', '#111111'],
+  elevatedGradient: ['#262626', '#1A1A1A'],
+  specularRim: 'rgba(244, 242, 236, 0.09)',
   hairline: 'rgba(244, 242, 236, 0.14)',
   hairlineStrong: 'rgba(244, 242, 236, 0.26)',
   inkPrimary: '#F4F2EC',
@@ -63,6 +83,10 @@ export const DARK_PALETTE: EditorialPalette = {
   danger: '#F2646D',
   tabBarBg: 'rgba(10, 10, 10, 0.94)',
   scrim: 'rgba(10, 10, 10, 0.74)',
+  blurScrim: 'rgba(18, 18, 18, 0.88)',
+  shadowColor: '#000000',
+  toggleOffTrack: 'rgba(244, 242, 236, 0.16)',
+  toggleThumb: '#F4F2EC',
   shader: {
     baseRgb: [10 / 255, 10 / 255, 10 / 255],
     spotRgb: [224 / 255, 79 / 255, 92 / 255],
@@ -77,6 +101,9 @@ export const LIGHT_PALETTE: EditorialPalette = {
   surface: '#FFFFFF',
   surfaceElevated: '#EBE9E2',
   surfaceSubtle: 'rgba(16, 16, 16, 0.045)',
+  surfaceGradient: ['#FFFFFF', '#F4F3EE'],
+  elevatedGradient: ['#F2F0EA', '#E7E4DC'],
+  specularRim: 'rgba(255, 255, 255, 0.92)',
   hairline: 'rgba(16, 16, 16, 0.11)',
   hairlineStrong: 'rgba(16, 16, 16, 0.22)',
   inkPrimary: '#101010',
@@ -92,6 +119,10 @@ export const LIGHT_PALETTE: EditorialPalette = {
   danger: '#B82937',
   tabBarBg: 'rgba(247, 246, 242, 0.95)',
   scrim: 'rgba(16, 16, 16, 0.42)',
+  blurScrim: 'rgba(255, 255, 255, 0.88)',
+  shadowColor: '#101010',
+  toggleOffTrack: 'rgba(16, 16, 16, 0.15)',
+  toggleThumb: '#FFFFFF',
   shader: {
     baseRgb: [247 / 255, 246 / 255, 242 / 255],
     spotRgb: [255 / 255, 254 / 255, 250 / 255],
@@ -149,21 +180,73 @@ export const TOUCH_TARGETS = {
   min: 44,
   stepper: 48,
   primary: 54,
+  toggleHit: 48,
+  gapMin: 8,
+  gapComfort: 12,
+  edgeClearance: 24,
 } as const;
 
+/**
+ * Critically-damped Reanimated 4 motion system (`zeta >= 0.90`, zero rubber bounce).
+ */
 export const MOTION = {
   durationMs: {
+    press: 100,
     fast: 140,
-    normal: 220,
+    digit: 160,
+    switch: 180,
+    normal: 200,
+    sheet: 260,
     wipe: 340,
-    sheet: 280,
+    vfxFrame: 105,
+    breath: 2400,
   },
   springs: {
-    tactile: { damping: 20, stiffness: 320, mass: 0.8 },
-    sheet: { damping: 26, stiffness: 280, mass: 0.9 },
-    settle: { damping: 24, stiffness: 240, mass: 0.9 },
+    tactile: { damping: 32, stiffness: 380, mass: 0.8 },
+    switch: { damping: 30, stiffness: 340, mass: 0.75 },
+    settle: { damping: 34, stiffness: 300, mass: 0.85 },
+    sheet: { damping: 34, stiffness: 280, mass: 0.9 },
   },
 } as const;
+
+export function getElevationStyle(mode: ThemeMode, level: ElevationLevel): ElevationStyle {
+  const shadowColor = mode === 'dark' ? DARK_PALETTE.shadowColor : LIGHT_PALETTE.shadowColor;
+  const isDark = mode === 'dark';
+  switch (level) {
+    case 'surface':
+      return {
+        shadowColor,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: isDark ? 0.28 : 0.06,
+        shadowRadius: isDark ? 6 : 8,
+        elevation: isDark ? 2 : 2,
+      };
+    case 'raised':
+      return {
+        shadowColor,
+        shadowOffset: { width: 0, height: 5 },
+        shadowOpacity: isDark ? 0.36 : 0.09,
+        shadowRadius: isDark ? 12 : 14,
+        elevation: isDark ? 5 : 4,
+      };
+    case 'cta':
+      return {
+        shadowColor,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: isDark ? 0.32 : 0.14,
+        shadowRadius: isDark ? 10 : 12,
+        elevation: isDark ? 4 : 5,
+      };
+    case 'floating':
+      return {
+        shadowColor,
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: isDark ? 0.44 : 0.12,
+        shadowRadius: 18,
+        elevation: 8,
+      };
+  }
+}
 
 export interface ThemeTokens {
   readonly mode: ThemeMode;
@@ -174,6 +257,7 @@ export interface ThemeTokens {
   readonly radii: typeof RADII;
   readonly targets: typeof TOUCH_TARGETS;
   readonly motion: typeof MOTION;
+  readonly elevation: Readonly<Record<ElevationLevel, ElevationStyle>>;
 }
 
 export function getThemeTokens(mode: ThemeMode): ThemeTokens {
@@ -186,6 +270,12 @@ export function getThemeTokens(mode: ThemeMode): ThemeTokens {
     radii: RADII,
     targets: TOUCH_TARGETS,
     motion: MOTION,
+    elevation: {
+      surface: getElevationStyle(mode, 'surface'),
+      raised: getElevationStyle(mode, 'raised'),
+      cta: getElevationStyle(mode, 'cta'),
+      floating: getElevationStyle(mode, 'floating'),
+    },
   };
 }
 

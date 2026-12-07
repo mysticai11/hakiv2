@@ -3,8 +3,11 @@ import { EDITORIAL_SURFACE_SKSL } from '../../src/theme/shaders';
 import {
   computeContrastRatio,
   DARK_PALETTE,
+  getElevationStyle,
   getThemeTokens,
   LIGHT_PALETTE,
+  MOTION,
+  TOUCH_TARGETS,
 } from '../../src/theme/tokens';
 
 describe('Editorial Theme Tokens & SkSL Shader Laws (Phase 2)', () => {
@@ -43,5 +46,18 @@ describe('Editorial Theme Tokens & SkSL Shader Laws (Phase 2)', () => {
     expect(EDITORIAL_SURFACE_SKSL).toContain('* alpha');
     expect(EDITORIAL_SURFACE_SKSL).toContain('triNoise');
     expect(EDITORIAL_SURFACE_SKSL).toContain('u_grainAmp');
+  });
+
+  it('enforces critically-damped springs (no bounce overshoot), elevation tokens, and >= 8dp target spacing', () => {
+    for (const [name, spring] of Object.entries(MOTION.springs)) {
+      const dampingRatio = spring.damping / (2 * Math.sqrt(spring.stiffness * spring.mass));
+      expect(dampingRatio, `Spring ${name} damping ratio`).toBeGreaterThanOrEqual(0.9);
+    }
+    expect(TOUCH_TARGETS.stepper).toBeGreaterThanOrEqual(48);
+    expect(TOUCH_TARGETS.gapMin).toBeGreaterThanOrEqual(8);
+    expect(getElevationStyle('dark', 'raised').elevation).toBeGreaterThan(
+      getElevationStyle('dark', 'surface').elevation
+    );
+    expect(getElevationStyle('light', 'cta').shadowOffset.height).toBeGreaterThan(0);
   });
 });
