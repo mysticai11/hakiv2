@@ -18,13 +18,19 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { DeferredFeatureScreen } from '../../app/common/DeferredFeatureScreen';
 import { PrototypeGallery } from '../../app/dev/PrototypeGallery';
+import { BodyTrendScreen } from '../../app/history/BodyTrendScreen';
+import { ExerciseLibraryScreen } from '../../app/history/ExerciseLibraryScreen';
 import { HistoryScreen } from '../../app/history/HistoryScreen';
+import { IronPassportScreen } from '../../app/history/IronPassportScreen';
+import { LiftDossierScreen } from '../../app/history/LiftDossierScreen';
 import { PosterStudioScreen } from '../../app/history/PosterStudioScreen';
 import { WorkoutDetailScreen } from '../../app/history/WorkoutDetailScreen';
 import { OnboardingScreen } from '../../app/onboarding/OnboardingScreen';
+import { MesocyclePlannerScreen } from '../../app/programs/MesocyclePlannerScreen';
 import { ProgramsScreen } from '../../app/programs/ProgramsScreen';
+import { SplitSimulatorScreen } from '../../app/programs/SplitSimulatorScreen';
+import { SettingsVaultScreen } from '../../app/settings/SettingsVaultScreen';
 import { TrainScreen } from '../../app/train/TrainScreen';
 import { ActiveWorkoutScreen } from '../../app/workout/ActiveWorkoutScreen';
 import { formatElapsedClock } from '../domain/formatters';
@@ -433,44 +439,26 @@ export function AppNavigator(): React.JSX.Element {
         </RootStack.Screen>
 
         <RootStack.Screen name="SplitSimulator">
-          {({ navigation }) => (
-            <DeferredFeatureScreen
-              title="Split Balance"
-              backLabel="Programs"
-              summary="12-muscle weekly balance radar & sets simulator arrives in the next build step."
-              onBack={() => navigation.goBack()}
-            />
-          )}
+          {({ navigation }) => <SplitSimulatorScreen onBack={() => navigation.goBack()} />}
         </RootStack.Screen>
 
         <RootStack.Screen name="MesocyclePlanner">
-          {({ navigation }) => (
-            <DeferredFeatureScreen
-              title="Training Blocks"
-              backLabel="Programs"
-              summary="Multi-week training blocks & deload scheduling arrive in the next build step."
-              onBack={() => navigation.goBack()}
-            />
-          )}
+          {({ navigation }) => <MesocyclePlannerScreen onBack={() => navigation.goBack()} />}
         </RootStack.Screen>
 
         <RootStack.Screen name="ExerciseLibrary">
           {({ navigation }) => (
-            <DeferredFeatureScreen
-              title="Exercises & Progress"
-              backLabel="Programs"
-              summary="Searchable 82-lift catalog with individual strength curves arrives in the next build step."
+            <ExerciseLibraryScreen
               onBack={() => navigation.goBack()}
+              onOpenLiftDossier={(exerciseId) => navigation.navigate('LiftDossier', { exerciseId })}
             />
           )}
         </RootStack.Screen>
 
         <RootStack.Screen name="LiftDossier">
-          {({ navigation }) => (
-            <DeferredFeatureScreen
-              title="Exercise Progress"
-              backLabel="Exercises"
-              summary="Annotated 1-rep max curve, rep predictions, and strength comparisons arrive in Brick 3."
+          {({ navigation, route }) => (
+            <LiftDossierScreen
+              exerciseId={route.params.exerciseId}
               onBack={() => navigation.goBack()}
             />
           )}
@@ -492,25 +480,11 @@ export function AppNavigator(): React.JSX.Element {
         </RootStack.Screen>
 
         <RootStack.Screen name="BodyTrend">
-          {({ navigation }) => (
-            <DeferredFeatureScreen
-              title="Weight Trend"
-              backLabel="History"
-              summary="Smoothed bodyweight trend, expected goal window, and measurements arrive in Brick 3."
-              onBack={() => navigation.goBack()}
-            />
-          )}
+          {({ navigation }) => <BodyTrendScreen onBack={() => navigation.goBack()} />}
         </RootStack.Screen>
 
         <RootStack.Screen name="IronPassport">
-          {({ navigation }) => (
-            <DeferredFeatureScreen
-              title="Strength Record"
-              backLabel="History"
-              summary="Factual plate milestones, 1,000 lb / 500 kg club progress, and completed blocks arrive in Brick 3."
-              onBack={() => navigation.goBack()}
-            />
-          )}
+          {({ navigation }) => <IronPassportScreen onBack={() => navigation.goBack()} />}
         </RootStack.Screen>
 
         <RootStack.Screen name="PosterStudio">
@@ -527,11 +501,9 @@ export function AppNavigator(): React.JSX.Element {
 
         <RootStack.Screen name="SettingsVault">
           {({ navigation }) => (
-            <DeferredFeatureScreen
-              title="Preferences & Backup"
-              backLabel="Back"
-              summary="Units, bar/plates, CSV transfer, and encrypted .haki vault backups arrive in Brick 3."
+            <SettingsVaultScreen
               onBack={() => navigation.goBack()}
+              onOpenDevGallery={() => navigation.navigate('DevGallery')}
             />
           )}
         </RootStack.Screen>
