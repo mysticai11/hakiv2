@@ -24,6 +24,10 @@ import { isSkiaGpuAvailable } from '../graphics/skiaGuard';
 import { triggerWorkletHaptic } from '../native/haptics';
 import { useTheme } from '../theme';
 
+interface SkiaSvgPath {
+  readonly isInterpolatable?: (other: SkiaSvgPath) => boolean;
+}
+
 interface SkiaChartModule {
   readonly Canvas: React.ComponentType<{
     style?: ViewStyle;
@@ -55,10 +59,10 @@ interface SkiaChartModule {
   }>;
   readonly Skia: {
     readonly Path: {
-      readonly MakeFromSVGString: (d: string) => unknown;
+      readonly MakeFromSVGString: (d: string) => SkiaSvgPath | null;
     };
   };
-  readonly interpolatePaths: (value: number, input: number[], output: unknown[]) => unknown;
+  readonly interpolatePaths: (value: number, input: number[], output: readonly SkiaSvgPath[]) => unknown;
 }
 
 let cachedSkiaCharts: SkiaChartModule | null | undefined;
@@ -567,6 +571,12 @@ function SkiaRadarMorphLayer({
 
   const morphedPath = useDerivedValue(() => {
     if (!prevSkPath || !nextSkPath) return nextSkPath;
+    if (
+      typeof prevSkPath.isInterpolatable === 'function' &&
+      !prevSkPath.isInterpolatable(nextSkPath)
+    ) {
+      return nextSkPath;
+    }
     return interpolatePaths(morphProgress.value, [0, 1], [prevSkPath, nextSkPath]);
   }, [interpolatePaths, prevSkPath, nextSkPath, morphProgress]);
 

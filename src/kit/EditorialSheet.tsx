@@ -35,17 +35,25 @@ export function EditorialSheet({
   children,
 }: EditorialSheetProps): React.JSX.Element {
   const sheetRef = useRef<TrueSheet>(null);
+  const isPresentedRef = useRef(false);
   const { palette, radii, spacing } = useTheme();
 
   useEffect(() => {
     if (visible) {
+      isPresentedRef.current = true;
       registerOpenSheet(sheetId, () => {
-        void sheetRef.current?.dismiss();
+        isPresentedRef.current = false;
+        void sheetRef.current?.dismiss().catch(() => {});
       });
-      void sheetRef.current?.present();
+      void sheetRef.current?.present().catch(() => {
+        isPresentedRef.current = false;
+      });
     } else {
       unregisterOpenSheet(sheetId);
-      void sheetRef.current?.dismiss();
+      if (isPresentedRef.current) {
+        isPresentedRef.current = false;
+        void sheetRef.current?.dismiss().catch(() => {});
+      }
     }
     return () => {
       unregisterOpenSheet(sheetId);
@@ -64,6 +72,7 @@ export function EditorialSheet({
       grabber
       dimmed
       onDidDismiss={() => {
+        isPresentedRef.current = false;
         unregisterOpenSheet(sheetId);
         onDismiss();
       }}

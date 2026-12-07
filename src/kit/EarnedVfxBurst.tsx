@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, StyleSheet, View, type ViewStyle } from 'react-native';
 import {
   Easing,
@@ -233,6 +233,10 @@ export function EarnedVfxBurst({
     };
   }, [triggerCount, reducedMotion, skiaDeps, durationMs, spec.frames]);
 
+  const handleBurstComplete = useCallback(() => {
+    setActiveSeq(null);
+  }, []);
+
   if (activeSeq === null || reducedMotion) {
     return null;
   }
@@ -248,7 +252,7 @@ export function EarnedVfxBurst({
         frameCount={spec.frames}
         durationMs={durationMs}
         size={size}
-        onComplete={() => setActiveSeq(null)}
+        onComplete={handleBurstComplete}
         style={style}
         testID={testID}
       />
