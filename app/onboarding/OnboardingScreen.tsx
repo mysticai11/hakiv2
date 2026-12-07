@@ -170,7 +170,7 @@ export function OnboardingScreen({
           onComplete();
         }
       })();
-    }, motion.durationMs.wipe * 3 + motion.durationMs.fast);
+    }, motion.durationMs.wipe * 3 + motion.durationMs.fast + 80);
 
     timersRef.current.push(t1, t2, t3);
   };

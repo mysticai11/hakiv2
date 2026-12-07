@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, BackHandler, Platform, StyleSheet } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -17,14 +17,48 @@ import { useActiveSessionStore } from './state/activeSessionStore';
 import { usePreferencesStore } from './state/preferencesStore';
 import { ThemeProvider } from './theme';
 
+interface RenderBoundaryProps {
+  readonly onCaptureError: (message: string) => void;
+  readonly children: React.ReactNode;
+}
+
+interface RenderBoundaryState {
+  readonly hasError: boolean;
+}
+
+class HakiRenderErrorBoundary extends React.Component<
+  RenderBoundaryProps,
+  RenderBoundaryState
+> {
+  override state: RenderBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): RenderBoundaryState {
+    return { hasError: true };
+  }
+
+  override componentDidCatch(error: Error): void {
+    this.props.onCaptureError(
+      error?.message ? `Screen error: ${error.message}` : 'Unexpected interface error.'
+    );
+  }
+
+  override render(): React.ReactNode {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
+
 export default function App(): React.JSX.Element {
   const hydratedRef = useRef(false);
   const storeStatus = useActiveSessionStore((s) => s.status);
   const errorMessage = useActiveSessionStore((s) => s.errorMessage);
   const theme = usePreferencesStore((s) => s.theme);
   const setThemeMode = useActiveSessionStore((s) => s.setThemeMode);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [boundaryKey, setBoundaryKey] = useState(0);
 
   const initAndHydrate = useCallback(async () => {
+    setRenderError(null);
     useActiveSessionStore.setState({ status: 'loading', errorMessage: null });
     try {
       const repo = await getPlatformVaultRepository();
@@ -83,15 +117,24 @@ export default function App(): React.JSX.Element {
         <SafeAreaProvider>
           <ThemeProvider mode={theme} onModeChange={(next) => void setThemeMode(next)}>
             <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-            {storeStatus === 'error' || storeStatus === 'loading' ? (
+            {storeStatus === 'error' || storeStatus === 'loading' || renderError ? (
               <BlankSlateRoot
                 mode={theme}
-                vaultStatus={storeStatus}
-                errorMessage={errorMessage}
-                onRetry={() => void initAndHydrate()}
+                vaultStatus={renderError ? 'error' : storeStatus}
+                errorMessage={renderError ?? errorMessage}
+                onRetry={() => {
+                  setRenderError(null);
+                  setBoundaryKey((k) => k + 1);
+                  void initAndHydrate();
+                }}
               />
             ) : (
-              <AppNavigator />
+              <HakiRenderErrorBoundary
+                key={boundaryKey}
+                onCaptureError={(msg) => setRenderError(msg)}
+              >
+                <AppNavigator />
+              </HakiRenderErrorBoundary>
             )}
             <ThemeWipeOverlay />
           </ThemeProvider>

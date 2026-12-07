@@ -110,8 +110,23 @@ function SkiaAtlasBurst({
   const { Canvas, Atlas, useImage, useRectBuffer, useRSXformBuffer, FilterMode, MipmapMode } = deps;
   const image = useImage(source);
   const progress = useSharedValue(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const notifyComplete = useCallback(() => {
+    if (mountedRef.current) {
+      onComplete();
+    }
+  }, [onComplete]);
+
+  useEffect(() => {
+    if (!image) return;
     progress.value = 0;
     progress.value = withTiming(
       1,
@@ -119,11 +134,11 @@ function SkiaAtlasBurst({
       (finished) => {
         'worklet';
         if (finished) {
-          scheduleOnRN(onComplete);
+          scheduleOnRN(notifyComplete);
         }
       }
     );
-  }, [durationMs, onComplete, progress, source]);
+  }, [durationMs, image, notifyComplete, progress, source]);
 
   const sprites = useRectBuffer(1, (rect) => {
     'worklet';

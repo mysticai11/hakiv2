@@ -386,14 +386,7 @@ export function TrainScreen({
         >
           {sessionTitle}
         </Text>
-        <Pressable
-          testID="train-telemetry-strip"
-          accessibilityRole="button"
-          accessibilityLabel="Open training history and weekly recap"
-          onPress={() => {
-            haptics.lightTick();
-            onOpenHistory?.();
-          }}
+        <View
           style={[
             styles.telemetryStrip,
             {
@@ -402,19 +395,34 @@ export function TrainScreen({
             },
           ]}
         >
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.tabnum,
-              {
-                color: palette.inkSecondary,
-                fontFamily: fonts.monoMedium,
-                fontSize: typeScale.monoMicro.fontSize,
-              },
-            ]}
+          <Pressable
+            testID="train-telemetry-strip"
+            accessibilityRole="button"
+            accessibilityLabel="Open training history and weekly recap"
+            onPress={() => {
+              haptics.lightTick();
+              onOpenHistory?.();
+            }}
+            style={{
+              flex: 1,
+              minHeight: targets.min,
+              justifyContent: 'center',
+            }}
           >
-            {`${streakWeeks}w streak  /  ${weeklyDone} of ${weeklyTarget} wk  /  ${sevenDayLoad} 7d`}
-          </Text>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.tabnum,
+                {
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.monoMedium,
+                  fontSize: typeScale.monoMicro.fontSize,
+                },
+              ]}
+            >
+              {`${streakWeeks}w streak  /  ${weeklyDone} of ${weeklyTarget} wk  /  ${sevenDayLoad} 7d`}
+            </Text>
+          </Pressable>
           {firstMissedSession ? (
             <Pressable
               testID="train-catchup-pill"
@@ -446,7 +454,7 @@ export function TrainScreen({
               </Text>
             </Pressable>
           ) : null}
-        </Pressable>
+        </View>
       </View>
 
       {/* Full Head-to-Toe Sculpted 3D Turntable Anatomy */}
