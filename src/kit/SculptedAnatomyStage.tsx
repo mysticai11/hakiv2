@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   Pressable,
@@ -8,7 +8,22 @@ import {
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from 'react-native';
+import Animated, {
+  Easing,
+  FadeIn,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import backDarkImg from '../../assets/anatomy/back_dark.png';
+import backLightImg from '../../assets/anatomy/back_light.png';
+import frontDarkImg from '../../assets/anatomy/front_dark.png';
+import frontLightImg from '../../assets/anatomy/front_light.png';
 import {
   ANATOMY_VIEWBOX_HEIGHT,
   ANATOMY_VIEWBOX_WIDTH,
@@ -17,10 +32,6 @@ import {
   type AnatomyRegionSpec,
   type AnatomySide,
 } from '../graphics/anatomy/anatomyVectors';
-import backDarkImg from '../../assets/anatomy/back_dark.png';
-import backLightImg from '../../assets/anatomy/back_light.png';
-import frontDarkImg from '../../assets/anatomy/front_dark.png';
-import frontLightImg from '../../assets/anatomy/front_light.png';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
 
@@ -72,8 +83,8 @@ function resolveTappedRegion(
 }
 
 /**
- * Full-bleed sculpted anatomical stage (`AGENTS.md` §6) pairing the owner's lossless
- * Dark/Light muscle relief imagery with 14-region hitbox accuracy and 1 quiet elbow leader.
+ * Full-bleed sculpted anatomical stage (`AGENTS.md` §6) pairing Surgical Crimson + Stone
+ * muscle relief with 14-region tap detection, sliding toggle pill, and breathing muscle focus halo.
  */
 export function SculptedAnatomyStage({
   side,
@@ -83,8 +94,38 @@ export function SculptedAnatomyStage({
   focusRestSummary,
   onInspectMuscle,
 }: SculptedAnatomyStageProps): React.JSX.Element {
-  const { mode, palette, fonts, typeScale, radii, spacing, targets } = useTheme();
+  const { mode, palette, fonts, typeScale, radii, spacing, targets, motion } = useTheme();
+  const reducedMotion = useReducedMotion();
   const [stageSize, setStageSize] = useState({ width: 320, height: 380 });
+  const [segWidth, setSegWidth] = useState(124);
+
+  const sideProgress = useSharedValue(side === 'front' ? 0 : 1);
+  const pulse = useSharedValue(0);
+
+  useEffect(() => {
+    sideProgress.value = withSpring(side === 'front' ? 0 : 1, motion.springs.tactile);
+  }, [side, sideProgress, motion.springs.tactile]);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      pulse.value = 0;
+      return;
+    }
+    pulse.value = withRepeat(
+      withSequence(
+        withTiming(1, {
+          duration: motion.durationMs.wipe * 3,
+          easing: Easing.out(Easing.quad),
+        }),
+        withTiming(0, {
+          duration: motion.durationMs.wipe * 3,
+          easing: Easing.in(Easing.quad),
+        })
+      ),
+      -1,
+      false
+    );
+  }, [reducedMotion, pulse, motion.durationMs.wipe]);
 
   const sideRegions = useMemo(
     () => (side === 'front' ? FRONT_ANATOMY_REGIONS : BACK_ANATOMY_REGIONS),
@@ -111,9 +152,8 @@ export function SculptedAnatomyStage({
     }
   };
 
-  // Compute proportional rendered box for figure inside stage
   const figureAspect = ANATOMY_VIEWBOX_WIDTH / ANATOMY_VIEWBOX_HEIGHT;
-  const maxFigHeight = Math.max(220, stageSize.height - 16);
+  const maxFigHeight = Math.max(220, stageSize.height - 12);
   const figHeight = maxFigHeight;
   const figWidth = figHeight * figureAspect;
   const figOriginX = (stageSize.width - figWidth) * 0.5;
@@ -131,31 +171,50 @@ export function SculptedAnatomyStage({
     }
   };
 
-  // Elbow leader coordinates targeting active region's right-side symmetrical locus
   const anchorNormX = activeRegion
     ? Math.max(activeRegion.centroid.x, ANATOMY_VIEWBOX_WIDTH - activeRegion.centroid.x)
     : 146;
   const anchorNormY = activeRegion?.centroid.y ?? 126;
   const dotX = figOriginX + (anchorNormX / ANATOMY_VIEWBOX_WIDTH) * figWidth;
   const dotY = figOriginY + (anchorNormY / ANATOMY_VIEWBOX_HEIGHT) * figHeight;
-  const elbowX = Math.min(stageSize.width - 108, dotX + 34);
-  const elbowY = Math.max(44, dotY - 42);
-  const lineEndX = Math.max(elbowX + 54, stageSize.width - 14);
+  const elbowX = Math.min(stageSize.width - 104, dotX + 32);
+  const elbowY = Math.max(44, dotY - 40);
+  const lineEndX = Math.max(elbowX + 52, stageSize.width - 14);
+
+  const pillWidth = Math.max(54, (segWidth - 4) * 0.5);
+  const segSliderStyle = useAnimatedStyle(() => ({
+    width: pillWidth,
+    transform: [{ translateX: sideProgress.value * pillWidth }],
+  }));
+
+  const haloStyle = useAnimatedStyle(() => ({
+    opacity: reducedMotion ? 0 : 0.72 * (1 - pulse.value * 0.75),
+    transform: [{ scale: 1 + pulse.value * 1.15 }],
+  }));
 
   return (
     <View style={styles.container}>
-      {/* Top-right quiet Front | Back toggle */}
-      <View style={[styles.toggleRow, { paddingHorizontal: spacing.xl }]}>
+      {/* Active Region + Sliding Front | Back Switcher */}
+      <View style={[styles.toggleRow, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
         <Text
-          style={{
-            color: palette.inkSecondary,
-            fontFamily: fonts.sansMedium,
-            fontSize: typeScale.meta.fontSize,
-          }}
+          numberOfLines={1}
+          style={[
+            styles.regionTitle,
+            {
+              color: palette.inkSecondary,
+              fontFamily: fonts.sansMedium,
+              fontSize: typeScale.meta.fontSize,
+            },
+          ]}
         >
           {activeRegion ? activeRegion.label : 'Anatomy'}
         </Text>
         <View
+          onLayout={(e) => {
+            if (e.nativeEvent.layout.width > 0) {
+              setSegWidth(e.nativeEvent.layout.width);
+            }
+          }}
           style={[
             styles.segmentWrap,
             {
@@ -165,6 +224,17 @@ export function SculptedAnatomyStage({
             },
           ]}
         >
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.segmentThumb,
+              segSliderStyle,
+              {
+                backgroundColor: palette.surface,
+                borderRadius: radii.pill,
+              },
+            ]}
+          />
           {(['front', 'back'] as const).map((targetSide) => {
             const selected = side === targetSide;
             return (
@@ -187,11 +257,11 @@ export function SculptedAnatomyStage({
                     minHeight: targets.min - 8,
                     borderRadius: radii.pill,
                     paddingHorizontal: spacing.md,
-                    backgroundColor: selected ? palette.surface : 'transparent',
                   },
                 ]}
               >
                 <Text
+                  numberOfLines={1}
                   style={{
                     color: selected ? palette.inkPrimary : palette.inkSecondary,
                     fontFamily: selected ? fonts.sansSemiBold : fonts.sansMedium,
@@ -215,16 +285,22 @@ export function SculptedAnatomyStage({
         onPress={handleStagePress}
         style={styles.stage}
       >
-        <Image
-          source={figureSource}
-          resizeMode="contain"
-          style={{
-            width: figWidth,
-            height: figHeight,
-          }}
-        />
+        <Animated.View
+          key={`${mode}-${side}`}
+          entering={reducedMotion ? undefined : FadeIn.duration(motion.durationMs.normal)}
+          style={styles.figureFrame}
+        >
+          <Image
+            source={figureSource}
+            resizeMode="contain"
+            style={{
+              width: figWidth,
+              height: figHeight,
+            }}
+          />
+        </Animated.View>
 
-        {/* Subtle bottom atmospheric dissolve into Warm Obsidian / Museum Paper */}
+        {/* Bottom atmospheric dissolve into Ground + Elbow Leader */}
         <Svg
           pointerEvents="none"
           width={stageSize.width}
@@ -245,14 +321,28 @@ export function SculptedAnatomyStage({
             height={stageSize.height}
             fill="url(#anatomyGroundFade)"
           />
-          <Circle cx={dotX} cy={dotY} r="3.5" fill={palette.accent} />
+          <Circle cx={dotX} cy={dotY} r="3.6" fill={palette.accent} />
           <Path
             d={`M ${dotX} ${dotY} L ${elbowX} ${elbowY} L ${lineEndX} ${elbowY}`}
             stroke={palette.accent}
-            strokeWidth="1.2"
+            strokeWidth="1.25"
             fill="none"
           />
         </Svg>
+
+        {/* Breathing Telemetry Focus Halo on Selected Muscle */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.pulseHalo,
+            haloStyle,
+            {
+              left: dotX - 8,
+              top: dotY - 8,
+              borderColor: palette.accent,
+            },
+          ]}
+        />
 
         {/* Quiet Single Elbow Telemetry Readout */}
         <View
@@ -284,7 +374,7 @@ export function SculptedAnatomyStage({
                 color: palette.inkSecondary,
                 fontFamily: fonts.monoRegular,
                 fontSize: typeScale.monoMicro.fontSize,
-                marginTop: spacing.xxs / 2,
+                marginTop: 2,
               },
             ]}
           >
@@ -306,10 +396,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingTop: 4,
   },
+  regionTitle: {
+    flexShrink: 1,
+  },
   segmentWrap: {
     flexDirection: 'row',
     borderWidth: 1,
     padding: 2,
+    position: 'relative',
+  },
+  segmentThumb: {
+    position: 'absolute',
+    top: 2,
+    bottom: 2,
+    start: 2,
   },
   segmentBtn: {
     alignItems: 'center',
@@ -320,6 +420,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+  },
+  figureFrame: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pulseHalo: {
+    position: 'absolute',
+    width: 16,
+    height: 16,
+    borderRadius: 99,
+    borderWidth: 1.4,
   },
   calloutBox: {
     position: 'absolute',

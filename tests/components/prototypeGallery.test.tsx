@@ -20,7 +20,7 @@ describe('Phase 2 Gate G2 PrototypeGallery', () => {
     );
 
     expect(screen.getByText('Full Body A')).toBeTruthy();
-    expect(screen.getByText('OBSIDIAN')).toBeTruthy();
+    expect(screen.getByText('CARBON')).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('anatomy-side-back'));
     expect(screen.getByText('Lats & Upper Back')).toBeTruthy();

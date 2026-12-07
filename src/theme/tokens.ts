@@ -1,11 +1,12 @@
 /**
- * HAKI Editorial Design Tokens — Gate G1 Locked (`AGENTS.md` §6)
+ * HAKI Editorial Design Tokens — Gate G1+G2 Refinement (`AGENTS.md` §6)
  *
- * Harmonized Warm Obsidian (Dark) + Museum Paper (Light) co-flagship system:
- * - Warm dark obsidian (`R >= B`) calibrated to match the sculpted anatomical figure's
- *   warm charcoal surfaces without cool/olive cast.
+ * Monochrome Alabaster & Surgical Crimson co-flagship system:
+ * - Pure neutral Carbon Pitch Dark (`#0A0A0A` / `#141414` / `#1F1F1F`, `R === B`) and
+ *   Museum Paper Light (`#F7F6F2` / `#FFFFFF` / `#EBE9E2`) — zero generic orange cast.
  * - Strict WCAG AA/AAA text & interactive legibility (>= 4.5:1 tertiary, >= 7.5:1 secondary).
- * - Matte Bone-Chalk (Dark) and Matte Obsidian (Light) CTAs with zero outer neon glows.
+ * - Matte Alabaster Bone (Dark) and Carbon Obsidian (Light) CTAs with zero outer neon glows;
+ *   Surgical Crimson Oxide (`#E04F5C` / `#B82937`) reserved sparsely for active focus & timers.
  */
 
 export type ThemeMode = 'dark' | 'light';
@@ -43,57 +44,57 @@ export interface EditorialPalette {
 
 export const DARK_PALETTE: EditorialPalette = {
   mode: 'dark',
-  ground: '#0A0A09',
-  surface: '#151412',
-  surfaceElevated: '#1F1E1B',
-  surfaceSubtle: 'rgba(245, 243, 238, 0.06)',
-  hairline: 'rgba(245, 243, 238, 0.13)',
-  hairlineStrong: 'rgba(245, 243, 238, 0.25)',
-  inkPrimary: '#F5F3EE',
-  inkSecondary: '#B8B5AC',
-  inkTertiary: '#8E8B82',
-  ctaFill: '#F2EFE8',
-  ctaInk: '#0A0A09',
-  accent: '#EE6C3E',
-  accentSoft: 'rgba(238, 108, 62, 0.16)',
-  accentBorder: 'rgba(238, 108, 62, 0.48)',
-  sage: '#7DA88A',
-  sageSoft: 'rgba(125, 168, 138, 0.16)',
-  danger: '#F06458',
-  tabBarBg: 'rgba(10, 10, 9, 0.94)',
-  scrim: 'rgba(10, 10, 9, 0.72)',
+  ground: '#0A0A0A',
+  surface: '#141414',
+  surfaceElevated: '#1F1F1F',
+  surfaceSubtle: 'rgba(244, 242, 236, 0.065)',
+  hairline: 'rgba(244, 242, 236, 0.14)',
+  hairlineStrong: 'rgba(244, 242, 236, 0.26)',
+  inkPrimary: '#F4F2EC',
+  inkSecondary: '#C2C0B8',
+  inkTertiary: '#918F88',
+  ctaFill: '#F4F2EC',
+  ctaInk: '#0A0A0A',
+  accent: '#E04F5C',
+  accentSoft: 'rgba(224, 79, 92, 0.16)',
+  accentBorder: 'rgba(224, 79, 92, 0.50)',
+  sage: '#79B490',
+  sageSoft: 'rgba(121, 180, 144, 0.16)',
+  danger: '#F2646D',
+  tabBarBg: 'rgba(10, 10, 10, 0.94)',
+  scrim: 'rgba(10, 10, 10, 0.74)',
   shader: {
-    baseRgb: [10 / 255, 10 / 255, 9 / 255],
-    spotRgb: [238 / 255, 108 / 255, 62 / 255],
-    spotGain: 0.042,
+    baseRgb: [10 / 255, 10 / 255, 10 / 255],
+    spotRgb: [224 / 255, 79 / 255, 92 / 255],
+    spotGain: 0.04,
     grainAmp: 0.011,
   },
 };
 
 export const LIGHT_PALETTE: EditorialPalette = {
   mode: 'light',
-  ground: '#F7F5F0',
+  ground: '#F7F6F2',
   surface: '#FFFFFF',
-  surfaceElevated: '#ECE9E1',
-  surfaceSubtle: 'rgba(18, 18, 16, 0.045)',
-  hairline: 'rgba(18, 18, 16, 0.11)',
-  hairlineStrong: 'rgba(18, 18, 16, 0.22)',
-  inkPrimary: '#121210',
-  inkSecondary: '#4D4C47',
-  inkTertiary: '#6B6962',
-  ctaFill: '#141412',
-  ctaInk: '#F7F5F0',
-  accent: '#C24117',
-  accentSoft: 'rgba(194, 65, 23, 0.11)',
-  accentBorder: 'rgba(194, 65, 23, 0.38)',
-  sage: '#2F6144',
-  sageSoft: 'rgba(47, 97, 68, 0.12)',
-  danger: '#C02B22',
-  tabBarBg: 'rgba(247, 245, 240, 0.95)',
-  scrim: 'rgba(18, 18, 16, 0.42)',
+  surfaceElevated: '#EBE9E2',
+  surfaceSubtle: 'rgba(16, 16, 16, 0.045)',
+  hairline: 'rgba(16, 16, 16, 0.11)',
+  hairlineStrong: 'rgba(16, 16, 16, 0.22)',
+  inkPrimary: '#101010',
+  inkSecondary: '#4A4945',
+  inkTertiary: '#686762',
+  ctaFill: '#111111',
+  ctaInk: '#F7F6F2',
+  accent: '#B82937',
+  accentSoft: 'rgba(184, 41, 55, 0.10)',
+  accentBorder: 'rgba(184, 41, 55, 0.40)',
+  sage: '#2C6243',
+  sageSoft: 'rgba(44, 98, 67, 0.12)',
+  danger: '#B82937',
+  tabBarBg: 'rgba(247, 246, 242, 0.95)',
+  scrim: 'rgba(16, 16, 16, 0.42)',
   shader: {
-    baseRgb: [247 / 255, 245 / 255, 240 / 255],
-    spotRgb: [255 / 255, 253 / 255, 247 / 255],
+    baseRgb: [247 / 255, 246 / 255, 242 / 255],
+    spotRgb: [255 / 255, 254 / 255, 250 / 255],
     spotGain: 0.035,
     grainAmp: 0.008,
   },

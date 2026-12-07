@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -7,6 +7,15 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, {
+  FadeInRight,
+  LinearTransition,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSequence,
+  withSpring,
+} from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import {
   formatElapsedClock,
@@ -74,9 +83,9 @@ const RIR_DESCRIPTIONS: Readonly<Record<number, string>> = {
 
 /**
  * Effortless Auto-Jump Logger (`AGENTS.md` §6):
- * - Zero rolling weight wheels or Vernier dials.
- * - Permanently reserved top Rest Timer lane so timers never cover exercise titles or inputs.
- * - Pre-filled values + 48dp steppers + tap-to-type auto-jump (`Weight -> Reps -> Log -> Next`).
+ * - Zero rolling weight wheels, zero spreadsheet tables, zero truncated labels.
+ * - Reserved top inline Rest Timer lane so timers never cover exercise titles or controls.
+ * - Live Reanimated spring bounces on numeric steppers & auto-jumping lift transitions.
  */
 export function EffortlessLoggerStage({
   sessionTitle,
@@ -97,13 +106,57 @@ export function EffortlessLoggerStage({
   onAddRestSeconds,
   onSkipRest,
 }: EffortlessLoggerStageProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets, motion } = useTheme();
+  const reducedMotion = useReducedMotion();
   const repsInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const [editingWeight, setEditingWeight] = useState<string | null>(null);
   const [editingReps, setEditingReps] = useState<string | null>(null);
 
+  const weightPop = useSharedValue(1);
+  const repsPop = useSharedValue(1);
+  const restRingPulse = useSharedValue(1);
+
   const activeExercise = exercises[activeExerciseIndex] ?? exercises[0];
   const activeSet = activeExercise?.sets[activeSetIndex] ?? activeExercise?.sets[0];
+
+  const currentWeightKg = activeSet?.weightKg ?? 0;
+  const currentReps = activeSet?.reps ?? 0;
+
+  useEffect(() => {
+    if (reducedMotion) return;
+    weightPop.value = withSequence(
+      withSpring(1.12, motion.springs.tactile),
+      withSpring(1, motion.springs.settle)
+    );
+  }, [currentWeightKg, reducedMotion, weightPop, motion.springs.tactile, motion.springs.settle]);
+
+  useEffect(() => {
+    if (reducedMotion) return;
+    repsPop.value = withSequence(
+      withSpring(1.12, motion.springs.tactile),
+      withSpring(1, motion.springs.settle)
+    );
+  }, [currentReps, reducedMotion, repsPop, motion.springs.tactile, motion.springs.settle]);
+
+  useEffect(() => {
+    if (reducedMotion || restRemainingSec <= 0) return;
+    restRingPulse.value = withSequence(
+      withSpring(1.06, motion.springs.tactile),
+      withSpring(1, motion.springs.settle)
+    );
+  }, [restRemainingSec, reducedMotion, restRingPulse, motion.springs.tactile, motion.springs.settle]);
+
+  const weightAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: weightPop.value }],
+  }));
+
+  const repsAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: repsPop.value }],
+  }));
+
+  const restPillAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: restRingPulse.value }],
+  }));
 
   const autoAdvancePreview = useMemo(() => {
     if (!activeExercise) return 'Session complete';
@@ -178,9 +231,14 @@ export function EffortlessLoggerStage({
     }
   };
 
+  const primaryCtaLabel = `Log Set ${activeSetIndex + 1}`;
+  const primaryCtaMeta = canUndoLastLog
+    ? `${formattedWeight} × ${activeSet.reps}`
+    : `${formattedWeight} × ${activeSet.reps}  /  ${formatRest(activeExercise.defaultRestSec)}`;
+
   return (
     <View style={styles.root}>
-      {/* LANE 1: Permanently Reserved Context + Non-Colliding Inline Rest Timer */}
+      {/* LANE 1: Reserved Context + Non-Colliding Inline Rest Timer */}
       <View
         style={[
           styles.lane1,
@@ -215,21 +273,22 @@ export function EffortlessLoggerStage({
               },
             ]}
           >
-            {`Lift ${activeExerciseIndex + 1}/${exercises.length} | ${activeExercise.muscleGroup}`}
+            {`Lift ${activeExerciseIndex + 1} of ${exercises.length}`}
           </Text>
         </View>
 
-        <View
+        <Animated.View
           testID="rest-timer-lane"
           style={[
             styles.restPill,
+            restPillAnimStyle,
             {
               backgroundColor: palette.surface,
               borderColor: restActive ? palette.accentBorder : palette.hairlineStrong,
               borderRadius: radii.pill,
               minHeight: targets.min - 4,
               paddingStart: spacing.sm,
-              paddingEnd: spacing.xs,
+              paddingEnd: spacing.sm,
               gap: spacing.xs,
             },
           ]}
@@ -309,7 +368,7 @@ export function EffortlessLoggerStage({
                 style={[
                   styles.restActionChip,
                   {
-                    paddingHorizontal: spacing.xxs,
+                    paddingHorizontal: 2,
                   },
                 ]}
               >
@@ -323,22 +382,11 @@ export function EffortlessLoggerStage({
                 </Svg>
               </Pressable>
             </>
-          ) : (
-            <Text
-              style={{
-                color: palette.inkTertiary,
-                fontFamily: fonts.monoMedium,
-                fontSize: typeScale.monoMicro.fontSize,
-                paddingEnd: spacing.xxs,
-              }}
-            >
-              PRESET
-            </Text>
-          )}
-        </View>
+          ) : null}
+        </Animated.View>
       </View>
 
-      {/* LANE 2: Calm Focus Stage */}
+      {/* LANE 2: Calm Focus Stage with Auto-Jump Slide Entrance */}
       <ScrollView
         style={styles.scrollStage}
         contentContainerStyle={{
@@ -349,396 +397,409 @@ export function EffortlessLoggerStage({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Text
-          style={{
-            color: palette.inkPrimary,
-            fontFamily: fonts.displayMedium,
-            fontSize: typeScale.liftTitle.fontSize,
-            lineHeight: typeScale.liftTitle.lineHeight,
-            letterSpacing: typeScale.liftTitle.letterSpacing,
-          }}
+        <Animated.View
+          key={activeExercise.id}
+          entering={
+            reducedMotion
+              ? undefined
+              : FadeInRight.duration(motion.durationMs.normal).springify().damping(22)
+          }
         >
-          {activeExercise.name}
-        </Text>
-
-        <View style={[styles.targetRow, { marginTop: spacing.xs, gap: spacing.md }]}>
           <Text
             style={{
-              color: palette.inkSecondary,
-              fontFamily: fonts.sansRegular,
-              fontSize: typeScale.meta.fontSize,
+              color: palette.inkPrimary,
+              fontFamily: fonts.displayMedium,
+              fontSize: typeScale.liftTitle.fontSize,
+              lineHeight: typeScale.liftTitle.lineHeight,
+              letterSpacing: typeScale.liftTitle.letterSpacing,
             }}
           >
-            Last{' '}
-            <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.sansSemiBold }]}>
-              {formattedLast}
-            </Text>
+            {activeExercise.name}
           </Text>
-          <Text
-            style={[
-              styles.tabnum,
-              {
-                color: palette.accent,
-                fontFamily: fonts.sansSemiBold,
-                fontSize: typeScale.meta.fontSize,
-              },
-            ]}
-          >
-            {`Target ${formattedTarget}${deltaLabel}`}
-          </Text>
-        </View>
 
-        {/* Horizontal Auto-Jump Set Rail */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: spacing.xs, paddingVertical: spacing.md }}
-        >
-          {activeExercise.sets.map((s, idx) => {
-            const isSelected = idx === activeSetIndex;
-            return (
-              <Pressable
-                key={s.id}
-                testID={`logger-set-pill-${idx}`}
-                accessibilityRole="tab"
-                accessibilityLabel={`Set ${idx + 1}${s.isCompleted ? ' completed' : ''}`}
-                accessibilityState={{ selected: isSelected }}
-                onPress={() => {
-                  haptics.lightTick();
-                  setEditingWeight(null);
-                  setEditingReps(null);
-                  onSelectSet(activeExerciseIndex, idx);
-                }}
-                style={[
-                  styles.setPill,
-                  {
-                    minHeight: targets.stepper,
-                    minWidth: 74,
-                    borderRadius: radii.sm,
-                    backgroundColor: isSelected
-                      ? palette.surface
-                      : s.isCompleted
-                        ? palette.sageSoft
-                        : palette.surfaceSubtle,
-                    borderColor: isSelected ? palette.accent : palette.hairline,
-                    borderWidth: isSelected ? 1.5 : 1,
-                    paddingHorizontal: spacing.sm,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: isSelected
-                      ? palette.accent
-                      : s.isCompleted
-                        ? palette.sage
-                        : palette.inkSecondary,
-                    fontFamily: fonts.monoMedium,
-                    fontSize: typeScale.monoMicro.fontSize,
-                  }}
-                >
-                  {s.isCompleted ? `SET ${idx + 1} ✓` : `SET ${idx + 1}`}
-                </Text>
-                <Text
-                  style={[
-                    styles.tabnum,
-                    {
-                      color: isSelected ? palette.inkPrimary : palette.inkSecondary,
-                      fontFamily: fonts.monoRegular,
-                      fontSize: typeScale.monoMicro.fontSize,
-                      marginTop: 2,
-                    },
-                  ]}
-                >
-                  {isSelected
-                    ? 'ACTIVE'
-                    : `${formatLoadNumber(s.weightKg, unit)}×${s.reps}`}
-                </Text>
-              </Pressable>
-            );
-          })}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Add extra set"
-            onPress={() => {
-              haptics.keyTap();
-              onAddSet(activeExerciseIndex);
-            }}
-            style={[
-              styles.addSetPill,
-              {
-                minHeight: targets.stepper,
-                width: targets.stepper,
-                borderRadius: radii.sm,
-                borderColor: palette.hairlineStrong,
-              },
-            ]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontSize: 18 }}>+</Text>
-          </Pressable>
-        </ScrollView>
-
-        {/* Pre-filled Weight Input Slab (48dp Steppers + Direct Tap-to-Type -> Jumps to Reps) */}
-        <View
-          style={[
-            styles.inputSlab,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-              borderRadius: radii.lg,
-              padding: spacing.sm,
-            },
-          ]}
-        >
-          <TactileButton
-            testID="weight-step-minus"
-            label="−"
-            variant="stepper"
-            accessibilityLabel="Decrease weight"
-            onPress={() => {
-              setEditingWeight(null);
-              onChangeWeightKg(
-                activeExerciseIndex,
-                activeSetIndex,
-                Math.max(0, Math.round((activeSet.weightKg - weightStepKg) * 100) / 100)
-              );
-            }}
-          />
-          <View style={styles.inputCenter}>
+          <View style={[styles.targetRow, { marginTop: spacing.xs, columnGap: spacing.md, rowGap: spacing.xxs }]}>
             <Text
               style={{
                 color: palette.inkSecondary,
-                fontFamily: fonts.sansMedium,
-                fontSize: typeScale.monoMicro.fontSize,
-              }}
-            >
-              {`Weight (${unit})`}
-            </Text>
-            <TextInput
-              testID="weight-input"
-              accessibilityLabel={`Weight in ${unit}`}
-              keyboardType="decimal-pad"
-              returnKeyType="next"
-              value={editingWeight ?? formattedWeight}
-              onFocus={() => setEditingWeight(formattedWeight)}
-              onChangeText={setEditingWeight}
-              onBlur={() => {
-                if (editingWeight !== null) commitWeightText(editingWeight);
-              }}
-              onSubmitEditing={() => {
-                if (editingWeight !== null) commitWeightText(editingWeight);
-                repsInputRef.current?.focus();
-              }}
-              style={[
-                styles.heroInput,
-                {
-                  color: palette.inkPrimary,
-                  fontFamily: fonts.displayMedium,
-                  fontSize: typeScale.numericHero.fontSize,
-                },
-              ]}
-            />
-          </View>
-          <TactileButton
-            testID="weight-step-plus"
-            label="+"
-            variant="stepper"
-            accessibilityLabel="Increase weight"
-            onPress={() => {
-              setEditingWeight(null);
-              onChangeWeightKg(
-                activeExerciseIndex,
-                activeSetIndex,
-                Math.round((activeSet.weightKg + weightStepKg) * 100) / 100
-              );
-            }}
-          />
-        </View>
-
-        {/* Pre-filled Reps Input Slab (48dp Steppers + Direct Tap-to-Type) */}
-        <View
-          style={[
-            styles.inputSlab,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-              borderRadius: radii.lg,
-              padding: spacing.sm,
-              marginTop: spacing.sm,
-            },
-          ]}
-        >
-          <TactileButton
-            testID="reps-step-minus"
-            label="−"
-            variant="stepper"
-            accessibilityLabel="Decrease reps"
-            onPress={() => {
-              setEditingReps(null);
-              onChangeReps(activeExerciseIndex, activeSetIndex, Math.max(0, activeSet.reps - 1));
-            }}
-          />
-          <View style={styles.inputCenter}>
-            <Text
-              style={{
-                color: palette.inkSecondary,
-                fontFamily: fonts.sansMedium,
-                fontSize: typeScale.monoMicro.fontSize,
-              }}
-            >
-              Reps completed
-            </Text>
-            <TextInput
-              ref={repsInputRef}
-              testID="reps-input"
-              accessibilityLabel="Reps completed"
-              keyboardType="number-pad"
-              returnKeyType="done"
-              value={editingReps ?? String(activeSet.reps)}
-              onFocus={() => setEditingReps(String(activeSet.reps))}
-              onChangeText={setEditingReps}
-              onBlur={() => {
-                if (editingReps !== null) commitRepsText(editingReps);
-              }}
-              onSubmitEditing={() => {
-                if (editingReps !== null) commitRepsText(editingReps);
-              }}
-              style={[
-                styles.heroInput,
-                {
-                  color: palette.inkPrimary,
-                  fontFamily: fonts.displayMedium,
-                  fontSize: typeScale.numericHero.fontSize,
-                },
-              ]}
-            />
-          </View>
-          <TactileButton
-            testID="reps-step-plus"
-            label="+"
-            variant="stepper"
-            accessibilityLabel="Increase reps"
-            onPress={() => {
-              setEditingReps(null);
-              onChangeReps(activeExerciseIndex, activeSetIndex, activeSet.reps + 1);
-            }}
-          />
-        </View>
-
-        {/* RIR Strip */}
-        <View style={{ marginTop: spacing.md }}>
-          <View style={styles.rirHead}>
-            <Text
-              style={{
-                color: palette.inkSecondary,
-                fontFamily: fonts.sansMedium,
+                fontFamily: fonts.sansRegular,
                 fontSize: typeScale.meta.fontSize,
               }}
             >
-              Reps in reserve (RIR)
+              Last{' '}
+              <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.sansSemiBold }]}>
+                {formattedLast}
+              </Text>
             </Text>
             <Text
-              style={{
-                color: palette.inkPrimary,
-                fontFamily: fonts.sansMedium,
-                fontSize: typeScale.monoMeta.fontSize,
-              }}
+              style={[
+                styles.tabnum,
+                {
+                  color: palette.accent,
+                  fontFamily: fonts.sansSemiBold,
+                  fontSize: typeScale.meta.fontSize,
+                },
+              ]}
             >
-              {RIR_DESCRIPTIONS[activeSet.rir] ?? 'Controlled'}
+              {`Target ${formattedTarget}${deltaLabel}`}
             </Text>
           </View>
 
-          <View
-            style={[
-              styles.rirRail,
-              {
-                backgroundColor: palette.surfaceSubtle,
-                borderColor: palette.hairline,
-                borderRadius: radii.md,
-                padding: spacing.xxs,
-                gap: spacing.xxs,
-                marginTop: spacing.xs,
-              },
-            ]}
+          {/* Horizontal Auto-Jump Set Rail */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: spacing.xs, paddingVertical: spacing.md }}
           >
-            {RIR_VALUES.map((val) => {
-              const selected = activeSet.rir === val;
+            {activeExercise.sets.map((s, idx) => {
+              const isSelected = idx === activeSetIndex;
               return (
-                <Pressable
-                  key={val}
-                  accessibilityRole="radio"
-                  accessibilityLabel={`RIR ${val}`}
-                  accessibilityState={{ selected }}
-                  onPress={() => {
-                    haptics.clockTick();
-                    onChangeRir(activeExerciseIndex, activeSetIndex, val);
-                  }}
-                  style={[
-                    styles.rirCell,
-                    {
-                      minHeight: targets.min,
-                      borderRadius: radii.sm,
-                      backgroundColor: selected ? palette.ctaFill : 'transparent',
-                    },
-                  ]}
+                <Animated.View
+                  key={s.id}
+                  layout={reducedMotion ? undefined : LinearTransition.springify()}
                 >
-                  <Text
+                  <Pressable
+                    testID={`logger-set-pill-${idx}`}
+                    accessibilityRole="tab"
+                    accessibilityLabel={`Set ${idx + 1}${s.isCompleted ? ' completed' : ''}`}
+                    accessibilityState={{ selected: isSelected }}
+                    onPress={() => {
+                      haptics.lightTick();
+                      setEditingWeight(null);
+                      setEditingReps(null);
+                      onSelectSet(activeExerciseIndex, idx);
+                    }}
                     style={[
-                      styles.tabnum,
+                      styles.setPill,
                       {
-                        color: selected ? palette.ctaInk : palette.inkSecondary,
-                        fontFamily: selected ? fonts.monoBold : fonts.monoMedium,
-                        fontSize: typeScale.body.fontSize,
+                        minHeight: targets.stepper,
+                        minWidth: 78,
+                        borderRadius: radii.sm,
+                        backgroundColor: isSelected
+                          ? palette.surface
+                          : s.isCompleted
+                            ? palette.sageSoft
+                            : palette.surfaceSubtle,
+                        borderColor: isSelected ? palette.accent : palette.hairline,
+                        borderWidth: isSelected ? 1.5 : 1,
+                        paddingHorizontal: spacing.sm,
                       },
                     ]}
                   >
-                    {val}
-                  </Text>
-                </Pressable>
+                    <Text
+                      style={{
+                        color: isSelected
+                          ? palette.accent
+                          : s.isCompleted
+                            ? palette.sage
+                            : palette.inkSecondary,
+                        fontFamily: fonts.monoMedium,
+                        fontSize: typeScale.monoMicro.fontSize,
+                      }}
+                    >
+                      {s.isCompleted ? `SET ${idx + 1} ✓` : `SET ${idx + 1}`}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: isSelected ? palette.inkPrimary : palette.inkSecondary,
+                          fontFamily: fonts.monoRegular,
+                          fontSize: typeScale.monoMicro.fontSize,
+                          marginTop: 2,
+                        },
+                      ]}
+                    >
+                      {isSelected
+                        ? 'ACTIVE'
+                        : `${formatLoadNumber(s.weightKg, unit)}×${s.reps}`}
+                    </Text>
+                  </Pressable>
+                </Animated.View>
               );
             })}
-          </View>
-        </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add extra set"
+              onPress={() => {
+                haptics.keyTap();
+                onAddSet(activeExerciseIndex);
+              }}
+              style={[
+                styles.addSetPill,
+                {
+                  minHeight: targets.stepper,
+                  width: targets.stepper,
+                  borderRadius: radii.sm,
+                  borderColor: palette.hairlineStrong,
+                },
+              ]}
+            >
+              <Text style={{ color: palette.inkSecondary, fontSize: 18 }}>+</Text>
+            </Pressable>
+          </ScrollView>
 
-        {/* Predictive Auto-Jump Preview */}
-        <View
-          style={[
-            styles.autoJumpRow,
-            {
-              borderTopColor: palette.hairline,
-              marginTop: spacing.md,
-              paddingTop: spacing.sm,
-            },
-          ]}
-        >
-          <Text
-            style={{
-              color: palette.inkSecondary,
-              fontFamily: fonts.sansRegular,
-              fontSize: typeScale.monoMeta.fontSize,
-            }}
-          >
-            Auto-jump next
-          </Text>
-          <Text
-            numberOfLines={1}
+          {/* Weight Input Slab (48dp Steppers + Animated Digit Pulse + Tap Auto-Jump) */}
+          <View
             style={[
-              styles.tabnum,
-              styles.autoJumpTarget,
+              styles.inputSlab,
               {
-                color: palette.inkPrimary,
-                fontFamily: fonts.monoMedium,
-                fontSize: typeScale.monoMeta.fontSize,
-                marginStart: spacing.sm,
+                backgroundColor: palette.surface,
+                borderColor: palette.hairline,
+                borderRadius: radii.lg,
+                padding: spacing.sm,
               },
             ]}
           >
-            {autoAdvancePreview}
-          </Text>
-        </View>
+            <TactileButton
+              testID="weight-step-minus"
+              label="−"
+              variant="stepper"
+              accessibilityLabel="Decrease weight"
+              onPress={() => {
+                setEditingWeight(null);
+                onChangeWeightKg(
+                  activeExerciseIndex,
+                  activeSetIndex,
+                  Math.max(0, Math.round((activeSet.weightKg - weightStepKg) * 100) / 100)
+                );
+              }}
+            />
+            <Animated.View style={[styles.inputCenter, weightAnimStyle]}>
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansMedium,
+                  fontSize: typeScale.monoMicro.fontSize,
+                }}
+              >
+                {`Weight (${unit})`}
+              </Text>
+              <TextInput
+                testID="weight-input"
+                accessibilityLabel={`Weight in ${unit}`}
+                keyboardType="decimal-pad"
+                returnKeyType="next"
+                value={editingWeight ?? formattedWeight}
+                onFocus={() => setEditingWeight(formattedWeight)}
+                onChangeText={setEditingWeight}
+                onBlur={() => {
+                  if (editingWeight !== null) commitWeightText(editingWeight);
+                }}
+                onSubmitEditing={() => {
+                  if (editingWeight !== null) commitWeightText(editingWeight);
+                  repsInputRef.current?.focus();
+                }}
+                style={[
+                  styles.heroInput,
+                  {
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.displayMedium,
+                    fontSize: typeScale.numericHero.fontSize,
+                  },
+                ]}
+              />
+            </Animated.View>
+            <TactileButton
+              testID="weight-step-plus"
+              label="+"
+              variant="stepper"
+              accessibilityLabel="Increase weight"
+              onPress={() => {
+                setEditingWeight(null);
+                onChangeWeightKg(
+                  activeExerciseIndex,
+                  activeSetIndex,
+                  Math.round((activeSet.weightKg + weightStepKg) * 100) / 100
+                );
+              }}
+            />
+          </View>
+
+          {/* Reps Input Slab (48dp Steppers + Animated Digit Pulse) */}
+          <View
+            style={[
+              styles.inputSlab,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.hairline,
+                borderRadius: radii.lg,
+                padding: spacing.sm,
+                marginTop: spacing.sm,
+              },
+            ]}
+          >
+            <TactileButton
+              testID="reps-step-minus"
+              label="−"
+              variant="stepper"
+              accessibilityLabel="Decrease reps"
+              onPress={() => {
+                setEditingReps(null);
+                onChangeReps(activeExerciseIndex, activeSetIndex, Math.max(0, activeSet.reps - 1));
+              }}
+            />
+            <Animated.View style={[styles.inputCenter, repsAnimStyle]}>
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansMedium,
+                  fontSize: typeScale.monoMicro.fontSize,
+                }}
+              >
+                Reps completed
+              </Text>
+              <TextInput
+                ref={repsInputRef}
+                testID="reps-input"
+                accessibilityLabel="Reps completed"
+                keyboardType="number-pad"
+                returnKeyType="done"
+                value={editingReps ?? String(activeSet.reps)}
+                onFocus={() => setEditingReps(String(activeSet.reps))}
+                onChangeText={setEditingReps}
+                onBlur={() => {
+                  if (editingReps !== null) commitRepsText(editingReps);
+                }}
+                onSubmitEditing={() => {
+                  if (editingReps !== null) commitRepsText(editingReps);
+                }}
+                style={[
+                  styles.heroInput,
+                  {
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.displayMedium,
+                    fontSize: typeScale.numericHero.fontSize,
+                  },
+                ]}
+              />
+            </Animated.View>
+            <TactileButton
+              testID="reps-step-plus"
+              label="+"
+              variant="stepper"
+              accessibilityLabel="Increase reps"
+              onPress={() => {
+                setEditingReps(null);
+                onChangeReps(activeExerciseIndex, activeSetIndex, activeSet.reps + 1);
+              }}
+            />
+          </View>
+
+          {/* RIR Strip */}
+          <View style={{ marginTop: spacing.md }}>
+            <View style={styles.rirHead}>
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansMedium,
+                  fontSize: typeScale.meta.fontSize,
+                }}
+              >
+                Reps in reserve (RIR)
+              </Text>
+              <Text
+                style={{
+                  color: palette.inkPrimary,
+                  fontFamily: fonts.sansMedium,
+                  fontSize: typeScale.monoMeta.fontSize,
+                }}
+              >
+                {RIR_DESCRIPTIONS[activeSet.rir] ?? 'Controlled'}
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.rirRail,
+                {
+                  backgroundColor: palette.surfaceSubtle,
+                  borderColor: palette.hairline,
+                  borderRadius: radii.md,
+                  padding: spacing.xxs,
+                  gap: spacing.xxs,
+                  marginTop: spacing.xs,
+                },
+              ]}
+            >
+              {RIR_VALUES.map((val) => {
+                const selected = activeSet.rir === val;
+                return (
+                  <Pressable
+                    key={val}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`RIR ${val}`}
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      haptics.clockTick();
+                      onChangeRir(activeExerciseIndex, activeSetIndex, val);
+                    }}
+                    style={[
+                      styles.rirCell,
+                      {
+                        minHeight: targets.min,
+                        borderRadius: radii.sm,
+                        backgroundColor: selected ? palette.ctaFill : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: selected ? palette.ctaInk : palette.inkSecondary,
+                          fontFamily: selected ? fonts.monoBold : fonts.monoMedium,
+                          fontSize: typeScale.body.fontSize,
+                        },
+                      ]}
+                    >
+                      {val}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Wrappable Predictive Auto-Jump Summary (Zero Truncation) */}
+          <View
+            style={[
+              styles.autoJumpRow,
+              {
+                borderTopColor: palette.hairline,
+                marginTop: spacing.md,
+                paddingTop: spacing.sm,
+                columnGap: spacing.sm,
+                rowGap: spacing.xxs,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                color: palette.inkSecondary,
+                fontFamily: fonts.sansRegular,
+                fontSize: typeScale.monoMeta.fontSize,
+              }}
+            >
+              Auto-jump next
+            </Text>
+            <Text
+              style={[
+                styles.tabnum,
+                styles.autoJumpTarget,
+                {
+                  color: palette.inkPrimary,
+                  fontFamily: fonts.monoMedium,
+                  fontSize: typeScale.monoMeta.fontSize,
+                },
+              ]}
+            >
+              {autoAdvancePreview}
+            </Text>
+          </View>
+        </Animated.View>
       </ScrollView>
 
-      {/* LANE 3: Grounded 1-Tap Matte Log Action + Quiet Undo */}
+      {/* LANE 3: Grounded 1-Tap Matte Log Action + Smooth Undo */}
       <View
         style={[
           styles.lane3,
@@ -746,15 +807,17 @@ export function EffortlessLoggerStage({
             paddingHorizontal: spacing.xl,
             paddingBottom: spacing.md,
             paddingTop: spacing.xs,
-            gap: spacing.xs,
           },
         ]}
       >
-        <View style={[styles.actionRow, { gap: spacing.xs }]}>
+        <Animated.View
+          layout={reducedMotion ? undefined : LinearTransition.springify()}
+          style={[styles.actionRow, { gap: spacing.xs }]}
+        >
           <TactileButton
             testID="log-active-set-btn"
-            label={`Log Set ${activeSetIndex + 1} (${formattedWeight} × ${activeSet.reps})`}
-            secondaryMeta={`Rest ${formatRest(activeExercise.defaultRestSec)}`}
+            label={primaryCtaLabel}
+            secondaryMeta={primaryCtaMeta}
             variant="primary"
             style={styles.logPrimaryBtn}
             onPress={() => {
@@ -772,7 +835,7 @@ export function EffortlessLoggerStage({
               onPress={onUndoLastLog}
             />
           ) : null}
-        </View>
+        </Animated.View>
       </View>
     </View>
   );
@@ -845,6 +908,7 @@ const styles = StyleSheet.create({
   },
   rirHead: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'baseline',
   },
@@ -859,13 +923,13 @@ const styles = StyleSheet.create({
   },
   autoJumpRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderTopWidth: 1,
   },
   autoJumpTarget: {
     flexShrink: 1,
-    textAlign: 'right',
   },
   lane3: {},
   actionRow: {
@@ -876,7 +940,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   undoBtn: {
-    paddingHorizontal: 16,
+    minWidth: 76,
+    paddingHorizontal: 14,
   },
   tabnum: {
     fontVariant: ['tabular-nums'],

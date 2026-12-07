@@ -5,6 +5,7 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
@@ -25,7 +26,8 @@ export interface TactileButtonProps {
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 /**
- * Matte editorial action button (`>= 48 dp` steppers, `>= 54 dp` primary CTA) with zero glow.
+ * Matte editorial action button (`>= 48 dp` steppers, `>= 54 dp` primary CTA) with
+ * zero glow, zero forced truncation, and perceptible Reanimated spring press physics.
  */
 export function TactileButton({
   label,
@@ -40,19 +42,23 @@ export function TactileButton({
   const { palette, fonts, typeScale, radii, spacing, targets, motion } = useTheme();
   const reducedMotion = useReducedMotion();
   const scale = useSharedValue(1);
+  const pressOpacity = useSharedValue(1);
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
+    opacity: disabled ? 0.5 : pressOpacity.value,
   }));
 
   const handlePressIn = () => {
     if (disabled || reducedMotion) return;
-    scale.value = withSpring(0.975, motion.springs.tactile);
+    scale.value = withSpring(0.955, motion.springs.tactile);
+    pressOpacity.value = withTiming(0.86, { duration: motion.durationMs.fast });
   };
 
   const handlePressOut = () => {
     if (reducedMotion) return;
     scale.value = withSpring(1, motion.springs.tactile);
+    pressOpacity.value = withTiming(1, { duration: motion.durationMs.fast });
   };
 
   const handlePress = () => {
@@ -90,8 +96,7 @@ export function TactileButton({
           borderRadius: variant === 'stepper' ? radii.sm : radii.pill,
           minHeight: variant === 'primary' ? targets.primary : targets.stepper,
           minWidth: variant === 'stepper' ? targets.stepper : undefined,
-          paddingHorizontal: variant === 'stepper' ? 0 : spacing.xl,
-          opacity: disabled ? 0.5 : 1,
+          paddingHorizontal: variant === 'stepper' ? 0 : spacing.lg,
         },
         style,
       ]}
@@ -112,19 +117,23 @@ export function TactileButton({
         <View
           style={[
             styles.row,
-            {
-              justifyContent: secondaryMeta ? 'space-between' : 'center',
-            },
+            secondaryMeta ? styles.rowSpread : styles.rowCenter,
+            { gap: spacing.sm },
           ]}
         >
           <Text
             numberOfLines={1}
-            style={{
-              color: textColor,
-              fontFamily: fonts.sansSemiBold,
-              fontSize: typeScale.ctaLabel.fontSize,
-              lineHeight: typeScale.ctaLabel.lineHeight,
-            }}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
+            style={[
+              styles.primaryLabel,
+              {
+                color: textColor,
+                fontFamily: fonts.sansSemiBold,
+                fontSize: typeScale.ctaLabel.fontSize,
+                lineHeight: typeScale.ctaLabel.lineHeight,
+              },
+            ]}
           >
             {label}
           </Text>
@@ -137,7 +146,6 @@ export function TactileButton({
                   color: metaColor,
                   fontFamily: fonts.monoMedium,
                   fontSize: typeScale.monoMeta.fontSize,
-                  marginStart: spacing.sm,
                 },
               ]}
             >
@@ -156,15 +164,25 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   row: {
-    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  rowSpread: {
+    width: '100%',
+    justifyContent: 'space-between',
+  },
+  rowCenter: {
+    justifyContent: 'center',
+  },
+  primaryLabel: {
+    flexShrink: 1,
   },
   stepperText: {
     fontSize: 20,
     lineHeight: 22,
   },
   meta: {
-    opacity: 0.78,
+    flexShrink: 0,
+    opacity: 0.82,
   },
 });

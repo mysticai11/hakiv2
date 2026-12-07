@@ -1,5 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
+import Animated, {
+  FadeInDown,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSequence,
+  withSpring,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { EXERCISE_CATALOG } from '../../src/domain/exercises/catalog';
@@ -16,10 +31,11 @@ import {
   TactileButton,
   type LoggerExerciseDraft,
 } from '../../src/kit';
-import { haptics } from '../../src/native/haptics';
+import { getHapticsEngineMode, haptics } from '../../src/native/haptics';
 import { useTheme } from '../../src/theme';
 
 type GalleryTab = 'train' | 'log' | 'lab';
+const TAB_ORDER: readonly GalleryTab[] = ['train', 'log', 'lab'];
 
 const INITIAL_LOGGER_EXERCISES: readonly LoggerExerciseDraft[] = [
   {
@@ -82,15 +98,18 @@ export interface PrototypeGalleryProps {
 
 /**
  * Phase 2 Gate G2 Interactive Prototype Gallery (`app/dev/PrototypeGallery.tsx`).
- * Exercises live Dark <-> Light circular wipe, sculpted 14-region anatomy + TrueSheet dive,
- * Effortless Auto-Jump Logger with reserved inline Rest Timer, SkSL shader, and Turbo Haptics.
+ * Features Monochrome Alabaster & Surgical Crimson Dual-Theme parity, fluid 120Hz Reanimated
+ * tab/screen choreography, sculpted 14-region anatomy dive, Effortless Auto-Jump Logger,
+ * and cross-APK Android haptics validation.
  */
 export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.JSX.Element {
-  const { mode, palette, fonts, typeScale, radii, spacing, targets, toggleThemeWithWipe } =
+  const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, toggleThemeWithWipe } =
     useTheme();
+  const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
 
   const [activeTab, setActiveTab] = useState<GalleryTab>('train');
+  const [floorWidth, setFloorWidth] = useState(360);
   const [anatomySide, setAnatomySide] = useState<AnatomySide>('front');
   const [selectedRegionId, setSelectedRegionId] = useState<string>('chest');
   const [inspectRegion, setInspectRegion] = useState<AnatomyRegionSpec | null>(null);
@@ -101,6 +120,19 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
   const [restRemainingSec, setRestRemainingSec] = useState(102);
   const [restTotalSec, setRestTotalSec] = useState(120);
   const [undoSnapshot, setUndoSnapshot] = useState<UndoSnapshot | null>(null);
+  const [lastHapticLabel, setLastHapticLabel] = useState<string>('Tap any cue to feel response');
+
+  const tabIndexValue = useSharedValue(0);
+  const labSpringScale = useSharedValue(1);
+
+  useEffect(() => {
+    const idx = TAB_ORDER.indexOf(activeTab);
+    if (reducedMotion) {
+      tabIndexValue.value = idx;
+      return;
+    }
+    tabIndexValue.value = withSpring(idx, motion.springs.tactile);
+  }, [activeTab, reducedMotion, tabIndexValue, motion.springs.tactile]);
 
   useEffect(() => {
     if (restRemainingSec <= 0) return undefined;
@@ -109,6 +141,22 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
     }, 1000);
     return () => clearInterval(timer);
   }, [restRemainingSec]);
+
+  const tabWidth = Math.max(80, floorWidth / TAB_ORDER.length);
+  const indicatorWidth = 34;
+
+  const slidingTabIndicatorStyle = useAnimatedStyle(() => ({
+    width: indicatorWidth,
+    transform: [
+      {
+        translateX: tabIndexValue.value * tabWidth + (tabWidth - indicatorWidth) * 0.5,
+      },
+    ],
+  }));
+
+  const labSpringStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: labSpringScale.value }],
+  }));
 
   const diveExercises = useMemo(() => {
     if (!inspectRegion) return [];
@@ -213,7 +261,27 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
     );
   };
 
+  const triggerLabFeedback = (label: string, fn: () => void) => {
+    fn();
+    setLastHapticLabel(`Fired: ${label}`);
+    if (!reducedMotion) {
+      labSpringScale.value = withSequence(
+        withSpring(1.06, motion.springs.tactile),
+        withSpring(1, motion.springs.settle)
+      );
+    }
+  };
+
   const skiaAvailable = isSkiaGpuAvailable();
+  const hapticsMode = getHapticsEngineMode();
+  const hapticsModeLabel =
+    hapticsMode === 'turbo_jsi'
+      ? 'TurboHaptics JSI Native'
+      : hapticsMode === 'android_lra_fallback'
+        ? 'Android LRA Pulse Fallback'
+        : hapticsMode === 'expo_haptics'
+          ? 'Expo Haptics'
+          : 'Web Preview (Silent)';
 
   return (
     <EditorialSurface spotX={0.5} spotY={activeTab === 'train' ? 0.42 : 0.25}>
@@ -249,7 +317,9 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
           <Pressable
             testID="theme-wipe-toggle"
             accessibilityRole="button"
-            accessibilityLabel={mode === 'dark' ? 'Switch to Museum Paper light theme' : 'Switch to Warm Obsidian dark theme'}
+            accessibilityLabel={
+              mode === 'dark' ? 'Switch to Museum Paper light theme' : 'Switch to Carbon Obsidian dark theme'
+            }
             hitSlop={6}
             onPress={handleToggleTheme}
             style={[
@@ -270,22 +340,30 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                 fontSize: typeScale.monoMicro.fontSize,
               }}
             >
-              {mode === 'dark' ? 'OBSIDIAN' : 'PAPER'}
+              {mode === 'dark' ? 'CARBON' : 'PAPER'}
             </Text>
           </Pressable>
         </View>
 
-        {/* Active Gallery Workspace */}
+        {/* Active Gallery Workspace with Reanimated Shared-Axis Entrance */}
         <View style={styles.workspace}>
           {activeTab === 'train' ? (
-            <View style={styles.trainRoot}>
+            <Animated.View
+              key="tab-train"
+              entering={
+                reducedMotion
+                  ? undefined
+                  : FadeInDown.duration(motion.durationMs.normal).springify().damping(24)
+              }
+              style={styles.trainRoot}
+            >
               <View
                 style={[
                   styles.trainTitleRow,
                   { paddingHorizontal: spacing.xl, paddingTop: spacing.xs },
                 ]}
               >
-                <View>
+                <View style={styles.trainTitleCopy}>
                   <Text
                     style={{
                       color: palette.inkPrimary,
@@ -358,115 +436,186 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                 <TactileButton
                   testID="train-begin-session-btn"
                   label="Begin Session"
-                  secondaryMeta="42m  6 lifts"
+                  secondaryMeta="42m  /  6 lifts"
                   variant="primary"
                   onPress={() => setActiveTab('log')}
                 />
               </View>
-            </View>
+            </Animated.View>
           ) : null}
 
           {activeTab === 'log' ? (
-            <EffortlessLoggerStage
-              sessionTitle="Full Body A"
-              unit={unit}
-              exercises={exercises}
-              activeExerciseIndex={activeExerciseIndex}
-              activeSetIndex={activeSetIndex}
-              restRemainingSec={restRemainingSec}
-              restTotalSec={restTotalSec}
-              canUndoLastLog={undoSnapshot !== null}
-              onSelectSet={(exIdx, sIdx) => {
-                setActiveExerciseIndex(exIdx);
-                setActiveSetIndex(sIdx);
-              }}
-              onAddSet={handleAddSet}
-              onChangeWeightKg={(exIdx, sIdx, nextKg) =>
-                updateSetField(exIdx, sIdx, (s) => ({ ...s, weightKg: nextKg }))
+            <Animated.View
+              key="tab-log"
+              entering={
+                reducedMotion
+                  ? undefined
+                  : FadeInDown.duration(motion.durationMs.normal).springify().damping(24)
               }
-              onChangeReps={(exIdx, sIdx, nextReps) =>
-                updateSetField(exIdx, sIdx, (s) => ({ ...s, reps: nextReps }))
-              }
-              onChangeRir={(exIdx, sIdx, nextRir) =>
-                updateSetField(exIdx, sIdx, (s) => ({ ...s, rir: nextRir }))
-              }
-              onLogActiveSet={handleLogActiveSet}
-              onUndoLastLog={() => {
-                if (!undoSnapshot) return;
-                setExercises(undoSnapshot.exercises);
-                setActiveExerciseIndex(undoSnapshot.activeExerciseIndex);
-                setActiveSetIndex(undoSnapshot.activeSetIndex);
-                setUndoSnapshot(null);
-              }}
-              onAddRestSeconds={(delta) => {
-                setRestRemainingSec((prev) => prev + delta);
-                setRestTotalSec((prev) => Math.max(prev, restRemainingSec + delta));
-              }}
-              onSkipRest={() => setRestRemainingSec(0)}
-            />
+              style={styles.trainRoot}
+            >
+              <EffortlessLoggerStage
+                sessionTitle="Full Body A"
+                unit={unit}
+                exercises={exercises}
+                activeExerciseIndex={activeExerciseIndex}
+                activeSetIndex={activeSetIndex}
+                restRemainingSec={restRemainingSec}
+                restTotalSec={restTotalSec}
+                canUndoLastLog={undoSnapshot !== null}
+                onSelectSet={(exIdx, sIdx) => {
+                  setActiveExerciseIndex(exIdx);
+                  setActiveSetIndex(sIdx);
+                }}
+                onAddSet={handleAddSet}
+                onChangeWeightKg={(exIdx, sIdx, nextKg) =>
+                  updateSetField(exIdx, sIdx, (s) => ({ ...s, weightKg: nextKg }))
+                }
+                onChangeReps={(exIdx, sIdx, nextReps) =>
+                  updateSetField(exIdx, sIdx, (s) => ({ ...s, reps: nextReps }))
+                }
+                onChangeRir={(exIdx, sIdx, nextRir) =>
+                  updateSetField(exIdx, sIdx, (s) => ({ ...s, rir: nextRir }))
+                }
+                onLogActiveSet={handleLogActiveSet}
+                onUndoLastLog={() => {
+                  if (!undoSnapshot) return;
+                  setExercises(undoSnapshot.exercises);
+                  setActiveExerciseIndex(undoSnapshot.activeExerciseIndex);
+                  setActiveSetIndex(undoSnapshot.activeSetIndex);
+                  setUndoSnapshot(null);
+                }}
+                onAddRestSeconds={(delta) => {
+                  setRestRemainingSec((prev) => prev + delta);
+                  setRestTotalSec((prev) => Math.max(prev, restRemainingSec + delta));
+                }}
+                onSkipRest={() => setRestRemainingSec(0)}
+              />
+            </Animated.View>
           ) : null}
 
           {activeTab === 'lab' ? (
-            <ScrollView
-              contentContainerStyle={{
-                paddingHorizontal: spacing.xl,
-                paddingVertical: spacing.md,
-                gap: spacing.md,
-              }}
+            <Animated.View
+              key="tab-lab"
+              entering={
+                reducedMotion
+                  ? undefined
+                  : FadeInDown.duration(motion.durationMs.normal).springify().damping(24)
+              }
+              style={styles.trainRoot}
             >
-              <Text
-                style={{
-                  color: palette.inkPrimary,
-                  fontFamily: fonts.displayMedium,
-                  fontSize: typeScale.sheetTitle.fontSize,
+              <ScrollView
+                contentContainerStyle={{
+                  paddingHorizontal: spacing.xl,
+                  paddingVertical: spacing.md,
+                  gap: spacing.md,
                 }}
               >
-                Sensory &amp; Contrast Lab
-              </Text>
-              <Text
-                style={{
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.sansRegular,
-                  fontSize: typeScale.body.fontSize,
-                }}
-              >
-                {`Skia GPU Shader: ${skiaAvailable ? 'Active (Graphite + Vulkan)' : 'Clean Safe Fallback'} | Mode: ${mode}`}
-              </Text>
-
-              <View
-                style={[
-                  styles.labCard,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor: palette.hairline,
-                    borderRadius: radii.lg,
-                    padding: spacing.md,
-                    gap: spacing.sm,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: palette.inkPrimary,
-                    fontFamily: fonts.sansSemiBold,
-                    fontSize: typeScale.rowTitle.fontSize,
-                  }}
-                >
-                  Turbo Haptics Verification
-                </Text>
-                <View style={[styles.hapticGrid, { gap: spacing.xs }]}>
-                  <TactileButton label="Key Tap" variant="secondary" onPress={() => haptics.keyTap()} />
-                  <TactileButton label="Clock Tick" variant="secondary" onPress={() => haptics.clockTick()} />
-                  <TactileButton label="Log Set" variant="secondary" onPress={() => haptics.logSet()} />
-                  <TactileButton label="PR Pulse" variant="secondary" onPress={() => haptics.prPulse()} />
+                <View>
+                  <Text
+                    style={{
+                      color: palette.inkPrimary,
+                      fontFamily: fonts.displayMedium,
+                      fontSize: typeScale.sheetTitle.fontSize,
+                    }}
+                  >
+                    Sensory &amp; Motion Lab
+                  </Text>
+                  <Text
+                    style={{
+                      color: palette.inkSecondary,
+                      fontFamily: fonts.sansRegular,
+                      fontSize: typeScale.meta.fontSize,
+                      marginTop: spacing.xxs,
+                    }}
+                  >
+                    {`Shader: ${skiaAvailable ? 'Skia v3 Active' : 'Safe Surface (Rebuild APK for Skia v3)'}`}
+                  </Text>
+                  <Text
+                    style={{
+                      color: palette.inkSecondary,
+                      fontFamily: fonts.sansRegular,
+                      fontSize: typeScale.meta.fontSize,
+                      marginTop: 2,
+                    }}
+                  >
+                    {`Haptics: ${hapticsModeLabel}`}
+                  </Text>
                 </View>
-              </View>
-            </ScrollView>
+
+                <Animated.View
+                  style={[
+                    styles.labCard,
+                    labSpringStyle,
+                    {
+                      backgroundColor: palette.surface,
+                      borderColor: palette.hairline,
+                      borderRadius: radii.lg,
+                      padding: spacing.md,
+                      gap: spacing.sm,
+                    },
+                  ]}
+                >
+                  <View style={styles.labCardHead}>
+                    <Text
+                      style={{
+                        color: palette.inkPrimary,
+                        fontFamily: fonts.sansSemiBold,
+                        fontSize: typeScale.rowTitle.fontSize,
+                      }}
+                    >
+                      Tactile Feedback &amp; Spring
+                    </Text>
+                    <Text
+                      style={{
+                        color: palette.accent,
+                        fontFamily: fonts.monoMedium,
+                        fontSize: typeScale.monoMicro.fontSize,
+                      }}
+                    >
+                      {lastHapticLabel}
+                    </Text>
+                  </View>
+
+                  <View style={[styles.hapticGrid, { rowGap: spacing.xs, columnGap: spacing.xs }]}>
+                    <TactileButton
+                      label="Key Tap"
+                      variant="secondary"
+                      style={styles.hapticTile}
+                      onPress={() => triggerLabFeedback('Key Tap (10ms)', () => haptics.keyTap())}
+                    />
+                    <TactileButton
+                      label="Clock Tick"
+                      variant="secondary"
+                      style={styles.hapticTile}
+                      onPress={() => triggerLabFeedback('Clock Tick (8ms)', () => haptics.clockTick())}
+                    />
+                    <TactileButton
+                      label="Log Set"
+                      variant="secondary"
+                      style={styles.hapticTile}
+                      onPress={() => triggerLabFeedback('Log Set (24ms)', () => haptics.logSet())}
+                    />
+                    <TactileButton
+                      label="PR Pulse"
+                      variant="secondary"
+                      style={styles.hapticTile}
+                      onPress={() => triggerLabFeedback('PR Dual Pulse', () => haptics.prPulse())}
+                    />
+                  </View>
+                </Animated.View>
+              </ScrollView>
+            </Animated.View>
           ) : null}
         </View>
 
-        {/* Clean 3-Tab Bottom Floor */}
+        {/* Clean 3-Tab Bottom Floor with Sliding Active Indicator */}
         <View
+          onLayout={(e) => {
+            if (e.nativeEvent.layout.width > 0) {
+              setFloorWidth(e.nativeEvent.layout.width);
+            }
+          }}
           style={[
             styles.tabFloor,
             {
@@ -476,7 +625,15 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
             },
           ]}
         >
-          {(['train', 'log', 'lab'] as const).map((tab) => {
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.tabIndicator,
+              slidingTabIndicatorStyle,
+              { backgroundColor: palette.accent },
+            ]}
+          />
+          {TAB_ORDER.map((tab) => {
             const on = activeTab === tab;
             const label = tab === 'train' ? 'Train' : tab === 'log' ? 'Log' : 'Lab';
             const iconColor = on ? palette.inkPrimary : palette.inkTertiary;
@@ -493,9 +650,6 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                 }}
                 style={[styles.tabBtn, { minHeight: targets.primary }]}
               >
-                {on ? (
-                  <View style={[styles.tabIndicator, { backgroundColor: palette.accent }]} />
-                ) : null}
                 {tab === 'train' ? (
                   <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
                     <Path
@@ -608,31 +762,41 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'space-between',
   },
+  trainTitleCopy: {
+    flexShrink: 1,
+  },
   readinessCol: {
     alignItems: 'flex-end',
   },
   labCard: {
     borderWidth: 1,
   },
+  labCardHead: {
+    gap: 4,
+  },
   hapticGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
   },
+  hapticTile: {
+    flexBasis: '47%',
+    flexGrow: 1,
+  },
   tabFloor: {
     flexDirection: 'row',
     borderTopWidth: 1,
+    position: 'relative',
   },
   tabBtn: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
   },
   tabIndicator: {
     position: 'absolute',
     top: 0,
-    width: 28,
-    height: 2,
+    start: 0,
+    height: 2.5,
   },
   tabnum: {
     fontVariant: ['tabular-nums'],
