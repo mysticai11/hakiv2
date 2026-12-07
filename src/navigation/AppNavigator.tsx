@@ -99,12 +99,14 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
   const [barWidth, setBarWidth] = useState(360);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const isPaused = Boolean(activeSession?.isPaused);
   useEffect(() => {
     if (!activeSession) return undefined;
     setNowMs(Date.now());
+    if (isPaused) return undefined;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [activeSession]);
+  }, [activeSession, isPaused]);
 
   const tabIndexValue = useSharedValue(state.index);
   useEffect(() => {
@@ -131,7 +133,10 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
 
   const focusedEx =
     activeSession?.exercises[focusedExerciseIndex] ?? activeSession?.exercises[0];
-  const currentExName = focusedEx?.name ?? 'Active Session';
+  const currentExName =
+    activeSession && activeSession.exercises.length === 0
+      ? 'Empty Workout — Tap to add lift'
+      : focusedEx?.name ?? 'Active Session';
   const elapsedSec = activeSession ? computeSessionElapsedSeconds(activeSession, nowMs) : 0;
 
   return (
@@ -199,7 +204,7 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
                   },
                 ]}
               >
-                {`${activeSession.name}  /  ${formatElapsedClock(elapsedSec)}`}
+                {`${activeSession.name}  /  ${formatElapsedClock(elapsedSec)}${activeSession.isPaused ? ' (Paused)' : ''}`}
               </Text>
             </View>
             <Text

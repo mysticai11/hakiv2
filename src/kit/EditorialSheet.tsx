@@ -1,14 +1,18 @@
-import React, { useEffect, useRef } from 'react';
-import { StyleSheet, View, type ViewStyle } from 'react-native';
+import React, { useEffect, useRef, type ComponentProps, type ComponentRef, type RefObject } from 'react';
+import { ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 import { TrueSheet } from '@lodev09/react-native-true-sheet';
 import { registerOpenSheet, unregisterOpenSheet } from '../navigation/sheetRegistry';
 import { useTheme } from '../theme';
+
+export type SheetScrollRef = RefObject<ComponentRef<typeof ScrollView> | null>;
 
 export interface EditorialSheetProps {
   readonly sheetId: string;
   readonly visible: boolean;
   readonly onDismiss: () => void;
   readonly detents?: readonly ('auto' | number)[];
+  readonly scrollableRef?: SheetScrollRef | ComponentProps<typeof TrueSheet>['scrollableRef'];
+  readonly scrollableOptions?: ComponentProps<typeof TrueSheet>['scrollableOptions'];
   readonly testID?: string;
   readonly contentStyle?: ViewStyle;
   readonly children: React.ReactNode;
@@ -24,6 +28,8 @@ export function EditorialSheet({
   visible,
   onDismiss,
   detents = ['auto', 0.72],
+  scrollableRef,
+  scrollableOptions,
   testID,
   contentStyle,
   children,
@@ -53,6 +59,8 @@ export function EditorialSheet({
       detents={[...detents]}
       cornerRadius={radii.sheet}
       backgroundColor={palette.surface}
+      scrollableRef={scrollableRef as ComponentProps<typeof TrueSheet>['scrollableRef']}
+      scrollableOptions={scrollableOptions}
       grabber
       dimmed
       onDidDismiss={() => {

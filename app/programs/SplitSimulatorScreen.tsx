@@ -95,6 +95,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
   const excludedMuscles = useV3EnginesStore((s) => s.excludedMuscles);
   const toggleExcludedMuscle = useV3EnginesStore((s) => s.toggleExcludedMuscle);
 
+  const addLiftScrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   const customExercises = useMemo(() => profile?.customExercises ?? [], [profile?.customExercises]);
   const [draftProgram, setDraftProgram] = useState<TrainingProgram>(() =>
     profile?.program ?? createProgramFromPreset('prime_hypertrophy_5d', getLocalDateKey(Date.now()), customExercises)
@@ -1081,6 +1082,8 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
         visible={addLiftSheetOpen}
         onDismiss={() => setAddLiftSheetOpen(false)}
         detents={[0.75]}
+        scrollableRef={addLiftScrollRef}
+        scrollableOptions={{ scrollingExpandsSheet: false }}
         testID="split-add-lift-sheet"
       >
         <View style={{ gap: spacing.sm }}>
@@ -1107,7 +1110,12 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
               },
             ]}
           />
-          <ScrollView style={{ maxHeight: 340 }}>
+          <ScrollView
+            ref={addLiftScrollRef}
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            style={{ maxHeight: 340 }}
+          >
             <View style={{ gap: spacing.xs }}>
               {catalogMatches.map((ex) => (
                 <Pressable

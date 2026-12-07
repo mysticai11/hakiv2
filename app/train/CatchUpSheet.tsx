@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { scheduler } from '../../src/domain';
 import { formatDateShort } from '../../src/domain/formatters';
@@ -28,10 +28,17 @@ export function CatchUpSheet({
 }: CatchUpSheetProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
   const profile = useActiveSessionStore((s) => s.profile);
+  const activeSession = useActiveSessionStore((s) => s.activeSession);
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
   const rollingCycle = useV3EnginesStore((s) => s.rollingCycle);
   const scheduleOverrides = useV3EnginesStore((s) => s.scheduleOverrides);
   const applyCatchUpOption = useV3EnginesStore((s) => s.applyCatchUpOption);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible) setConfirmAction(null);
+  }, [visible]);
 
   const options = useMemo(() => {
     if (!missed || !profile?.program) return [];
@@ -48,15 +55,28 @@ export function CatchUpSheet({
   }, [missed, profile?.program, profile?.customExercises, rollingCycle, scheduleOverrides, todayKey]);
 
   const handleChoose = async (opt: scheduler.CatchUpOption) => {
-    await applyCatchUpOption(opt);
-    haptics.confirm();
-    onDismiss();
-    if ((opt.action === 'run_today' || opt.action === 'shift_forward') && missed && profile?.program) {
-      const targetDay = profile.program.days.find((d) => d.id === missed.dayId);
-      if (targetDay) {
-        await startProgramDaySession(targetDay, todayKey, Date.now(), false);
-        onRunTodayStarted?.();
+    if (busyAction !== null) return;
+    const startsSession = opt.action === 'run_today' || opt.action === 'shift_forward';
+    if (startsSession && activeSession && confirmAction !== opt.action) {
+      haptics.lightTick();
+      setConfirmAction(opt.action);
+      return;
+    }
+    setBusyAction(opt.action);
+    try {
+      await applyCatchUpOption(opt);
+      haptics.confirm();
+      setConfirmAction(null);
+      onDismiss();
+      if (startsSession && missed && profile?.program) {
+        const targetDay = profile.program.days.find((d) => d.id === missed.dayId);
+        if (targetDay) {
+          await startProgramDaySession(targetDay, todayKey, Date.now(), false);
+          onRunTodayStarted?.();
+        }
       }
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -130,8 +150,13 @@ export function CatchUpSheet({
               </Text>
               <TactileButton
                 testID={`catchup-${opt.action}-btn`}
-                label={opt.label}
+                label={
+                  confirmAction === opt.action && activeSession
+                    ? `Replace "${activeSession.name}" & ${opt.label}`
+                    : opt.label
+                }
                 variant={opt.action === 'run_today' ? 'primary' : 'secondary'}
+                disabled={busyAction !== null}
                 onPress={() => void handleChoose(opt)}
               />
             </View>

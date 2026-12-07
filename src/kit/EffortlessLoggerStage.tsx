@@ -61,6 +61,11 @@ export interface LoggerExerciseDraft {
   readonly sets: readonly LoggerSetDraft[];
 }
 
+export interface LogSetOverrides {
+  readonly weightKg?: number | null;
+  readonly reps?: number;
+}
+
 export interface EffortlessLoggerStageProps {
   readonly sessionTitle: string;
   readonly unit: WeightUnit;
@@ -73,10 +78,10 @@ export interface EffortlessLoggerStageProps {
   readonly canUndoLastLog: boolean;
   readonly onSelectSet: (exerciseIdx: number, setIdx: number) => void;
   readonly onAddSet: (exerciseIdx: number) => void;
-  readonly onChangeWeightKg: (exerciseIdx: number, setIdx: number, nextKg: number) => void;
+  readonly onChangeWeightKg: (exerciseIdx: number, setIdx: number, nextKg: number | null) => void;
   readonly onChangeReps: (exerciseIdx: number, setIdx: number, nextReps: number) => void;
   readonly onChangeRir: (exerciseIdx: number, setIdx: number, nextRir: number) => void;
-  readonly onLogActiveSet: () => void;
+  readonly onLogActiveSet: (overrides?: LogSetOverrides) => void;
   readonly onUndoLastLog: () => void;
   readonly onAddRestSeconds: (deltaSec: number) => void;
   readonly onSkipRest: () => void;
@@ -139,7 +144,19 @@ export function EffortlessLoggerStage({
   const repsInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const [editingWeight, setEditingWeight] = useState<string | null>(null);
   const [editingReps, setEditingReps] = useState<string | null>(null);
+  const editingWeightRef = useRef<string | null>(null);
+  const editingRepsRef = useRef<string | null>(null);
   const [earnedBurstCount, setEarnedBurstCount] = useState(0);
+
+  const setWeightDraft = (next: string | null) => {
+    editingWeightRef.current = next;
+    setEditingWeight(next);
+  };
+
+  const setRepsDraft = (next: string | null) => {
+    editingRepsRef.current = next;
+    setEditingReps(next);
+  };
 
   const activeExercise = exercises[activeExerciseIndex] ?? exercises[0];
   const activeSet = activeExercise?.sets[activeSetIndex] ?? activeExercise?.sets[0];
@@ -344,7 +361,7 @@ export function EffortlessLoggerStage({
   };
 
   const stepWeightBy = (dir: -1 | 1) => {
-    setEditingWeight(null);
+    setWeightDraft(null);
     const baseKg = activeSet.weightKg ?? 0;
     const rawNext = Math.max(0, baseKg + dir * resolvedStepKg);
     const snapped = snapToStepKg(rawNext, resolvedStepKg, dir > 0 ? 'up' : 'down', unit);
@@ -352,25 +369,35 @@ export function EffortlessLoggerStage({
   };
 
   const stepRepsBy = (dir: -1 | 1) => {
-    setEditingReps(null);
-    onChangeReps(activeExerciseIndex, activeSetIndex, Math.max(0, activeSet.reps + dir));
+    setRepsDraft(null);
+    onChangeReps(activeExerciseIndex, activeSetIndex, Math.max(1, activeSet.reps + dir));
   };
 
-  const commitWeightText = (raw: string) => {
-    setEditingWeight(null);
-    const parsed = Number.parseFloat(raw.replace(',', '.'));
+  const commitWeightText = (raw: string): number | null | undefined => {
+    setWeightDraft(null);
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      onChangeWeightKg(activeExerciseIndex, activeSetIndex, null);
+      return null;
+    }
+    const parsed = Number.parseFloat(trimmed.replace(',', '.'));
     if (Number.isFinite(parsed) && parsed >= 0) {
       const nextKg = unitToKg(parsed, unit);
       onChangeWeightKg(activeExerciseIndex, activeSetIndex, nextKg);
+      return nextKg;
     }
+    return undefined;
   };
 
-  const commitRepsText = (raw: string) => {
-    setEditingReps(null);
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isFinite(parsed) && parsed >= 0) {
-      onChangeReps(activeExerciseIndex, activeSetIndex, parsed);
+  const commitRepsText = (raw: string): number | undefined => {
+    setRepsDraft(null);
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.max(1, Math.min(999, parsed));
+      onChangeReps(activeExerciseIndex, activeSetIndex, clamped);
+      return clamped;
     }
+    return undefined;
   };
 
   const primaryCtaLabel = `Log Set ${activeSetIndex + 1}`;
@@ -890,13 +917,15 @@ export function EffortlessLoggerStage({
                 placeholder="BW"
                 placeholderTextColor={palette.inkTertiary}
                 value={editingWeight ?? formattedWeight}
-                onFocus={() => setEditingWeight(formattedWeight)}
-                onChangeText={setEditingWeight}
+                onFocus={() => setWeightDraft(formattedWeight)}
+                onChangeText={setWeightDraft}
                 onBlur={() => {
-                  if (editingWeight !== null) commitWeightText(editingWeight);
+                  const draft = editingWeightRef.current;
+                  if (draft !== null) commitWeightText(draft);
                 }}
                 onSubmitEditing={() => {
-                  if (editingWeight !== null) commitWeightText(editingWeight);
+                  const draft = editingWeightRef.current;
+                  if (draft !== null) commitWeightText(draft);
                   repsInputRef.current?.focus();
                 }}
                 style={[
@@ -971,13 +1000,15 @@ export function EffortlessLoggerStage({
                 keyboardType="number-pad"
                 returnKeyType="done"
                 value={editingReps ?? String(activeSet.reps)}
-                onFocus={() => setEditingReps(String(activeSet.reps))}
-                onChangeText={setEditingReps}
+                onFocus={() => setRepsDraft(String(activeSet.reps))}
+                onChangeText={setRepsDraft}
                 onBlur={() => {
-                  if (editingReps !== null) commitRepsText(editingReps);
+                  const draft = editingRepsRef.current;
+                  if (draft !== null) commitRepsText(draft);
                 }}
                 onSubmitEditing={() => {
-                  if (editingReps !== null) commitRepsText(editingReps);
+                  const draft = editingRepsRef.current;
+                  if (draft !== null) commitRepsText(draft);
                 }}
                 style={[
                   styles.heroInput,
@@ -1106,6 +1137,25 @@ export function EffortlessLoggerStage({
             silentHaptic
             style={styles.logPrimaryBtn}
             onPress={() => {
+              const overrides: { weightKg?: number | null; reps?: number } = {};
+              const pendingWeight = editingWeightRef.current;
+              const pendingReps = editingRepsRef.current;
+              if (pendingWeight !== null) {
+                const committedKg = commitWeightText(pendingWeight);
+                if (committedKg !== undefined) {
+                  overrides.weightKg = committedKg;
+                }
+              }
+              if (pendingReps !== null) {
+                const committedReps = commitRepsText(pendingReps);
+                if (committedReps !== undefined) {
+                  overrides.reps = committedReps;
+                }
+              }
+              if (overrides.reps === undefined && activeSet.reps <= 0) {
+                overrides.reps = 1;
+                onChangeReps(activeExerciseIndex, activeSetIndex, 1);
+              }
               const isFreshCompletion = !activeSet.isCompleted;
               const remainingOtherSets = activeExercise.sets.filter(
                 (s, idx) => !s.isCompleted && idx !== activeSetIndex
@@ -1121,7 +1171,9 @@ export function EffortlessLoggerStage({
                 }
               }
               haptics.logSet();
-              onLogActiveSet();
+              onLogActiveSet(
+                'weightKg' in overrides || 'reps' in overrides ? overrides : undefined
+              );
             }}
           />
           {canUndoLastLog ? (

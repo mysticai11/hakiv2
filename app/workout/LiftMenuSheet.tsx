@@ -90,6 +90,7 @@ export function LiftMenuSheet({
   const [activeTab, setActiveTab] = useState<LiftMenuTab>('actions');
   const [addSearch, setAddSearch] = useState('');
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const sheetScrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const exercise = activeSession?.exercises[exerciseIndex] ?? null;
   const activeSet = exercise?.sets[setIndex] ?? exercise?.sets[0] ?? null;
@@ -161,6 +162,8 @@ export function LiftMenuSheet({
       visible={visible}
       onDismiss={onDismiss}
       detents={[0.85]}
+      scrollableRef={sheetScrollRef}
+      scrollableOptions={{ scrollingExpandsSheet: false }}
       testID="lift-menu-sheet"
     >
       <View style={{ gap: spacing.md }}>
@@ -199,7 +202,13 @@ export function LiftMenuSheet({
           ]}
         />
 
-        <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
+        <ScrollView
+          ref={sheetScrollRef}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          style={{ maxHeight: 420 }}
+        >
           {activeTab === 'actions' ? (
             <View style={{ gap: spacing.md, paddingBottom: spacing.md }}>
               {/* Warmup & Superset Quick Actions */}

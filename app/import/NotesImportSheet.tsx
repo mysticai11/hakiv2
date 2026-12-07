@@ -39,6 +39,7 @@ export function NotesImportSheet({
   const [resolutions, setResolutions] = useState<Readonly<Record<string, string>>>({});
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const previewScrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const parsed = useMemo(() => {
     if (!rawText.trim()) return null;
@@ -108,6 +109,8 @@ export function NotesImportSheet({
       visible={visible}
       onDismiss={onDismiss}
       detents={[0.9]}
+      scrollableRef={previewScrollRef}
+      scrollableOptions={{ scrollingExpandsSheet: false }}
       testID="notes-import-sheet"
     >
       <View style={{ gap: spacing.md }}>
@@ -170,7 +173,13 @@ export function NotesImportSheet({
           ]}
         />
 
-        <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 230 }}>
+        <ScrollView
+          ref={previewScrollRef}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          style={{ maxHeight: 230 }}
+        >
           {parsed ? (
             <View style={{ gap: spacing.sm }}>
               <View

@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { tapeReview } from '../../src/domain';
-import { computeWorkoutVolumeKg, getWorkingSetsCount } from '../../src/domain/analytics';
+import { loadModes, tapeReview } from '../../src/domain';
+import { getWorkingSetsCount } from '../../src/domain/analytics';
 import { formatDuration, formatTonnage } from '../../src/domain/formatters';
+import type { WorkoutRecord } from '../../src/domain/types';
 import {
   ArchivalPixelSeal,
   EarnedVfxBurst,
@@ -46,9 +47,20 @@ export function FinishWorkoutChainSheet({
   const lastCompletedSummary = useActiveSessionStore((s) => s.lastCompletedSummary);
 
   const [sessionNotes, setSessionNotes] = useState('');
+  const [durationOffsetMin, setDurationOffsetMin] = useState(0);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [saving, setSaving] = useState(false);
   const [vfxCount, setVfxCount] = useState(0);
+
+  useEffect(() => {
+    if (visible) {
+      setDurationOffsetMin(0);
+      setConfirmDiscard(false);
+    }
+  }, [visible]);
+
+  const rawDurationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
+  const resolvedDurationMinutes = Math.max(1, rawDurationMinutes + durationOffsetMin);
 
   const draftStats = useMemo(() => {
     if (!activeSession) return { sets: 0, volumeKg: 0 };
@@ -56,16 +68,33 @@ export function FinishWorkoutChainSheet({
       (sum, ex) => sum + ex.sets.filter((s) => s.isCompleted && s.setType !== 'warmup').length,
       0
     );
-    const volumeKg = activeSession.exercises.reduce(
-      (sum, ex) =>
-        sum +
-        ex.sets
-          .filter((s) => s.isCompleted && s.setType !== 'warmup')
-          .reduce((acc, s) => acc + (s.weightKg ?? 0) * s.reps, 0),
-      0
-    );
+    const completedSnapshot: WorkoutRecord = {
+      id: activeSession.id,
+      profileId: activeSession.profileId,
+      dateKey: activeSession.dateKey,
+      name: activeSession.name,
+      durationMinutes: resolvedDurationMinutes,
+      exercises: activeSession.exercises.map((ex) => ({
+        ...ex,
+        sets: ex.sets.filter((s) => s.isCompleted),
+      })),
+    };
+    const volumeKg = loadModes.getWorkoutTonnageWithModes(completedSnapshot, {
+      customExercises: profile?.customExercises ?? [],
+      weights: profile?.weights ?? [],
+      dateKey: activeSession.dateKey,
+    });
     return { sets: workingSets, volumeKg };
-  }, [activeSession]);
+  }, [activeSession, profile?.customExercises, profile?.weights, resolvedDurationMinutes]);
+
+  const savedTonnageKg = useMemo(() => {
+    if (!lastCompletedSummary) return 0;
+    return loadModes.getWorkoutTonnageWithModes(lastCompletedSummary.workout, {
+      customExercises: profile?.customExercises ?? [],
+      weights: profile?.weights ?? [],
+      dateKey: lastCompletedSummary.workout.dateKey,
+    });
+  }, [lastCompletedSummary, profile?.customExercises, profile?.weights]);
 
   const savedReview = useMemo(() => {
     if (!lastCompletedSummary || !profile) return null;
@@ -81,11 +110,12 @@ export function FinishWorkoutChainSheet({
   }, [lastCompletedSummary, profile, unit]);
 
   const handleSaveWorkout = async () => {
-    if (saving || !activeSession) return;
+    if (saving || !activeSession || draftStats.sets === 0) return;
     setSaving(true);
     try {
       const summary = await finishWorkout({
         notes: sessionNotes.trim() || undefined,
+        overrideDurationMinutes: durationOffsetMin !== 0 ? resolvedDurationMinutes : undefined,
         nowMs: Date.now(),
       });
       if (summary && summary.prCount > 0) {
@@ -181,7 +211,7 @@ export function FinishWorkoutChainSheet({
                   VOLUME
                 </Text>
                 <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.rowTitle.fontSize }]}>
-                  {formatTonnage(computeWorkoutVolumeKg(lastCompletedSummary.workout), unit).compact}
+                  {formatTonnage(savedTonnageKg, unit).compact}
                 </Text>
               </View>
               <View>
@@ -282,9 +312,58 @@ export function FinishWorkoutChainSheet({
                 marginTop: 2,
               }}
             >
-              {`${draftStats.sets} completed working sets  /  ${formatTonnage(draftStats.volumeKg, unit).compact}  /  ${formatDuration(Math.max(1, Math.round(elapsedSeconds / 60)))}`}
+              {`${draftStats.sets} completed working sets  /  ${formatTonnage(draftStats.volumeKg, unit).compact}  /  ${formatDuration(resolvedDurationMinutes)}`}
             </Text>
           </View>
+
+          <View
+            style={[
+              styles.durationRow,
+              {
+                backgroundColor: palette.well,
+                borderColor: palette.wellBorder,
+                borderRadius: radii.md,
+                padding: spacing.sm,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <View style={styles.flexCol}>
+              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
+                SESSION DURATION
+              </Text>
+              <Text testID="finish-duration-value" style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.rowTitle.fontSize }]}>
+                {formatDuration(resolvedDurationMinutes)}
+              </Text>
+            </View>
+            <TactileButton
+              testID="finish-duration-minus-btn"
+              label="-5m"
+              variant="stepper"
+              accessibilityLabel="Subtract 5 minutes from workout duration"
+              onPress={() => setDurationOffsetMin((d) => Math.max(1 - rawDurationMinutes, d - 5))}
+            />
+            <TactileButton
+              testID="finish-duration-plus-btn"
+              label="+5m"
+              variant="stepper"
+              accessibilityLabel="Add 5 minutes to workout duration"
+              onPress={() => setDurationOffsetMin((d) => Math.min(360 - rawDurationMinutes, d + 5))}
+            />
+          </View>
+
+          {draftStats.sets === 0 ? (
+            <Text
+              testID="finish-empty-warning"
+              style={{
+                color: palette.danger,
+                fontFamily: fonts.sansMedium,
+                fontSize: typeScale.meta.fontSize,
+              }}
+            >
+              Log at least 1 completed working set before saving, or discard this session.
+            </Text>
+          ) : null}
 
           <TextInput
             testID="finish-notes-input"
@@ -312,7 +391,7 @@ export function FinishWorkoutChainSheet({
             testID="finish-confirm-save-btn"
             label={saving ? 'Saving…' : 'Save & Review Workout'}
             variant="primary"
-            disabled={saving}
+            disabled={saving || draftStats.sets === 0}
             onPress={() => void handleSaveWorkout()}
           />
 
@@ -342,6 +421,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: 12,
+  },
+  durationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
   },
   noteInput: {
     borderWidth: 1,

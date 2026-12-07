@@ -48,6 +48,7 @@ export function WorkoutDetailScreen({
   const unit = usePreferencesStore((s) => s.unit);
 
   const profile = useActiveSessionStore((s) => s.profile);
+  const activeSession = useActiveSessionStore((s) => s.activeSession);
   const updateWorkoutRecord = useActiveSessionStore((s) => s.updateWorkoutRecord);
   const deleteWorkoutRecord = useActiveSessionStore((s) => s.deleteWorkoutRecord);
   const repeatWorkoutSession = useActiveSessionStore((s) => s.repeatWorkoutSession);
@@ -61,6 +62,8 @@ export function WorkoutDetailScreen({
   const [editWeightStr, setEditWeightStr] = useState('');
   const [editRepsStr, setEditRepsStr] = useState('');
   const [confirmDeleteWorkout, setConfirmDeleteWorkout] = useState(false);
+  const [confirmReplaceActive, setConfirmReplaceActive] = useState(false);
+  const [repeating, setRepeating] = useState(false);
 
   const review = useMemo(() => {
     if (!workout || !profile) return null;
@@ -260,13 +263,36 @@ export function WorkoutDetailScreen({
 
         <TactileButton
           testID="detail-repeat-workout-btn"
-          label="Repeat Workout"
-          secondaryMeta="Start again today"
+          label={
+            repeating
+              ? 'Starting…'
+              : confirmReplaceActive && activeSession
+                ? `Replace "${activeSession.name}" & Repeat`
+                : 'Repeat Workout'
+          }
+          secondaryMeta={
+            confirmReplaceActive && activeSession
+              ? 'Tap again to replace in-progress workout'
+              : 'Start again today'
+          }
           variant="primary"
+          disabled={repeating}
           onPress={() => {
-            void repeatWorkoutSession(workout, getLocalDateKey(Date.now()), Date.now()).then(() => {
-              onRepeatWorkout?.();
-            });
+            if (repeating) return;
+            if (activeSession && !confirmReplaceActive) {
+              haptics.lightTick();
+              setConfirmReplaceActive(true);
+              return;
+            }
+            setRepeating(true);
+            void repeatWorkoutSession(workout, getLocalDateKey(Date.now()), Date.now())
+              .then(() => {
+                setConfirmReplaceActive(false);
+                onRepeatWorkout?.();
+              })
+              .finally(() => {
+                setRepeating(false);
+              });
           }}
         />
 

@@ -11,8 +11,10 @@ import { PosterStudioScreen } from '../../app/history/PosterStudioScreen';
 import { PlanCalibrationSheet } from '../../app/programs/PlanCalibrationSheet';
 import { SplitSimulatorScreen } from '../../app/programs/SplitSimulatorScreen';
 import { SettingsVaultScreen } from '../../app/settings/SettingsVaultScreen';
+import { TrainFreshSheet } from '../../app/train/TrainFreshSheet';
 import { TrainScreen } from '../../app/train/TrainScreen';
 import { ActiveWorkoutScreen } from '../../app/workout/ActiveWorkoutScreen';
+import { FinishWorkoutChainSheet } from '../../app/workout/FinishWorkoutChainSheet';
 import type { VaultRepository } from '../../src/data/vaultRepository';
 import { passport } from '../../src/domain';
 import {
@@ -445,5 +447,181 @@ describe('Phase 4: Reduce Motion, Stepper Coalescing, 30k-Set Scale & Dual Theme
       );
       expect(screen.getByTestId('train-start-workout-btn')).toBeTruthy();
     }
+  });
+
+  it('flushes uncommitted logger weight/reps inputs when pressing Log Set immediately', async () => {
+    const profile = makeStressProfile(2);
+    useActiveSessionStore.setState({
+      status: 'ready',
+      profile,
+      activeSession: null,
+      lastDeletedSet: null,
+      lastLoggedSetCursor: null,
+    });
+    await useActiveSessionStore
+      .getState()
+      .startProgramDaySession(profile.program.days[0]!, '2026-12-07', Date.now(), false);
+
+    await render(
+      <SafeAreaProvider>
+        <ThemeProvider mode="dark">
+          <ActiveWorkoutScreen onMinimize={() => {}} onWorkoutFinished={() => {}} />
+        </ThemeProvider>
+      </SafeAreaProvider>
+    );
+
+    const weightInput = screen.getByTestId('weight-input');
+    const repsInput = screen.getByTestId('reps-input');
+    await fireEvent(weightInput, 'focus');
+    await fireEvent.changeText(weightInput, '85');
+    await fireEvent(repsInput, 'focus');
+    await fireEvent.changeText(repsInput, '11');
+
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('log-active-set-btn'));
+    });
+
+    const logged = useActiveSessionStore.getState().activeSession?.exercises[0]?.sets[0];
+    expect(logged?.isCompleted).toBe(true);
+    expect(logged?.weightKg).toBe(85);
+    expect(logged?.reps).toBe(11);
+  });
+
+  it('blocks 0-set Finish save, adjusts duration, and matches bilateral dumbbell tonnage', async () => {
+    const profile = makeStressProfile(1);
+    const nowMs = Date.now();
+    useActiveSessionStore.setState({
+      status: 'ready',
+      profile,
+      activeSession: {
+        id: 'wk_db_edge',
+        profileId: profile.id,
+        name: 'DB Edge Test',
+        dateKey: '2026-12-07',
+        programId: null,
+        programDayId: null,
+        isExtra: false,
+        startedAtMs: nowMs - 20 * 60_000,
+        isPaused: false,
+        pausedAtMs: null,
+        accumulatedPausedMs: 0,
+        exercises: [
+          {
+            id: 'ex_db',
+            exerciseId: 'flat_db_press',
+            name: 'Flat Dumbbell Press',
+            primaryMuscle: 'chest',
+            equipment: 'dumbbell',
+            sets: [
+              {
+                id: 's_db_1',
+                setNumber: 1,
+                weightKg: 20,
+                reps: 10,
+                rir: 2,
+                setType: 'working',
+                isCompleted: false,
+                isPR: false,
+                loadMode: 'per_side',
+              },
+            ],
+          },
+        ],
+      },
+      lastCompletedSummary: null,
+    });
+
+    await render(
+      <SafeAreaProvider>
+        <ThemeProvider mode="dark">
+          <FinishWorkoutChainSheet
+            visible
+            elapsedSeconds={1200}
+            onDismiss={() => {}}
+            onCompletedDone={() => {}}
+            onShareDayPoster={() => {}}
+          />
+        </ThemeProvider>
+      </SafeAreaProvider>
+    );
+    await act(async () => {});
+
+    expect(screen.getByTestId('finish-empty-warning')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('finish-confirm-save-btn'));
+    expect(useActiveSessionStore.getState().activeSession).not.toBeNull();
+
+    // Mark the bilateral dumbbell set completed (2 x 20 kg x 10 = 400 kg)
+    await act(async () => {
+      await useActiveSessionStore.getState().logSet({
+        exerciseIndex: 0,
+        setIndex: 0,
+        weightKg: 20,
+        reps: 10,
+        rir: 2,
+        autoStartRest: false,
+      });
+    });
+
+    await fireEvent.press(screen.getByTestId('finish-duration-plus-btn'));
+    expect(screen.getByTestId('finish-duration-value').props.children).toBe('25 min');
+
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('finish-confirm-save-btn'));
+    });
+
+    const saved = useActiveSessionStore.getState().lastCompletedSummary?.workout;
+    expect(saved?.durationMinutes).toBe(25);
+    expect(screen.getByText('400 kg')).toBeTruthy();
+  });
+
+  it('starts empty fallback from Train when no program days exist and guards active session replace', async () => {
+    const emptyProgProfile = {
+      ...makeStressProfile(1),
+      program: {
+        ...makeStressProfile(1).program,
+        days: [],
+      },
+    };
+    useActiveSessionStore.setState({
+      status: 'ready',
+      profile: emptyProgProfile,
+      activeSession: null,
+    });
+
+    const onStartSpy = jest.fn();
+    await render(
+      <SafeAreaProvider>
+        <ThemeProvider mode="dark">
+          <NavigationContainer>
+            <TrainScreen onStartWorkout={onStartSpy} />
+          </NavigationContainer>
+        </ThemeProvider>
+      </SafeAreaProvider>
+    );
+
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('train-start-workout-btn'));
+    });
+    expect(useActiveSessionStore.getState().activeSession).not.toBeNull();
+    expect(onStartSpy).toHaveBeenCalledTimes(1);
+
+    // Quick Fresh Sheet requires explicit 2-tap confirmation when an active session is already running
+    const onStartedFresh = jest.fn();
+    await render(
+      <SafeAreaProvider>
+        <ThemeProvider mode="dark">
+          <TrainFreshSheet visible onDismiss={() => {}} onStarted={onStartedFresh} />
+        </ThemeProvider>
+      </SafeAreaProvider>
+    );
+    await act(async () => {});
+    await fireEvent.press(screen.getByTestId('fresh-start-btn'));
+    expect(screen.getByTestId('fresh-replace-warning')).toBeTruthy();
+    expect(onStartedFresh).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('fresh-start-btn'));
+    });
+    expect(onStartedFresh).toHaveBeenCalledTimes(1);
   });
 });

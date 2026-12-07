@@ -35,6 +35,7 @@ export function CsvTransferSheet({ visible, onDismiss }: CsvTransferSheetProps):
   const [resolutions, setResolutions] = useState<Readonly<Record<string, string>>>({});
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const previewScrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const previewResult = useMemo(() => {
     if (!csvText.trim()) return null;
@@ -127,6 +128,8 @@ export function CsvTransferSheet({ visible, onDismiss }: CsvTransferSheetProps):
       visible={visible}
       onDismiss={onDismiss}
       detents={[0.9]}
+      scrollableRef={previewScrollRef}
+      scrollableOptions={{ scrollingExpandsSheet: false }}
       testID="csv-transfer-sheet"
     >
       <View style={{ gap: spacing.md }}>
@@ -185,7 +188,13 @@ export function CsvTransferSheet({ visible, onDismiss }: CsvTransferSheetProps):
           ]}
         />
 
-        <ScrollView style={{ maxHeight: 200 }} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          ref={previewScrollRef}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          style={{ maxHeight: 200 }}
+          showsVerticalScrollIndicator={false}
+        >
           {previewResult?.error ? (
             <Text style={{ color: palette.danger, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
               {previewResult.error}

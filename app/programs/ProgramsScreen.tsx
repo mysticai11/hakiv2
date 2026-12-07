@@ -5,6 +5,7 @@ import Animated, { Easing, FadeInDown, useReducedMotion } from 'react-native-rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { programStudio } from '../../src/domain';
+import { EXERCISE_CATALOG } from '../../src/domain/exercises/catalog';
 import { getLocalDateKey } from '../../src/domain/program';
 import { TactileButton } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
@@ -50,7 +51,12 @@ export function ProgramsScreen({
   }, [mesocycles, todayKey]);
 
   const programName = profile?.program?.name ?? '5-Day Prime Hypertrophy';
-  const daysPerWeek = profile?.program?.days.length ?? 5;
+  const scheduledWeekdays = profile?.program?.weekSchedule
+    ? Object.values(profile.program.weekSchedule).filter(Boolean).length
+    : 0;
+  const daysPerWeek =
+    scheduledWeekdays > 0 ? scheduledWeekdays : profile?.program?.days.length ?? 5;
+  const totalExercisesCount = EXERCISE_CATALOG.length + (profile?.customExercises.length ?? 0);
 
   const enterAnim = (idx: number) =>
     reducedMotion
@@ -164,7 +170,7 @@ export function ProgramsScreen({
             {
               testID: 'programs-library-row',
               title: 'Exercises & Progress',
-              subtitle: 'Explore 82 lifts, estimated 1-rep maxes, and standards',
+              subtitle: `Explore ${totalExercisesCount} lifts, estimated 1-rep maxes, and standards`,
               onPress: onOpenExerciseLibrary,
             },
             {

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -218,16 +218,37 @@ export function TrainScreen({
     });
   }, []);
 
+  const launchingRef = useRef(false);
+
   const handlePrimaryLaunch = async () => {
+    if (launchingRef.current) return;
     if (activeSession) {
       onStartWorkout();
       return;
     }
-    const day = plannedDay ?? profile?.program?.days[0];
-    if (day) {
-      await startProgramDaySession(day, todayKey, Date.now(), false);
+    launchingRef.current = true;
+    try {
+      const day = plannedDay ?? profile?.program?.days[0];
+      if (day) {
+        await startProgramDaySession(day, todayKey, Date.now(), false);
+      } else {
+        await startEmptySession('Custom Session', todayKey, Date.now());
+      }
+      onStartWorkout();
+    } finally {
+      launchingRef.current = false;
     }
-    onStartWorkout();
+  };
+
+  const handleEmptyLaunch = async () => {
+    if (launchingRef.current) return;
+    launchingRef.current = true;
+    try {
+      await startEmptySession('Freestyle Workout', todayKey, Date.now());
+      onStartWorkout();
+    } finally {
+      launchingRef.current = false;
+    }
   };
 
   const cycleReadiness = () => {
@@ -483,9 +504,7 @@ export function TrainScreen({
             label="+ Empty Workout"
             secondaryMeta="Build set-by-set"
             variant="secondary"
-            onPress={() => {
-              void startEmptySession('Freestyle Workout', todayKey, Date.now()).then(onStartWorkout);
-            }}
+            onPress={() => void handleEmptyLaunch()}
           />
         ) : null}
       </View>
@@ -510,8 +529,13 @@ export function TrainScreen({
             const matchingDay = profile.program.days.find((d) =>
               d.lifts.some((l) => matchingIds.has(l.exerciseId))
             );
-            if (matchingDay) {
-              void startProgramDaySession(matchingDay, todayKey, Date.now(), false).then(onStartWorkout);
+            if (matchingDay && !launchingRef.current) {
+              launchingRef.current = true;
+              void startProgramDaySession(matchingDay, todayKey, Date.now(), false)
+                .then(onStartWorkout)
+                .finally(() => {
+                  launchingRef.current = false;
+                });
               return;
             }
           }

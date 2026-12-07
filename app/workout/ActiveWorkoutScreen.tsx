@@ -84,12 +84,17 @@ export function ActiveWorkoutScreen({
   const [finishSheetVisible, setFinishSheetVisible] = useState(false);
   const [addFirstLiftOpen, setAddFirstLiftOpen] = useState(false);
   const [firstLiftSearch, setFirstLiftSearch] = useState('');
+  const addFirstScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const prevRestStatusRef = useRef<'idle' | 'running' | 'expired'>('idle');
 
+  const sessionPaused = Boolean(activeSession?.isPaused);
+  const restEndsAtMs = restTimer.endsAtMs;
   useEffect(() => {
+    setNowMs(Date.now());
+    if (sessionPaused && restEndsAtMs === null) return undefined;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [sessionPaused, restEndsAtMs]);
 
   const restSnapshot = useMemo(
     () => computeRestTimerSnapshot(restTimer, nowMs),
@@ -412,16 +417,20 @@ export function ActiveWorkoutScreen({
               onChangeRir={(exIdx, sIdx, nextRir) =>
                 void updateSetValues(exIdx, sIdx, { rir: nextRir })
               }
-              onLogActiveSet={() => {
+              onLogActiveSet={(overrides) => {
                 const ex = activeSession.exercises[clampedExIdx];
                 const setRow = ex?.sets[clampedSetIdx];
                 if (!ex || !setRow) return;
-                const resolvedWeight = setRow.weightKg ?? setRow.plannedWeightKg ?? null;
+                const resolvedWeight =
+                  overrides && 'weightKg' in overrides
+                    ? overrides.weightKg ?? null
+                    : setRow.weightKg ?? setRow.plannedWeightKg ?? null;
+                const resolvedReps = Math.max(1, overrides?.reps ?? setRow.reps);
                 void logSet({
                   exerciseIndex: clampedExIdx,
                   setIndex: clampedSetIdx,
                   weightKg: resolvedWeight,
-                  reps: setRow.reps,
+                  reps: resolvedReps,
                   rir: setRow.rir ?? 2,
                   autoStartRest,
                 }).then(() => {
@@ -485,6 +494,8 @@ export function ActiveWorkoutScreen({
             visible={addFirstLiftOpen}
             onDismiss={() => setAddFirstLiftOpen(false)}
             detents={[0.75]}
+            scrollableRef={addFirstScrollRef}
+            scrollableOptions={{ scrollingExpandsSheet: false }}
             testID="workout-add-first-sheet"
           >
             <View style={{ gap: spacing.sm }}>
@@ -511,7 +522,12 @@ export function ActiveWorkoutScreen({
                   },
                 ]}
               />
-              <ScrollView style={{ maxHeight: 340 }}>
+              <ScrollView
+                ref={addFirstScrollRef}
+                nestedScrollEnabled
+                keyboardShouldPersistTaps="handled"
+                style={{ maxHeight: 340 }}
+              >
                 <View style={{ gap: spacing.xs }}>
                   {(firstLiftSearch.trim()
                     ? searchExercises(firstLiftSearch.trim(), '', profile?.customExercises ?? []).slice(0, 16)

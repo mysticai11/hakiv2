@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { freshGenerator } from '../../src/domain';
 import type { EquipmentProfileId } from '../../src/domain/core/types';
@@ -31,12 +31,18 @@ export function TrainFreshSheet({
   const preset = usePreferencesStore((s) => s.volumeLandmarkPreset);
   const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
   const profile = useActiveSessionStore((s) => s.profile);
+  const activeSession = useActiveSessionStore((s) => s.activeSession);
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
   const excludedMuscles = useV3EnginesStore((s) => s.excludedMuscles);
 
   const [equipmentProfile, setEquipmentProfile] = useState<EquipmentProfileId>('full_gym');
   const [durationStr, setDurationStr] = useState<'30' | '45' | '60'>('45');
   const [launching, setLaunching] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+
+  useEffect(() => {
+    if (!visible) setConfirmReplace(false);
+  }, [visible]);
 
   const generated = useMemo(() => {
     const workouts = profile?.workouts ?? [];
@@ -56,11 +62,17 @@ export function TrainFreshSheet({
 
   const handleLaunch = async () => {
     if (launching || generated.exercises.length === 0) return;
+    if (activeSession && !confirmReplace) {
+      haptics.lightTick();
+      setConfirmReplace(true);
+      return;
+    }
     setLaunching(true);
     try {
       const programDay = freshGenerator.freshSessionToProgramDay(generated);
       await startProgramDaySession(programDay, getLocalDateKey(Date.now()), Date.now(), true);
       haptics.confirm();
+      setConfirmReplace(false);
       onDismiss();
       onStarted();
     } finally {
@@ -225,9 +237,28 @@ export function TrainFreshSheet({
           ))}
         </View>
 
+        {confirmReplace && activeSession ? (
+          <Text
+            testID="fresh-replace-warning"
+            style={{
+              color: palette.danger,
+              fontFamily: fonts.sansMedium,
+              fontSize: typeScale.meta.fontSize,
+            }}
+          >
+            {`Active "${activeSession.name}" is in progress. Tap again to replace it.`}
+          </Text>
+        ) : null}
+
         <TactileButton
           testID="fresh-start-btn"
-          label={launching ? 'Starting…' : 'Start Fresh Workout'}
+          label={
+            launching
+              ? 'Starting…'
+              : confirmReplace && activeSession
+                ? 'Confirm Replace & Start Fresh'
+                : 'Start Fresh Workout'
+          }
           secondaryMeta={`~${generated.estimatedMinutes} min`}
           variant="primary"
           disabled={launching || generated.exercises.length === 0}

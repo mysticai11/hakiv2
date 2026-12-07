@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, type ComponentRef, type RefObject } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 import { registerOpenSheet, unregisterOpenSheet } from '../navigation/sheetRegistry';
 import { useTheme } from '../theme';
@@ -8,6 +8,8 @@ export interface EditorialSheetProps {
   readonly visible: boolean;
   readonly onDismiss: () => void;
   readonly detents?: readonly ('auto' | number)[];
+  readonly scrollableRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
+  readonly scrollableOptions?: { readonly scrollingExpandsSheet?: boolean };
   readonly testID?: string;
   readonly contentStyle?: ViewStyle;
   readonly children: React.ReactNode;
