@@ -410,7 +410,7 @@ export function TrainScreen({
                   borderColor: palette.accentBorder,
                   borderRadius: radii.pill,
                   paddingHorizontal: spacing.sm,
-                  minHeight: 32,
+                  minHeight: targets.min,
                 },
               ]}
             >

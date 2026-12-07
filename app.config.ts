@@ -1,13 +1,14 @@
 import type { ExpoConfig } from 'expo/config';
 
-const APP_BG_DARK = '#07080B';
-const APP_BG_LIGHT = '#F6F7F9';
+const APP_BG_DARK = '#0B0B0B';
+const APP_BG_LIGHT = '#EBE5D7';
 
 const config: ExpoConfig = {
   name: 'HAKI',
   slug: 'hakiv2',
   version: '2.0.0',
   scheme: 'haki',
+  icon: './assets/icon.png',
   orientation: 'default',
   userInterfaceStyle: 'automatic',
   backgroundColor: APP_BG_DARK,
@@ -21,6 +22,7 @@ const config: ExpoConfig = {
     package: 'app.haki.strength',
     versionCode: 20000,
     adaptiveIcon: {
+      foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: APP_BG_DARK,
     },
     predictiveBackGestureEnabled: true,
@@ -45,11 +47,15 @@ const config: ExpoConfig = {
     [
       'expo-splash-screen',
       {
+        image: './assets/splash-icon.png',
+        imageWidth: 168,
         backgroundColor: APP_BG_DARK,
         dark: {
+          image: './assets/splash-icon.png',
           backgroundColor: APP_BG_DARK,
         },
         light: {
+          image: './assets/splash-icon-light.png',
           backgroundColor: APP_BG_LIGHT,
         },
       },
@@ -59,16 +65,16 @@ const config: ExpoConfig = {
       'expo-font',
       {
         fonts: [
-          './assets/fonts/HakiSans-Regular.ttf',
-          './assets/fonts/HakiSans-Bold.ttf',
+          './assets/fonts/Newsreader-Regular.ttf',
+          './assets/fonts/Newsreader-Medium.ttf',
+          './assets/fonts/Newsreader-SemiBold.ttf',
+          './assets/fonts/PlusJakartaSans-Regular.ttf',
+          './assets/fonts/PlusJakartaSans-Medium.ttf',
+          './assets/fonts/PlusJakartaSans-SemiBold.ttf',
+          './assets/fonts/PlusJakartaSans-Bold.ttf',
           './assets/fonts/JetBrainsMono-Regular.ttf',
+          './assets/fonts/JetBrainsMono-Medium.ttf',
           './assets/fonts/JetBrainsMono-Bold.ttf',
-          './assets/fonts/DMSans-Light.ttf',
-          './assets/fonts/DMSans-Regular.ttf',
-          './assets/fonts/DMSans-Medium.ttf',
-          './assets/fonts/IBMPlexMono-Light.ttf',
-          './assets/fonts/IBMPlexMono-Regular.ttf',
-          './assets/fonts/IBMPlexMono-Medium.ttf',
         ],
       },
     ],
