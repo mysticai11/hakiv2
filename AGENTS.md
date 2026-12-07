@@ -89,5 +89,20 @@ Every change to `src/domain/`, `src/data/`, or `src/state/` MUST comply with `do
   - Pre-fill Weight and Reps cleanly from progression/last-session defaults, pair spacious tap-to-type displays with `>= 48 dp` `−` / `+` tactile steppers, one clean `0..4` RIR strip, and a matte `Log Set` bar that triggers predictive **auto-jump** (`Weight → Reps → Next Set → Next Exercise`) with 1-tap `Undo` and 1-tap override.
   - Render active Rest Timer strictly inside its own **permanently reserved top header lane** (adjacent pill with subtle countdown arc and `+30s`) so it NEVER overlaps, truncates, or covers exercise titles, inputs, or action bars.
 - **Typography Voice:** Editorial display/muscle/lift titles in `Newsreader`, controls in `Plus Jakarta Sans`, and sets/weights/timers in tabular `JetBrains Mono`.
+- **Critically-Damped, Zero-Overshoot Motion Standard (No Rubber Bounce):**
+  - Every spring must be critically damped (`zeta >= 0.90`, `damping >= 30` on switches/presses/settles) and timing curves use exponential settle (`Easing.out(Easing.cubic)`) — **zero rubber scale pops** (`1.12x`) on logger digits, **zero throbbing rest pills**, **zero wobbling `FadeInDown` card bounces**.
+  - Numeric steps animate via subtle **vertical odometer settle** (`translateY: 6 -> 0`, `opacity: 0.35 -> 1`, `160 ms`); button presses crisp to `scale: 0.985` (`100 ms`); front/back anatomical breathing halos stay calm (`1.0 -> 1.28` over `2400 ms`).
+- **Tactile Switches, Directional Depth & Frosted Scrims:**
+  - Interactive boolean controls use custom `EditorialToggle` switches (`>= 48 × 48 dp` hitbox, `52 × 30 dp` sliding pill track, critically-damped thumb slide + subtle press stretch, `role="switch"`).
+  - Surfaces layer directional SVG gradients (`surfaceGradient`), subtle `1 px` specular top rims (`specularRim`), directional drop shadows (`getElevationStyle` — never neon centered halos), and translucent `blurScrim` header/action docks.
+- **Anti-Accidental-Touch Spacing & Edge Safety:**
+  - Enforce `>= 48 dp` primary/stepper targets, `>= 8–12 dp` separation gaps between adjacent interactive controls (`+30s` vs. `× Skip`, `RIR` cells, and `Log Set` vs. `Undo`), and `>= 24 dp` horizontal edge clearance away from Android system back-swipe margins.
+- **Earned Sakuga / PixelFX Micro-Celebrations (`EarnedVfxBurst`):**
+  - Strictly reserved for genuine earned milestones (completing final lift sets, hitting PRs, or explicit sensory previews), rendered in dedicated non-colliding telemetry slots (`<= 450 ms`), themed to Surgical Crimson (`#E04F5C` / `#F4F2EC` Dark; `#B82937` / `#2C6243` / `#101010` Light) with zero semi-alpha blur, and completely disabled under `useReducedMotion()`.
+- **Locked Phase 3 IA & Multi-Screen Ergonomics (`/grill-me` Lock):**
+  - **3-Tab Quiet Shell + Focused Active Workout:** Bottom navigation stays calm (`Train`, `Programs`, `History`) with an expandable full-screen Active Workout focus route and a thin non-colliding Resume bar when mid-session.
+  - **Spacious Pushed Architecture (Vast Across Screens):** Never cram dashboards into one crowded scroll page; push calm dedicated screens (`WorkoutDetail` / Tape Review, `LiftDossier`, `BodyTrend`, `IronPassport`, `ProgramStudio` / `SplitSimulator`, `SettingsVault`) keeping `>= 65–70%` breathing room, subtle ambient Skia liveliness (`EDITORIAL_SURFACE_SKSL` / smooth path reveals), and progressive disclosure in the Logger (`Lift Menu` TrueSheet + conditional Load Mode chip).
+  - **Vast 3-Screen Onboarding:** Instrument calibration (`Carbon/Paper` + `KG/LB`), baseline/starter program or quick log import, and a rewarding deterministic calibration transition into `Train`.
+  - **Factual Iron Passport (No Gamification):** Record milestone plates, BW multiples, club totals, and `"N sessions on plan"` adherence factually as archival records without streak flames or XP badges.
 
 
