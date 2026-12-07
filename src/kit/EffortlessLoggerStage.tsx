@@ -80,6 +80,12 @@ export interface EffortlessLoggerStageProps {
   readonly onUndoLastLog: () => void;
   readonly onAddRestSeconds: (deltaSec: number) => void;
   readonly onSkipRest: () => void;
+  readonly onOpenLiftMenu?: () => void;
+  readonly prescriptionHint?: string | null;
+  readonly loadModeLabel?: string | null;
+  readonly onCycleLoadMode?: () => void;
+  readonly exerciseNote?: string | null;
+  readonly supersetBadge?: string | null;
 }
 
 const RIR_VALUES = [0, 1, 2, 3, 4] as const;
@@ -118,6 +124,12 @@ export function EffortlessLoggerStage({
   onUndoLastLog,
   onAddRestSeconds,
   onSkipRest,
+  onOpenLiftMenu,
+  prescriptionHint,
+  loadModeLabel,
+  onCycleLoadMode,
+  exerciseNote,
+  supersetBadge,
 }: EffortlessLoggerStageProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = useReducedMotion();
@@ -528,17 +540,123 @@ export function EffortlessLoggerStage({
           }
           style={stageRecoilStyle}
         >
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.displayMedium,
-              fontSize: typeScale.heroTitle.fontSize,
-              lineHeight: typeScale.heroTitle.lineHeight,
-              letterSpacing: typeScale.heroTitle.letterSpacing,
-            }}
-          >
-            {activeExercise.name}
-          </Text>
+          <View style={styles.titleRow}>
+            <Text
+              style={{
+                flex: 1,
+                color: palette.inkPrimary,
+                fontFamily: fonts.displayMedium,
+                fontSize: typeScale.heroTitle.fontSize,
+                lineHeight: typeScale.heroTitle.lineHeight,
+                letterSpacing: typeScale.heroTitle.letterSpacing,
+              }}
+            >
+              {activeExercise.name}
+            </Text>
+            {onOpenLiftMenu ? (
+              <Pressable
+                testID="logger-lift-menu-btn"
+                accessibilityRole="button"
+                accessibilityLabel={`Open lift menu for ${activeExercise.name}`}
+                onPress={() => {
+                  haptics.lightTick();
+                  onOpenLiftMenu();
+                }}
+                style={[
+                  styles.liftMenuBtn,
+                  elevation.surface,
+                  {
+                    minHeight: targets.stepper,
+                    borderRadius: radii.pill,
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairlineStrong,
+                    borderTopColor: palette.bevelTop,
+                    paddingHorizontal: spacing.md,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.monoMedium,
+                    fontSize: typeScale.monoMicro.fontSize,
+                  }}
+                >
+                  Menu •••
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {supersetBadge || loadModeLabel || prescriptionHint || exerciseNote ? (
+            <View style={[styles.badgeCluster, { marginTop: spacing.xs, gap: spacing.xs }]}>
+              {supersetBadge ? (
+                <View
+                  style={[
+                    styles.metaTagPill,
+                    {
+                      backgroundColor: palette.sageSoft,
+                      borderColor: palette.sage,
+                      borderRadius: radii.pill,
+                      paddingHorizontal: spacing.sm,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: palette.sage, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                    {supersetBadge}
+                  </Text>
+                </View>
+              ) : null}
+              {loadModeLabel && onCycleLoadMode ? (
+                <Pressable
+                  testID="logger-load-mode-pill"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Load mode: ${loadModeLabel}. Tap to switch.`}
+                  onPress={() => {
+                    haptics.lightTick();
+                    onCycleLoadMode();
+                  }}
+                  style={[
+                    styles.metaTagPill,
+                    {
+                      minHeight: targets.min,
+                      backgroundColor: palette.accentSoft,
+                      borderColor: palette.accentBorder,
+                      borderRadius: radii.pill,
+                      paddingHorizontal: spacing.sm,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: palette.accent, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                    {loadModeLabel}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {prescriptionHint ? (
+                <Text
+                  style={{
+                    color: palette.sage,
+                    fontFamily: fonts.sansMedium,
+                    fontSize: typeScale.meta.fontSize,
+                  }}
+                >
+                  {prescriptionHint}
+                </Text>
+              ) : null}
+              {exerciseNote ? (
+                <Text
+                  numberOfLines={2}
+                  style={{
+                    color: palette.inkSecondary,
+                    fontFamily: fonts.sansRegular,
+                    fontSize: typeScale.meta.fontSize,
+                  }}
+                >
+                  {`Note: ${exerciseNote}`}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
 
           <View style={[styles.targetRow, { marginTop: spacing.xs, gap: spacing.xs }]}>
             <Text
@@ -1090,5 +1208,26 @@ const styles = StyleSheet.create({
   },
   tabnum: {
     fontVariant: ['tabular-nums'],
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  liftMenuBtn: {
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeCluster: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+  },
+  metaTagPill: {
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
   },
 });

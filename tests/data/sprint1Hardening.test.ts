@@ -437,6 +437,7 @@ describe('Sprint 1 — Persistence, Migration, Transaction & Crypto Hardening', 
 
     const expectedSettings: Record<string, unknown> = {
       theme: 'light',
+      training_insights_enabled: false,
       activeProfileId: 'default',
       bar_weight_kg: 15,
       available_plates_kg: [20, 10, 5],

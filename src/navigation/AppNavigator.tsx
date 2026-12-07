@@ -336,6 +336,7 @@ function MainTabsNavigator(): React.JSX.Element {
                   navigation.getParent()?.navigate('LiftDossier', { exerciseId })
                 }
                 onOpenHistory={() => navigation.navigate('History')}
+                onOpenBodyTrend={() => navigation.getParent()?.navigate('BodyTrend')}
               />
             )}
           </MainTab.Screen>
@@ -411,6 +412,14 @@ export function AppNavigator(): React.JSX.Element {
             <ActiveWorkoutScreen
               onMinimize={() => navigation.goBack()}
               onWorkoutFinished={() => navigation.navigate('MainTabs')}
+              onOpenLiftDossier={(exerciseId) => {
+                navigation.goBack();
+                navigation.navigate('LiftDossier', { exerciseId });
+              }}
+              onShareDayPoster={(workoutId) => {
+                navigation.goBack();
+                navigation.navigate('PosterStudio', { scope: 'day', workoutId });
+              }}
             />
           )}
         </RootStack.Screen>
@@ -487,6 +496,17 @@ export function AppNavigator(): React.JSX.Element {
               title="Strength Record"
               backLabel="History"
               summary="Factual plate milestones, 1,000 lb / 500 kg club progress, and completed blocks arrive in Brick 3."
+              onBack={() => navigation.goBack()}
+            />
+          )}
+        </RootStack.Screen>
+
+        <RootStack.Screen name="PosterStudio">
+          {({ navigation }) => (
+            <DeferredFeatureScreen
+              title="Shareable Poster Studio"
+              backLabel="History"
+              summary="Day, Week, and Month exportable 4:5 and 9:16 posters arrive in Brick 2."
               onBack={() => navigation.goBack()}
             />
           )}

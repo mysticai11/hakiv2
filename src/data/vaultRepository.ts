@@ -62,6 +62,7 @@ export const EXPORTED_APP_SETTING_KEYS = [
   'csv_saved_mappings',
   'athlete_sex',
   'notes_date_order',
+  'training_insights_enabled',
 ] as const;
 
 function parseLoadMode(raw: string | null | undefined): LoadMode | null {

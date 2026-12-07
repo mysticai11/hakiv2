@@ -166,6 +166,7 @@ export interface ActiveSessionStoreState {
   moveExercise: (fromIndex: number, toIndex: number) => Promise<void>;
   togglePairSuperset: (exerciseIndex: number) => Promise<void>;
   addExerciseToSession: (exerciseId: string) => Promise<void>;
+  removeExercise: (exerciseIndex: number) => Promise<void>;
 
   pauseSession: (nowMs?: number) => Promise<void>;
   resumeSession: (nowMs?: number) => Promise<void>;
@@ -220,6 +221,7 @@ export interface ActiveSessionStoreState {
   setAvailablePlatesKg: (plates: readonly number[]) => Promise<void>;
   setVolumeLandmarkPreset: (preset: VolumeLandmarkPreset) => Promise<void>;
   setAutoAdvanceExercise: (enabled: boolean) => Promise<void>;
+  setTrainingInsightsEnabled: (enabled: boolean) => Promise<void>;
   setProfileDisplayName: (name: string) => Promise<void>;
   setProfileAvatarUri: (uri: string | null) => Promise<void>;
   setProfileGoal: (goal: ProfileGoal) => Promise<void>;
@@ -411,6 +413,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         volumeLandmarkPreset,
         exerciseStickyNotes,
         autoAdvanceExercise,
+        trainingInsightsEnabled,
         profileDisplayName,
         profileAvatarUri,
         profileGoal,
@@ -423,6 +426,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         boundRepo.getSetting<VolumeLandmarkPreset>('volume_landmark_preset', 'intermediate'),
         boundRepo.getSetting<Record<string, string>>('exercise_sticky_notes', {}),
         boundRepo.getSetting<boolean>('auto_advance_exercise', true),
+        boundRepo.getSetting<boolean>('training_insights_enabled', true),
         boundRepo.getSetting<string>(
           'profile_display_name',
           profile.name && profile.name !== 'Lifter' ? profile.name : 'Athlete'
@@ -447,6 +451,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         defaultRestSeconds: profile.defaultRestSeconds,
         autoStartRest: profile.autoStartRest,
         autoAdvanceExercise,
+        trainingInsightsEnabled,
         hapticsEnabled: profile.hapticsEnabled,
         soundEnabled: profile.soundEnabled,
         barWeightKg,
@@ -1165,6 +1170,26 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     await persistSessionWriteThrough(nextSession, nowMs);
   },
 
+  removeExercise: async (exerciseIndex) => {
+    const current = get().activeSession;
+    if (!current || exerciseIndex < 0 || exerciseIndex >= current.exercises.length) return;
+    const nowMs = Date.now();
+    const filtered = current.exercises.filter((_, idx) => idx !== exerciseIndex);
+    const cleaned = cleanupOrphanedSupersetGroups(filtered);
+    const nextSession: ActiveSession = {
+      ...current,
+      exercises: cleaned,
+    };
+    const nextFocus = Math.max(0, Math.min(get().focusedExerciseIndex, cleaned.length - 1));
+    set({
+      activeSession: nextSession,
+      focusedExerciseIndex: nextFocus,
+      focusedSetIndex: 0,
+      lastDeletedSet: null,
+    });
+    await persistSessionWriteThrough(nextSession, nowMs);
+  },
+
   pauseSession: async (nowMs = Date.now()) => {
     const current = get().activeSession;
     if (!current || current.isPaused) return;
@@ -1540,6 +1565,13 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     usePreferencesStore.getState().setAutoAdvanceExercise(enabled);
     if (boundRepo) {
       await boundRepo.setSetting<boolean>('auto_advance_exercise', enabled);
+    }
+  },
+
+  setTrainingInsightsEnabled: async (enabled) => {
+    usePreferencesStore.getState().setTrainingInsightsEnabled(enabled);
+    if (boundRepo) {
+      await boundRepo.setSetting<boolean>('training_insights_enabled', enabled);
     }
   },
 

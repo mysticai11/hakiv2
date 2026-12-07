@@ -13,6 +13,12 @@ export type RootStackParamList = {
   ExerciseLibrary: undefined;
   LiftDossier: { readonly exerciseId: string };
   WorkoutDetail: { readonly workoutId: string };
+  PosterStudio: {
+    readonly scope: 'day' | 'week' | 'month';
+    readonly workoutId?: string;
+    readonly anchorDateKey?: string;
+    readonly monthKey?: string;
+  };
   BodyTrend: undefined;
   IronPassport: undefined;
   SettingsVault: undefined;

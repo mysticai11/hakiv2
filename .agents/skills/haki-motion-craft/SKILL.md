@@ -43,7 +43,11 @@ description: >-
   - Tier 3 (`finish_lock_{dark,light}.png`, `~550 ms`): `pickups/collect-burst` on session finish / calibration lock.
 - **Archival Seals (`pixel-art`):** Author `16×16` `1×` sprite-text icons (`python -B C:\Users\singh\.gemini\config\skills\pixel-art\tools\grid.py` + `check.py`), rendered `2×` = `32 dp` nearest-neighbor inside `ArchivalPixelSeal` with diagonal specular foil sweep strictly for `IronPassport`, shareable PR cards, and Vault backup seal.
 
-## 6. ESLint Token & Verification Discipline
+## 6. Poster Export Pipeline (`PosterStudioScreen`)
+
+- Render off-screen/scaled posters cleanly inside a Skia `<Canvas ref={canvasRef}>` (with crisp RN/SVG fallback on Web/Jest), call `canvasRef.current?.makeImageSnapshot()` -> `image.encodeToBase64()`, write `poster.png` to `FileSystem.cacheDirectory` (`expo-file-system`), and hand off via `expo-sharing` (`shareAsync`) or `expo-media-library` (`saveToLibraryAsync`) with explicit graceful fallback on Web.
+
+## 7. ESLint Token & Verification Discipline
 
 - Never write hex colors, `rgba(...)`, physical `marginLeft`/`Right`, `.toFixed()`, inline `kg`/`lb`, `runOnJS`, or raw numeric animation `duration` literals outside `src/theme/` and `src/domain/formatters/`. Register every animation timing in `MOTION.durationMs` and keep every `MOTION.springs` entry critically damped (`zeta >= 0.90`).
 - Verify every brick with `npm.cmd run verify` AND `npm.cmd run build` (cleaning `dist/` after check).
