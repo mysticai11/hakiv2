@@ -21,6 +21,8 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { DeferredFeatureScreen } from '../../app/common/DeferredFeatureScreen';
 import { PrototypeGallery } from '../../app/dev/PrototypeGallery';
 import { HistoryScreen } from '../../app/history/HistoryScreen';
+import { PosterStudioScreen } from '../../app/history/PosterStudioScreen';
+import { WorkoutDetailScreen } from '../../app/history/WorkoutDetailScreen';
 import { OnboardingScreen } from '../../app/onboarding/OnboardingScreen';
 import { ProgramsScreen } from '../../app/programs/ProgramsScreen';
 import { TrainScreen } from '../../app/train/TrainScreen';
@@ -360,6 +362,12 @@ function MainTabsNavigator(): React.JSX.Element {
                 onOpenBodyTrend={() => navigation.getParent()?.navigate('BodyTrend')}
                 onOpenIronPassport={() => navigation.getParent()?.navigate('IronPassport')}
                 onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
+                onOpenPosterStudio={(params) =>
+                  navigation.getParent()?.navigate('PosterStudio', params)
+                }
+                onOpenLiftDossier={(exerciseId) =>
+                  navigation.getParent()?.navigate('LiftDossier', { exerciseId })
+                }
               />
             )}
           </MainTab.Screen>
@@ -469,12 +477,16 @@ export function AppNavigator(): React.JSX.Element {
         </RootStack.Screen>
 
         <RootStack.Screen name="WorkoutDetail">
-          {({ navigation }) => (
-            <DeferredFeatureScreen
-              title="Workout Review"
-              backLabel="History"
-              summary="Session pacing, tags, and comparison against your previous run arrive in Brick 3."
+          {({ navigation, route }) => (
+            <WorkoutDetailScreen
+              workoutId={route.params.workoutId}
               onBack={() => navigation.goBack()}
+              onShareDayPoster={(workoutId) =>
+                navigation.navigate('PosterStudio', { scope: 'day', workoutId })
+              }
+              onOpenLiftDossier={(exerciseId) =>
+                navigation.navigate('LiftDossier', { exerciseId })
+              }
             />
           )}
         </RootStack.Screen>
@@ -502,11 +514,12 @@ export function AppNavigator(): React.JSX.Element {
         </RootStack.Screen>
 
         <RootStack.Screen name="PosterStudio">
-          {({ navigation }) => (
-            <DeferredFeatureScreen
-              title="Shareable Poster Studio"
-              backLabel="History"
-              summary="Day, Week, and Month exportable 4:5 and 9:16 posters arrive in Brick 2."
+          {({ navigation, route }) => (
+            <PosterStudioScreen
+              initialScope={route.params.scope}
+              workoutId={route.params.workoutId}
+              anchorDateKey={route.params.anchorDateKey}
+              monthKey={route.params.monthKey}
               onBack={() => navigation.goBack()}
             />
           )}

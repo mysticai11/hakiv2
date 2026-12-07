@@ -36,6 +36,7 @@ screenshot*.png
 
 # Android build outputs
 android/.gradle/
+**/.gradle/
 android/build/
 android/app/build/
 android/capacitor-cordova-android-plugins/build/

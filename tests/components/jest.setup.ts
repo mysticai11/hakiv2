@@ -155,6 +155,20 @@ jest.mock('expo-sharing', () => ({
   shareAsync: jest.fn(async () => undefined),
 }));
 
+jest.mock('expo-image-picker', () => ({
+  requestMediaLibraryPermissionsAsync: jest.fn(async () => ({ granted: true, status: 'granted' })),
+  launchImageLibraryAsync: jest.fn(async () => ({ canceled: true, assets: [] })),
+}));
+
+jest.mock('expo-media-library', () => ({
+  requestPermissionsAsync: jest.fn(async () => ({ granted: true, status: 'granted' })),
+  saveToLibraryAsync: jest.fn(async () => undefined),
+}));
+
+jest.mock('expo-document-picker', () => ({
+  getDocumentAsync: jest.fn(async () => ({ canceled: true, assets: [] })),
+}));
+
 jest.mock('expo-sqlite', () => ({
   openDatabaseAsync: jest.fn(async () => ({
     execAsync: jest.fn(async () => undefined),
@@ -329,7 +343,7 @@ jest.mock('react-native-safe-area-context', () => {
 jest.mock('react-native-svg', () => {
   /* eslint-disable @typescript-eslint/no-require-imports */
   const ReactMod = require('react');
-  const { View } = require('react-native');
+  const { Text: RNText, View } = require('react-native');
   /* eslint-enable @typescript-eslint/no-require-imports */
   const stub = (name: string) =>
     ({ children, ...rest }: Record<string, unknown>) =>
@@ -346,7 +360,8 @@ jest.mock('react-native-svg', () => {
     Line: stub('Line'),
     Polygon: stub('Polygon'),
     G: stub('G'),
-    Text: stub('SvgText'),
+    Text: ({ children, ...rest }: Record<string, unknown>) =>
+      ReactMod.createElement(RNText, { ...rest, 'data-svg': 'SvgText' }, children),
     Defs: stub('Defs'),
     LinearGradient: stub('LinearGradient'),
     Stop: stub('Stop'),
