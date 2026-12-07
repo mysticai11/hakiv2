@@ -13,6 +13,7 @@ import type {
   ExerciseDefinition,
   WeightEntry,
   WorkoutRecord,
+  WorkoutSet,
 } from '../types';
 
 export interface WeeklyHardSetSeriesPoint {
@@ -151,6 +152,127 @@ export interface PRLedgerEntry {
   readonly repMaxes: readonly PRLedgerRepMaxChip[];
 }
 
+interface PRLedgerAcc {
+  exerciseId: string;
+  exerciseName: string;
+  latestDateKey: string;
+  isBodyweight: boolean;
+  bestE1rmKg: number;
+  bestE1rmWeightKg: number;
+  bestE1rmReps: number;
+  bestE1rmDateKey: string;
+  heaviestKg: number;
+  heaviestReps: number;
+  heaviestDateKey: string;
+  bestRepsBW: number;
+  bestRepsBWDateKey: string;
+  rm1Kg: number;
+  rm3Kg: number;
+  rm5Kg: number;
+  rm8Kg: number;
+  rm10Kg: number;
+}
+
+/**
+ * Monomorphic inner-loop accumulator keeping stack locals out of the outer map lookup.
+ */
+function accumulatePRLedgerSets(
+  acc: PRLedgerAcc,
+  sets: readonly WorkoutSet[],
+  wDateKey: string
+): boolean {
+  let hasValid = false;
+  let bestE1rm = acc.bestE1rmKg;
+  let bestE1rmW = acc.bestE1rmWeightKg;
+  let bestE1rmR = acc.bestE1rmReps;
+  let bestE1rmDate = acc.bestE1rmDateKey;
+  let heaviestKg = acc.heaviestKg;
+  let heaviestReps = acc.heaviestReps;
+  let heaviestDate = acc.heaviestDateKey;
+  let bestBW = acc.bestRepsBW;
+  let bestBWDate = acc.bestRepsBWDateKey;
+  let rm3 = acc.rm3Kg;
+  let rm5 = acc.rm5Kg;
+  let rm8 = acc.rm8Kg;
+  let rm10 = acc.rm10Kg;
+
+  for (let i = 0; i < sets.length; i += 1) {
+    const s = sets[i];
+    if (!s || !s.isCompleted || s.setType === 'warmup') continue;
+    const reps = s.reps ?? 0;
+    if (reps <= 0 || !Number.isFinite(reps)) continue;
+    hasValid = true;
+    const wKg = s.weightKg ?? 0;
+
+    if (wKg <= 0) {
+      if (
+        reps > bestBW ||
+        (reps === bestBW && (bestBWDate === '' || wDateKey < bestBWDate))
+      ) {
+        bestBW = reps;
+        bestBWDate = wDateKey;
+      }
+      continue;
+    }
+
+    if (reps <= 10 && Number.isFinite(wKg)) {
+      const raw = reps === 1 ? wKg : wKg * (1 + reps / 30);
+      if (raw >= bestE1rm - 0.01) {
+        const e1rm = Math.round(raw * 100) / 100;
+        if (
+          e1rm > bestE1rm ||
+          (e1rm === bestE1rm && (bestE1rmDate === '' || wDateKey < bestE1rmDate))
+        ) {
+          bestE1rm = e1rm;
+          bestE1rmW = wKg;
+          bestE1rmR = reps;
+          bestE1rmDate = wDateKey;
+        }
+      }
+    }
+
+    if (wKg >= heaviestKg) {
+      if (
+        wKg > heaviestKg ||
+        reps > heaviestReps ||
+        (reps === heaviestReps && (heaviestDate === '' || wDateKey < heaviestDate))
+      ) {
+        heaviestKg = wKg;
+        heaviestReps = reps;
+        heaviestDate = wDateKey;
+      }
+    }
+
+    if (reps >= 3) {
+      if (wKg > rm3) rm3 = wKg;
+      if (reps >= 5) {
+        if (wKg > rm5) rm5 = wKg;
+        if (reps >= 8) {
+          if (wKg > rm8) rm8 = wKg;
+          if (reps >= 10 && wKg > rm10) rm10 = wKg;
+        }
+      }
+    }
+  }
+
+  if (!hasValid) return false;
+  acc.bestE1rmKg = bestE1rm;
+  acc.bestE1rmWeightKg = bestE1rmW;
+  acc.bestE1rmReps = bestE1rmR;
+  acc.bestE1rmDateKey = bestE1rmDate;
+  acc.rm1Kg = bestE1rm;
+  acc.heaviestKg = heaviestKg;
+  acc.heaviestReps = heaviestReps;
+  acc.heaviestDateKey = heaviestDate;
+  acc.bestRepsBW = bestBW;
+  acc.bestRepsBWDateKey = bestBWDate;
+  acc.rm3Kg = rm3;
+  acc.rm5Kg = rm5;
+  acc.rm8Kg = rm8;
+  acc.rm10Kg = rm10;
+  return true;
+}
+
 /**
  * Single-pass `O(total_sets)` PR Vault & Rep-Max Table selector (`B2` & `B5` compliant).
  * Replaces `O(E * W * S)` per-exercise history scans while preserving strict `1 <= reps <= 10`
@@ -160,122 +282,62 @@ export function selectPRLedgerEntries(
   workouts: readonly WorkoutRecord[],
   customExercises: readonly ExerciseDefinition[] = []
 ): PRLedgerEntry[] {
-  interface Acc {
-    exerciseId: string;
-    exerciseName: string;
-    latestDateKey: string;
-    isBodyweight: boolean;
-    bestE1rmKg: number;
-    bestE1rmWeightKg: number;
-    bestE1rmReps: number;
-    bestE1rmDateKey: string;
-    heaviestKg: number;
-    heaviestReps: number;
-    heaviestDateKey: string;
-    bestRepsBW: number;
-    bestRepsBWDateKey: string;
-    rm1Kg: number;
-    rm3Kg: number;
-    rm5Kg: number;
-    rm8Kg: number;
-    rm10Kg: number;
-  }
+  const resolvedCatCache = new Map<string, ExerciseDefinition | null>();
+  const accByKey = new Map<string, PRLedgerAcc>();
 
-  const resolvedCatCache = new Map<string, ExerciseDefinition | undefined>();
-  const accByKey = new Map<string, Acc>();
-
-  for (const w of workouts) {
+  for (let wi = 0; wi < workouts.length; wi += 1) {
+    const w = workouts[wi];
+    if (!w) continue;
     const wDateKey = w.dateKey;
-    for (const ex of w.exercises) {
-      if (ex.sets.length === 0) continue;
+    const exercises = w.exercises;
+
+    for (let ei = 0; ei < exercises.length; ei += 1) {
+      const ex = exercises[ei];
+      if (!ex) continue;
+      const sets = ex.sets;
+      if (sets.length === 0) continue;
 
       const lookupKey = ex.exerciseId || ex.name;
       let cat = resolvedCatCache.get(lookupKey);
-      if (cat === undefined && !resolvedCatCache.has(lookupKey)) {
-        cat = getExerciseById(lookupKey, customExercises) ?? undefined;
+      if (cat === undefined) {
+        cat = getExerciseById(lookupKey, customExercises) ?? null;
         resolvedCatCache.set(lookupKey, cat);
       }
       const key = cat?.id ?? (ex.exerciseId || normalizeExerciseName(ex.name));
       let acc = accByKey.get(key);
+      let created = false;
 
-      for (const s of ex.sets) {
-        if (!s.isCompleted || s.setType === 'warmup') continue;
-        const reps = s.reps ?? 0;
-        if (reps <= 0) continue;
-        const wKg = s.weightKg ?? 0;
+      if (!acc) {
+        acc = {
+          exerciseId: cat?.id ?? ex.exerciseId,
+          exerciseName: ex.name || cat?.name || key,
+          latestDateKey: wDateKey,
+          isBodyweight: Boolean(ex.bodyweight || cat?.bodyweight),
+          bestE1rmKg: 0,
+          bestE1rmWeightKg: 0,
+          bestE1rmReps: 0,
+          bestE1rmDateKey: '',
+          heaviestKg: 0,
+          heaviestReps: 0,
+          heaviestDateKey: '',
+          bestRepsBW: 0,
+          bestRepsBWDateKey: '',
+          rm1Kg: 0,
+          rm3Kg: 0,
+          rm5Kg: 0,
+          rm8Kg: 0,
+          rm10Kg: 0,
+        };
+        created = true;
+      }
 
-        if (!acc) {
-          acc = {
-            exerciseId: cat?.id ?? ex.exerciseId,
-            exerciseName: ex.name || cat?.name || key,
-            latestDateKey: wDateKey,
-            isBodyweight: Boolean(ex.bodyweight || cat?.bodyweight),
-            bestE1rmKg: 0,
-            bestE1rmWeightKg: 0,
-            bestE1rmReps: 0,
-            bestE1rmDateKey: '',
-            heaviestKg: 0,
-            heaviestReps: 0,
-            heaviestDateKey: '',
-            bestRepsBW: 0,
-            bestRepsBWDateKey: '',
-            rm1Kg: 0,
-            rm3Kg: 0,
-            rm5Kg: 0,
-            rm8Kg: 0,
-            rm10Kg: 0,
-          };
+      if (accumulatePRLedgerSets(acc, sets, wDateKey)) {
+        if (created) {
           accByKey.set(key, acc);
         } else if (ex.name && wDateKey >= acc.latestDateKey) {
           acc.exerciseName = ex.name;
           acc.latestDateKey = wDateKey;
         }
-
-        if (wKg <= 0) {
-          if (
-            reps > acc.bestRepsBW ||
-            (reps === acc.bestRepsBW &&
-              (acc.bestRepsBWDateKey === '' || wDateKey < acc.bestRepsBWDateKey))
-          ) {
-            acc.bestRepsBW = reps;
-            acc.bestRepsBWDateKey = wDateKey;
-          }
-          continue;
-        }
-
-        if (reps <= 10) {
-          const e1rm = computeE1RM(wKg, reps);
-          if (e1rm !== null) {
-            if (
-              e1rm > acc.bestE1rmKg ||
-              (e1rm === acc.bestE1rmKg &&
-                (acc.bestE1rmDateKey === '' || wDateKey < acc.bestE1rmDateKey))
-            ) {
-              acc.bestE1rmKg = e1rm;
-              acc.bestE1rmWeightKg = wKg;
-              acc.bestE1rmReps = reps;
-              acc.bestE1rmDateKey = wDateKey;
-            }
-            if (e1rm > acc.rm1Kg) {
-              acc.rm1Kg = e1rm;
-            }
-          }
-        }
-        if (
-          wKg > acc.heaviestKg ||
-          (wKg === acc.heaviestKg && reps > acc.heaviestReps) ||
-          (wKg === acc.heaviestKg &&
-            reps === acc.heaviestReps &&
-            (acc.heaviestDateKey === '' || wDateKey < acc.heaviestDateKey))
-        ) {
-          acc.heaviestKg = wKg;
-          acc.heaviestReps = reps;
-          acc.heaviestDateKey = wDateKey;
-        }
-        if (reps >= 3 && wKg > acc.rm3Kg) acc.rm3Kg = wKg;
-        if (reps >= 5 && wKg > acc.rm5Kg) acc.rm5Kg = wKg;
-        if (reps >= 8 && wKg > acc.rm8Kg) acc.rm8Kg = wKg;
-        if (reps >= 10 && wKg > acc.rm10Kg) acc.rm10Kg = wKg;
       }
     }
   }
