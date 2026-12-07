@@ -7,7 +7,7 @@
  */
 
 import * as Haptics from 'expo-haptics';
-import { Platform, Vibration } from 'react-native';
+import { NativeModules, Platform, TurboModuleRegistry, Vibration } from 'react-native';
 import type { HapticType } from 'react-native-turbo-haptics';
 
 let hapticsEnabled = true;
@@ -22,6 +22,13 @@ function getTurboTrigger(): TurboTriggerFn | null {
     return null;
   }
   try {
+    const hasNativeTurbo =
+      Boolean(TurboModuleRegistry?.get?.('TurboHaptics')) ||
+      Boolean((NativeModules as Record<string, unknown> | undefined)?.TurboHaptics);
+    if (!hasNativeTurbo) {
+      cachedTurboTrigger = null;
+      return null;
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('react-native-turbo-haptics') as {
       triggerHaptics?: TurboTriggerFn;
