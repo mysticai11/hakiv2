@@ -475,6 +475,7 @@ export function AppNavigator(): React.JSX.Element {
               onOpenLiftDossier={(exerciseId) =>
                 navigation.navigate('LiftDossier', { exerciseId })
               }
+              onRepeatWorkout={() => navigation.navigate('ActiveWorkoutModal')}
             />
           )}
         </RootStack.Screen>

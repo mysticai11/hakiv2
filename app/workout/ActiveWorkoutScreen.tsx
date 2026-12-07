@@ -1,18 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { loadModes, readiness, strategies } from '../../src/domain';
-import { getExerciseById } from '../../src/domain/exercises/catalog';
-import { formatElapsedClock, unitToKg } from '../../src/domain/formatters';
+import { EXERCISE_CATALOG, getExerciseById, searchExercises } from '../../src/domain/exercises/catalog';
+import { formatElapsedClock, formatMuscleLabel, unitToKg } from '../../src/domain/formatters';
 import { evaluateExerciseProgression } from '../../src/domain/progression';
 import { computeRestTimerSnapshot, computeSessionElapsedSeconds } from '../../src/domain/timers';
 import { findNextAutoAdvanceTarget } from '../../src/domain/workout/loggerTransitions';
 import {
   AmbientSurfaceProvider,
+  EditorialSheet,
   EditorialSurface,
   EffortlessLoggerStage,
   type LoggerExerciseDraft,
 } from '../../src/kit';
+import { playRestCompleteCue } from '../../src/native/audio';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -49,6 +51,8 @@ export function ActiveWorkoutScreen({
   const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
   const autoStartRest = usePreferencesStore((s) => s.autoStartRest);
   const trainingInsightsEnabled = usePreferencesStore((s) => s.trainingInsightsEnabled);
+  const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
+  const hapticsEnabled = usePreferencesStore((s) => s.hapticsEnabled);
 
   const profile = useActiveSessionStore((s) => s.profile);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
@@ -61,10 +65,15 @@ export function ActiveWorkoutScreen({
   const updateSetValues = useActiveSessionStore((s) => s.updateSetValues);
   const updateSetLoadMode = useActiveSessionStore((s) => s.updateSetLoadMode);
   const addSetToExercise = useActiveSessionStore((s) => s.addSetToExercise);
+  const addExerciseToSession = useActiveSessionStore((s) => s.addExerciseToSession);
+  const pauseSession = useActiveSessionStore((s) => s.pauseSession);
+  const resumeSession = useActiveSessionStore((s) => s.resumeSession);
   const adjustRest = useActiveSessionStore((s) => s.adjustRest);
   const dismissRest = useActiveSessionStore((s) => s.dismissRest);
   const undoDeleteSet = useActiveSessionStore((s) => s.undoDeleteSet);
+  const unlogLastCompletedSet = useActiveSessionStore((s) => s.unlogLastCompletedSet);
   const lastDeletedSet = useActiveSessionStore((s) => s.lastDeletedSet);
+  const lastLoggedSetCursor = useActiveSessionStore((s) => s.lastLoggedSetCursor);
 
   const strategyAssignments = useV3EnginesStore((s) => s.strategyAssignments);
   const readinessMode = useReadinessStore((s) => s.mode);
@@ -73,6 +82,9 @@ export function ActiveWorkoutScreen({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [liftMenuVisible, setLiftMenuVisible] = useState(false);
   const [finishSheetVisible, setFinishSheetVisible] = useState(false);
+  const [addFirstLiftOpen, setAddFirstLiftOpen] = useState(false);
+  const [firstLiftSearch, setFirstLiftSearch] = useState('');
+  const prevRestStatusRef = useRef<'idle' | 'running' | 'expired'>('idle');
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
@@ -83,6 +95,15 @@ export function ActiveWorkoutScreen({
     () => computeRestTimerSnapshot(restTimer, nowMs),
     [restTimer, nowMs]
   );
+
+  useEffect(() => {
+    const prev = prevRestStatusRef.current;
+    prevRestStatusRef.current = restSnapshot.status;
+    if (prev !== 'expired' && restSnapshot.status === 'expired') {
+      if (hapticsEnabled) haptics.restComplete();
+      if (soundEnabled) void playRestCompleteCue();
+    }
+  }, [restSnapshot.status, hapticsEnabled, soundEnabled]);
 
   const elapsedSec = useMemo(
     () => computeSessionElapsedSeconds(activeSession, nowMs),
@@ -111,7 +132,7 @@ export function ActiveWorkoutScreen({
         weightKg: s.weightKg ?? s.plannedWeightKg ?? null,
         reps: s.reps,
         rir: s.rir ?? 2,
-        setType: s.setType === 'warmup' ? 'warmup' : 'working',
+        setType: s.setType,
         isCompleted: s.isCompleted,
       })),
     }));
@@ -305,18 +326,42 @@ export function ActiveWorkoutScreen({
               </Text>
             </Pressable>
 
-            <Text
+            <Pressable
+              testID="workout-pause-toggle-btn"
+              accessibilityRole="button"
+              accessibilityLabel={activeSession?.isPaused ? 'Resume workout clock' : 'Pause workout clock'}
+              onPress={() => {
+                haptics.lightTick();
+                if (activeSession?.isPaused) {
+                  void resumeSession(Date.now());
+                } else {
+                  void pauseSession(Date.now());
+                }
+              }}
               style={[
-                styles.tabnum,
+                styles.clockPill,
                 {
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.monoMedium,
-                  fontSize: typeScale.monoMeta.fontSize,
+                  minHeight: targets.stepper,
+                  borderRadius: radii.pill,
+                  backgroundColor: activeSession?.isPaused ? palette.accentSoft : palette.well,
+                  borderColor: activeSession?.isPaused ? palette.accentBorder : palette.wellBorder,
+                  paddingHorizontal: spacing.md,
                 },
               ]}
             >
-              {formatElapsedClock(elapsedSec)}
-            </Text>
+              <Text
+                style={[
+                  styles.tabnum,
+                  {
+                    color: activeSession?.isPaused ? palette.accent : palette.inkSecondary,
+                    fontFamily: fonts.monoMedium,
+                    fontSize: typeScale.monoMeta.fontSize,
+                  },
+                ]}
+              >
+                {activeSession?.isPaused ? `${formatElapsedClock(elapsedSec)}  Paused` : formatElapsedClock(elapsedSec)}
+              </Text>
+            </Pressable>
 
             <Pressable
               testID="workout-finish-btn"
@@ -354,9 +399,10 @@ export function ActiveWorkoutScreen({
               activeSetIndex={clampedSetIdx}
               restRemainingSec={restSnapshot.isActive ? restSnapshot.remainingSeconds : 0}
               restTotalSec={restSnapshot.totalSeconds}
-              canUndoLastLog={lastDeletedSet !== null}
+              canUndoLastLog={lastDeletedSet !== null || lastLoggedSetCursor !== null}
               onSelectSet={(exIdx, sIdx) => setActiveFocusCursor(exIdx, sIdx)}
               onAddSet={(exIdx) => void addSetToExercise(exIdx)}
+              onAddFirstExercise={() => setAddFirstLiftOpen(true)}
               onChangeWeightKg={(exIdx, sIdx, nextKg) =>
                 void updateSetValues(exIdx, sIdx, { weightKg: nextKg })
               }
@@ -391,7 +437,13 @@ export function ActiveWorkoutScreen({
                   }
                 });
               }}
-              onUndoLastLog={() => void undoDeleteSet()}
+              onUndoLastLog={() => {
+                if (lastDeletedSet) {
+                  void undoDeleteSet();
+                } else if (lastLoggedSetCursor) {
+                  void unlogLastCompletedSet();
+                }
+              }}
               onAddRestSeconds={(delta) => void adjustRest(delta)}
               onSkipRest={() => void dismissRest()}
               onOpenLiftMenu={() => {
@@ -427,6 +479,79 @@ export function ActiveWorkoutScreen({
               onShareDayPoster?.(workoutId);
             }}
           />
+
+          <EditorialSheet
+            sheetId="workout-add-first-sheet"
+            visible={addFirstLiftOpen}
+            onDismiss={() => setAddFirstLiftOpen(false)}
+            detents={[0.75]}
+            testID="workout-add-first-sheet"
+          >
+            <View style={{ gap: spacing.sm }}>
+              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.sheetTitle.fontSize }}>
+                Add Exercise to Workout
+              </Text>
+              <TextInput
+                testID="workout-first-lift-search"
+                accessibilityLabel="Search exercises to add"
+                accessibilityHint="Type an exercise or muscle name"
+                placeholder="Search 90+ exercises…"
+                placeholderTextColor={palette.inkTertiary}
+                value={firstLiftSearch}
+                onChangeText={setFirstLiftSearch}
+                style={[
+                  styles.searchInput,
+                  {
+                    backgroundColor: palette.well,
+                    borderColor: palette.wellBorder,
+                    borderRadius: radii.md,
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.sansRegular,
+                    paddingHorizontal: spacing.md,
+                  },
+                ]}
+              />
+              <ScrollView style={{ maxHeight: 340 }}>
+                <View style={{ gap: spacing.xs }}>
+                  {(firstLiftSearch.trim()
+                    ? searchExercises(firstLiftSearch.trim(), '', profile?.customExercises ?? []).slice(0, 16)
+                    : [...EXERCISE_CATALOG, ...(profile?.customExercises ?? [])].slice(0, 14)
+                  ).map((ex) => (
+                    <Pressable
+                      key={ex.id}
+                      testID={`workout-pick-first-${ex.id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Add ${ex.name} to active workout`}
+                      onPress={() => {
+                        haptics.confirm();
+                        void addExerciseToSession(ex.id);
+                        setAddFirstLiftOpen(false);
+                        setFirstLiftSearch('');
+                      }}
+                      style={[
+                        styles.pickCard,
+                        {
+                          minHeight: targets.min,
+                          backgroundColor: palette.well,
+                          borderColor: palette.wellBorder,
+                          borderRadius: radii.md,
+                          paddingHorizontal: spacing.md,
+                          paddingVertical: spacing.xs,
+                        },
+                      ]}
+                    >
+                      <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
+                        {ex.name}
+                      </Text>
+                      <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
+                        {formatMuscleLabel(ex.primaryMuscle)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </ScrollView>
+            </View>
+          </EditorialSheet>
         </View>
       </EditorialSurface>
     </AmbientSurfaceProvider>
@@ -458,6 +583,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  clockPill: {
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchInput: {
+    borderWidth: 1,
+    minHeight: 46,
+  },
+  pickCard: {
+    borderWidth: 1,
   },
   tabnum: {
     fontVariant: ['tabular-nums'],

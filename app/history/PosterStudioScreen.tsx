@@ -26,7 +26,8 @@ import {
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
-import { DARK_PALETTE, LIGHT_PALETTE, type ThemeMode, useTheme } from '../../src/theme';
+import { useTheme, DARK_PALETTE, LIGHT_PALETTE, type ThemeMode } from '../../src/theme';
+import type { PosterSkiaOffscreenProps, SkiaSnapshotRef } from './PosterSkiaOffscreen';
 
 export interface PosterStudioScreenProps {
   readonly initialScope?: 'day' | 'week' | 'month';
@@ -37,12 +38,6 @@ export interface PosterStudioScreenProps {
 }
 
 type PosterScope = 'day' | 'week' | 'month';
-
-interface SkiaSnapshotRef {
-  readonly makeImageSnapshot?: () => {
-    readonly encodeToBase64?: () => string;
-  } | null;
-}
 
 /**
  * 2026 Skia Shareable Poster Studio (`AGENTS.md` §6):
@@ -236,45 +231,37 @@ export function PosterStudioScreen({
     if (!isSkiaGpuAvailable()) return null;
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const skia = require('react-native-skia') as {
-        Canvas?: React.ComponentType<{
-          ref?: React.Ref<SkiaSnapshotRef>;
-          style?: Record<string, number | string>;
-          children?: React.ReactNode;
-        }>;
-        Fill?: React.ComponentType<{ color: string }>;
-        RoundedRect?: React.ComponentType<{
-          x: number;
-          y: number;
-          width: number;
-          height: number;
-          r: number;
-          color: string;
-        }>;
+      const mod = require('./PosterSkiaOffscreen') as {
+        PosterSkiaOffscreen?: React.ComponentType<PosterSkiaOffscreenProps>;
       };
-      if (!skia.Canvas || !skia.Fill || !skia.RoundedRect) return null;
-      const { Canvas, Fill, RoundedRect } = skia;
-      const w = 1080;
-      const h = aspect === '4:5' ? 1350 : 1920;
+      if (!mod.PosterSkiaOffscreen) return null;
+      const OffscreenComp = mod.PosterSkiaOffscreen;
       return (
-        <View style={styles.offscreenCanvas} pointerEvents="none">
-          <Canvas ref={canvasCaptureRef} style={{ width: w, height: h }}>
-            <Fill color={posterPalette.ground} />
-            <RoundedRect
-              x={frameMode === 'framed' ? 48 : 0}
-              y={frameMode === 'framed' ? 48 : 0}
-              width={frameMode === 'framed' ? w - 96 : w}
-              height={frameMode === 'framed' ? h - 96 : h}
-              r={frameMode === 'framed' ? 36 : 0}
-              color={posterPalette.surface}
-            />
-          </Canvas>
-        </View>
+        <OffscreenComp
+          canvasRef={canvasCaptureRef}
+          scope={scope}
+          aspect={aspect}
+          frameMode={frameMode}
+          posterTheme={posterTheme}
+          photoUri={photoUri}
+          dayModel={dayModel}
+          weekModel={weekModel}
+          monthModel={monthModel}
+        />
       );
     } catch {
       return null;
     }
-  }, [aspect, frameMode, posterPalette.ground, posterPalette.surface]);
+  }, [
+    scope,
+    aspect,
+    frameMode,
+    posterTheme,
+    photoUri,
+    dayModel,
+    weekModel,
+    monthModel,
+  ]);
 
   const cardAspectRatio = aspect === '4:5' ? 4 / 5 : 9 / 16;
 
@@ -982,11 +969,5 @@ const styles = StyleSheet.create({
   },
   tabnum: {
     fontVariant: ['tabular-nums'],
-  },
-  offscreenCanvas: {
-    position: 'absolute',
-    start: -9999,
-    top: -9999,
-    opacity: 0,
   },
 });

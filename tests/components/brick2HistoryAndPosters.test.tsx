@@ -164,15 +164,41 @@ describe('Brick 2: Rich History, WorkoutDetail & PosterStudio', () => {
     await fireEvent.press(screen.getByTestId('cal-day-2026-12-05'));
     expect(screen.getByTestId('cal-open-wk_dec5')).toBeTruthy();
 
-    // Switch to Stats tab and toggle 7D window
+    // Switch to Stats tab and toggle 7D window + verify Consistency % & Daily Activity Bars
     await fireEvent.press(screen.getByTestId('history-tab-stats'));
     expect(screen.getByText('MUSCLE BALANCE HEAT MAP')).toBeTruthy();
+    expect(screen.getByTestId('stats-consistency-pct')).toBeTruthy();
+    expect(screen.getByTestId('stats-daily-activity-card')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('stats-window-7'));
     expect(screen.getByTestId('stats-summary-card')).toBeTruthy();
 
     // Switch to PRs tab and open dossier
     await fireEvent.press(screen.getByTestId('history-tab-prs'));
     expect(screen.getByText('BEST LIFTS (ESTIMATED 1-REP MAX)')).toBeTruthy();
+  });
+
+  it('allows editing a historical set & Repeating Workout inside WorkoutDetailScreen', async () => {
+    const onShareDayPoster = jest.fn();
+    const onRepeatWorkout = jest.fn();
+    await render(
+      <SafeAreaProvider>
+        <ThemeProvider mode="dark">
+          <WorkoutDetailScreen
+            workoutId="wk_dec5"
+            onBack={() => {}}
+            onShareDayPoster={onShareDayPoster}
+            onOpenLiftDossier={() => {}}
+            onRepeatWorkout={onRepeatWorkout}
+          />
+        </ThemeProvider>
+      </SafeAreaProvider>
+    );
+
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('detail-repeat-workout-btn'));
+    });
+    expect(onRepeatWorkout).toHaveBeenCalledTimes(1);
+    expect(useActiveSessionStore.getState().activeSession?.name).toBe('Upper Strength');
   });
 
   it('allows editing a historical set inside WorkoutDetailScreen with B6 PR recomputation', async () => {

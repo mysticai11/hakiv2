@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import Animated, { Easing, FadeInDown, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { programStudio } from '../../src/domain';
@@ -28,7 +29,8 @@ export function ProgramsScreen({
   onOpenMesocyclePlanner,
   onOpenExerciseLibrary,
 }: ProgramsScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
+  const reducedMotion = Boolean(useReducedMotion());
   const insets = useSafeAreaInsets();
   const profile = useActiveSessionStore((s) => s.profile);
   const mesocycles = useV3EnginesStore((s) => s.mesocycles);
@@ -47,8 +49,15 @@ export function ProgramsScreen({
     return active ? programStudio.getMesocycleProgress(active, todayKey) : null;
   }, [mesocycles, todayKey]);
 
-  const programName = profile?.program?.name ?? 'Full Body 3-Day';
-  const daysPerWeek = profile?.program?.days.length ?? 3;
+  const programName = profile?.program?.name ?? '5-Day Prime Hypertrophy';
+  const daysPerWeek = profile?.program?.days.length ?? 5;
+
+  const enterAnim = (idx: number) =>
+    reducedMotion
+      ? undefined
+      : FadeInDown.delay(idx * 45)
+          .duration(motion.durationMs.normal)
+          .easing(Easing.out(Easing.cubic));
 
   return (
     <>
@@ -61,7 +70,7 @@ export function ProgramsScreen({
           gap: spacing.lg,
         }}
       >
-        <View>
+        <Animated.View entering={enterAnim(0)}>
           <Text
             style={{
               color: palette.inkPrimary,
@@ -82,10 +91,11 @@ export function ProgramsScreen({
           >
             Your weekly routine, muscle balance, and training blocks.
           </Text>
-        </View>
+        </Animated.View>
 
         {/* Active Plan Card */}
-        <View
+        <Animated.View
+          entering={enterAnim(1)}
           style={[
             styles.card,
             elevation.surface,
@@ -140,7 +150,7 @@ export function ProgramsScreen({
             variant="primary"
             onPress={onOpenSplitSimulator}
           />
-        </View>
+        </Animated.View>
 
         {/* Calm Pushed Destinations */}
         <View style={{ gap: spacing.sm }}>

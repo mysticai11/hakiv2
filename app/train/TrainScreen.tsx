@@ -71,11 +71,13 @@ export function TrainScreen({
   const profile = useActiveSessionStore((s) => s.profile);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
+  const startEmptySession = useActiveSessionStore((s) => s.startEmptySession);
   const readinessMode = useReadinessStore((s) => s.mode);
   const setReadinessMode = useReadinessStore((s) => s.setMode);
   const scheduleOverrides = useV3EnginesStore((s) => s.scheduleOverrides);
   const resolvedMisses = useV3EnginesStore((s) => s.resolvedMisses);
   const rollingCycle = useV3EnginesStore((s) => s.rollingCycle);
+  const excludedMuscles = useV3EnginesStore((s) => s.excludedMuscles);
 
   const [side, setSide] = useState<AnatomySide>('front');
   const [selectedRegionId, setSelectedRegionId] = useState<string>('chest');
@@ -149,10 +151,14 @@ export function TrainScreen({
     if (!rec) {
       return { setsSummary: formatSetCount(0), restSummary: 'Ready today' };
     }
+    const spec = [...FRONT_ANATOMY_REGIONS, ...BACK_ANATOMY_REGIONS].find((r) => r.id === selectedRegionId);
+    if (spec && excludedMuscles.includes(spec.canonicalMuscle)) {
+      return { setsSummary: 'Skipped by plan', restSummary: 'No deficit tracked' };
+    }
     const setsLabel = formatSetCount(Math.round(rec.stimulusSets));
     const restHours = rec.hoursSinceStimulus !== null ? `${Math.round(rec.hoursSinceStimulus)}h rested` : 'Fresh today';
     return { setsSummary: setsLabel, restSummary: restHours };
-  }, [recoveryByRegion, selectedRegionId]);
+  }, [recoveryByRegion, selectedRegionId, excludedMuscles]);
 
   const diveExercises = useMemo(() => {
     if (!inspectRegion) return [];
@@ -470,6 +476,18 @@ export function TrainScreen({
             onPress={cycleReadiness}
           />
         </View>
+
+        {!activeSession ? (
+          <TactileButton
+            testID="train-empty-workout-btn"
+            label="+ Empty Workout"
+            secondaryMeta="Build set-by-set"
+            variant="secondary"
+            onPress={() => {
+              void startEmptySession('Freestyle Workout', todayKey, Date.now()).then(onStartWorkout);
+            }}
+          />
+        ) : null}
       </View>
 
       <MuscleDiveSheet

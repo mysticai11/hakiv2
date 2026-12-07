@@ -1,22 +1,26 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { VaultRepository } from '../../src/data/vaultRepository';
+import { webCryptoAdapter } from '../../src/data/webCryptoAdapter';
 import { HAKI_MIN_PASSPHRASE_LENGTH } from '../../src/domain/backup/hakiCodec';
 import { formatLoadWithUnit } from '../../src/domain/formatters';
+import { STANDARD_METRIC_PLATES_KG } from '../../src/domain/plates';
 import { createFullBody3DayProgram } from '../../src/domain/program';
 import type { UserProfile, VaultBundle, WeightUnit } from '../../src/domain/types';
 import {
   ArchivalPixelSeal,
+  EditorialSheet,
   EditorialSurface,
   EditorialToggleRow,
   SlidingTrackSelector,
   TactileButton,
 } from '../../src/kit';
-import { webCryptoAdapter } from '../../src/data/webCryptoAdapter';
 import { haptics } from '../../src/native/haptics';
+import { vaultBackupService, type AutoBackupConfigStatus } from '../../src/native/vaultBackupService';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme';
@@ -49,6 +53,7 @@ export function SettingsVaultScreen({
   const weightIncrementKg = usePreferencesStore((s) => s.weightIncrementKg);
   const weightIncrementLb = usePreferencesStore((s) => s.weightIncrementLb);
   const barWeightKg = usePreferencesStore((s) => s.barWeightKg);
+  const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
   const autoStartRest = usePreferencesStore((s) => s.autoStartRest);
   const autoAdvanceExercise = usePreferencesStore((s) => s.autoAdvanceExercise);
   const trainingInsightsEnabled = usePreferencesStore((s) => s.trainingInsightsEnabled);
@@ -62,6 +67,7 @@ export function SettingsVaultScreen({
   const updateProfile = useActiveSessionStore((s) => s.updateProfile);
   const setProfileDisplayName = useActiveSessionStore((s) => s.setProfileDisplayName);
   const setBarWeightKg = useActiveSessionStore((s) => s.setBarWeightKg);
+  const setAvailablePlatesKg = useActiveSessionStore((s) => s.setAvailablePlatesKg);
   const setAutoAdvanceExercise = useActiveSessionStore((s) => s.setAutoAdvanceExercise);
   const setTrainingInsightsEnabled = useActiveSessionStore((s) => s.setTrainingInsightsEnabled);
   const setThemeMode = useActiveSessionStore((s) => s.setThemeMode);
@@ -73,6 +79,25 @@ export function SettingsVaultScreen({
   const [confirmReset, setConfirmReset] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [csvOpen, setCsvOpen] = useState(false);
+  const [pendingRestore, setPendingRestore] = useState<
+    Awaited<ReturnType<VaultRepository['previewRestore']>> | null
+  >(null);
+  const [autoBackupStatus, setAutoBackupStatus] = useState<AutoBackupConfigStatus>({
+    folderUri: null,
+    hasPassphrase: false,
+    isEnabled: false,
+    isNativeSupported: false,
+  });
+
+  useEffect(() => {
+    let active = true;
+    void vaultBackupService.getConfigStatus().then((status) => {
+      if (active) setAutoBackupStatus(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleToggleUnit = async (nextUnit: WeightUnit) => {
     if (nextUnit === unit) return;
@@ -175,15 +200,97 @@ export function SettingsVaultScreen({
         cryptoPort: webCryptoAdapter,
         mode: restoreMode,
       });
-      await repo.commitRestore(plan);
-      await hydrate();
-      haptics.confirm();
-      setVaultStatus(
-        `Restored ${summary.workoutsAdded} workouts (${restoreMode.toUpperCase()} mode).`
-      );
+      setPendingRestore({ plan, summary });
+      setVaultStatus('Review restore summary before applying changes.');
     } catch (err) {
       setVaultStatus(err instanceof Error ? err.message : 'Restore failed — verify passphrase or file.');
     }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!pendingRestore) return;
+    const repo = getRepository();
+    if (!repo) return;
+    const { plan, summary } = pendingRestore;
+    try {
+      await repo.commitRestore(plan);
+      await hydrate();
+      haptics.confirm();
+      setPendingRestore(null);
+      setVaultStatus(
+        `Restored ${summary.workoutsAdded} new workouts (${summary.mode.toUpperCase()} mode).`
+      );
+    } catch (err) {
+      setPendingRestore(null);
+      setVaultStatus(err instanceof Error ? err.message : 'Restore commit failed.');
+    }
+  };
+
+  const handleCancelRestore = () => {
+    haptics.lightTick();
+    setPendingRestore(null);
+    setVaultStatus('Restore cancelled. Local vault unchanged.');
+  };
+
+  const handleTogglePlate = async (plateKg: number) => {
+    haptics.lightTick();
+    const exists = availablePlatesKg.includes(plateKg);
+    if (exists && availablePlatesKg.length <= 1) {
+      setVaultStatus('Keep at least one plate weight active for barbell calculations.');
+      return;
+    }
+    const next = exists
+      ? availablePlatesKg.filter((p) => p !== plateKg)
+      : [...availablePlatesKg, plateKg].sort((a, b) => b - a);
+    await setAvailablePlatesKg(next);
+  };
+
+  const refreshAutoBackupStatus = async () => {
+    const next = await vaultBackupService.getConfigStatus();
+    setAutoBackupStatus(next);
+  };
+
+  const handlePickAutoBackupFolder = async () => {
+    haptics.keyTap();
+    if (!vaultBackupService.isNativeSupported()) {
+      setVaultStatus('Folder auto-backup uses Android Storage Access Framework on native builds.');
+      return;
+    }
+    const uri = await vaultBackupService.pickFolder();
+    await refreshAutoBackupStatus();
+    setVaultStatus(uri ? 'Auto-backup folder linked.' : 'Folder selection cancelled.');
+  };
+
+  const handleSaveAutoBackupKey = async () => {
+    haptics.keyTap();
+    try {
+      await vaultBackupService.setPassphrase(passphrase);
+      await refreshAutoBackupStatus();
+      haptics.confirm();
+      setVaultStatus('Passphrase stored in hardware keystore for auto-backups.');
+    } catch (err) {
+      setVaultStatus(err instanceof Error ? err.message : 'Could not store passphrase.');
+    }
+  };
+
+  const handleRunAutoBackupNow = async () => {
+    haptics.keyTap();
+    const repo = getRepository();
+    if (!repo) {
+      setVaultStatus('Auto-backup requires an open SQLite vault.');
+      return;
+    }
+    const bundle = await repo.exportVaultBundle(new Date().toISOString());
+    const result = await vaultBackupService.runAutoBackupIfConfigured(JSON.stringify(bundle));
+    setVaultStatus(result.message);
+  };
+
+  const handleClearAutoBackupFolder = async () => {
+    haptics.lightTick();
+    await vaultBackupService.clearFolderUri();
+    await vaultBackupService.clearPassphrase();
+    await refreshAutoBackupStatus();
+    setVaultStatus('Cleared auto-backup folder and stored key.');
   };
 
   const handleResetAllData = async () => {
@@ -451,6 +558,50 @@ export function SettingsVaultScreen({
               ]}
             />
           </View>
+
+          <View style={{ gap: spacing.xs }}>
+            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+              Available Gym Plates (per side)
+            </Text>
+            <View testID="settings-plates-grid" style={[styles.platesGrid, { gap: spacing.xs }]}>
+              {STANDARD_METRIC_PLATES_KG.map((plateKg) => {
+                const active = availablePlatesKg.includes(plateKg);
+                return (
+                  <Pressable
+                    key={plateKg}
+                    testID={`settings-plate-${plateKg}`}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: active }}
+                    accessibilityLabel={`${formatLoadWithUnit(plateKg, unit)} plate`}
+                    onPress={() => void handleTogglePlate(plateKg)}
+                    style={[
+                      styles.plateChip,
+                      {
+                        minHeight: targets.min,
+                        backgroundColor: active ? palette.ctaFill : palette.well,
+                        borderColor: active ? palette.accentBorder : palette.wellBorder,
+                        borderRadius: radii.pill,
+                        paddingHorizontal: spacing.md,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: active ? palette.ctaInk : palette.inkSecondary,
+                          fontFamily: fonts.monoMedium,
+                          fontSize: typeScale.monoMicro.fontSize,
+                        },
+                      ]}
+                    >
+                      {formatLoadWithUnit(plateKg, unit)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
         </View>
 
         {/* Toggles */}
@@ -557,6 +708,66 @@ export function SettingsVaultScreen({
 
           <TactileButton testID="vault-restore-file-btn" label="Restore from JSON / .haki File" variant="secondary" onPress={() => void handleRestoreFile()} />
 
+          {/* Android SAF Encrypted Auto-Backup Controls */}
+          <View
+            testID="settings-saf-autobackup"
+            style={[
+              styles.safBox,
+              {
+                backgroundColor: palette.well,
+                borderColor: palette.wellBorder,
+                borderRadius: radii.md,
+                padding: spacing.sm,
+                gap: spacing.xs,
+              },
+            ]}
+          >
+            <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+              FOLDER AUTO-BACKUP (ANDROID SAF)
+            </Text>
+            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
+              {autoBackupStatus.isNativeSupported
+                ? autoBackupStatus.isEnabled
+                  ? 'Active  /  Encrypted rolling backups keep last 7 archives.'
+                  : autoBackupStatus.folderUri
+                    ? 'Folder linked  /  Save a >= 8 char key above to enable.'
+                    : 'Not configured  /  Pick a local or Drive folder to auto-save .haki archives.'
+                : 'Folder selection & keystore auto-backup run on native Android builds.'}
+            </Text>
+            <View style={[styles.twoUp, { gap: spacing.xs }]}>
+              <TactileButton
+                testID="vault-saf-pick-btn"
+                label={autoBackupStatus.folderUri ? 'Change Folder' : 'Select Folder'}
+                variant="secondary"
+                style={styles.flexCol}
+                onPress={() => void handlePickAutoBackupFolder()}
+              />
+              <TactileButton
+                testID="vault-saf-save-key-btn"
+                label="Lock Key"
+                variant="secondary"
+                style={styles.flexCol}
+                onPress={() => void handleSaveAutoBackupKey()}
+              />
+            </View>
+            <View style={[styles.twoUp, { gap: spacing.xs }]}>
+              <TactileButton
+                testID="vault-saf-run-btn"
+                label="Run Auto-Backup"
+                variant="secondary"
+                style={styles.flexCol}
+                onPress={() => void handleRunAutoBackupNow()}
+              />
+              <TactileButton
+                testID="vault-saf-clear-btn"
+                label="Clear"
+                variant="secondary"
+                style={styles.flexCol}
+                onPress={() => void handleClearAutoBackupFolder()}
+              />
+            </View>
+          </View>
+
           <View style={[styles.twoUp, { gap: spacing.sm }]}>
             <TactileButton testID="settings-open-notes-btn" label="Import Notes" variant="secondary" style={styles.flexCol} onPress={() => setNotesOpen(true)} />
             <TactileButton testID="settings-open-csv-btn" label="CSV (Beta)" variant="secondary" style={styles.flexCol} onPress={() => setCsvOpen(true)} />
@@ -587,6 +798,78 @@ export function SettingsVaultScreen({
 
       <NotesImportSheet visible={notesOpen} onDismiss={() => setNotesOpen(false)} />
       <CsvTransferSheet visible={csvOpen} onDismiss={() => setCsvOpen(false)} />
+
+      <EditorialSheet
+        sheetId="restore-dryrun-sheet"
+        visible={pendingRestore !== null}
+        onDismiss={handleCancelRestore}
+        detents={['auto', 0.7]}
+        testID="restore-dryrun-sheet"
+      >
+        {pendingRestore ? (
+          <View style={{ gap: spacing.md }}>
+            <View>
+              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                DRY-RUN PREVIEW
+              </Text>
+              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.sheetTitle.fontSize }}>
+                {pendingRestore.summary.mode === 'replace' ? 'Replace Existing Vault?' : 'Merge into Vault?'}
+              </Text>
+              <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize, marginTop: 2 }}>
+                {`Source: ${pendingRestore.summary.sourceApp}  /  Schema v${pendingRestore.summary.schemaVersion}`}
+              </Text>
+            </View>
+
+            {pendingRestore.summary.willOverwriteExisting ? (
+              <Text
+                testID="restore-dryrun-warning"
+                style={{ color: palette.danger, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}
+              >
+                {`Warning: Replace mode overwrites all ${pendingRestore.summary.existingWorkoutsCount} existing sessions on this device.`}
+              </Text>
+            ) : null}
+
+            <View
+              style={[
+                styles.safBox,
+                {
+                  backgroundColor: palette.well,
+                  borderColor: palette.wellBorder,
+                  borderRadius: radii.md,
+                  padding: spacing.md,
+                  gap: spacing.xs,
+                },
+              ]}
+            >
+              <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMeta.fontSize }]}>
+                {`+${pendingRestore.summary.workoutsAdded} workouts added  /  ${pendingRestore.summary.workoutsUpdated} updated  /  ${pendingRestore.summary.workoutsSkipped} unchanged`}
+              </Text>
+              <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }]}>
+                {`+${pendingRestore.summary.setsAdded} sets  /  +${pendingRestore.summary.weighInsAdded} weigh-ins  /  +${pendingRestore.summary.measurementsAdded} tape entries`}
+              </Text>
+            </View>
+
+            <View style={[styles.twoUp, { gap: spacing.sm }]}>
+              <TactileButton
+                testID="restore-dryrun-cancel-btn"
+                label="Cancel"
+                variant="secondary"
+                style={styles.flexCol}
+                onPress={handleCancelRestore}
+              />
+              <TactileButton
+                testID="restore-dryrun-confirm-btn"
+                label="Confirm Restore"
+                variant="primary"
+                style={styles.flexCol}
+                onPress={() => void handleConfirmRestore()}
+              />
+            </View>
+          </View>
+        ) : (
+          <View />
+        )}
+      </EditorialSheet>
     </EditorialSurface>
   );
 }
@@ -632,5 +915,17 @@ const styles = StyleSheet.create({
   },
   tabnum: {
     fontVariant: ['tabular-nums'],
+  },
+  platesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  plateChip: {
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safBox: {
+    borderWidth: 1,
   },
 });

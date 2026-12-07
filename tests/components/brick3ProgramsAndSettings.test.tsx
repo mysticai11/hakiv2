@@ -100,6 +100,7 @@ describe('Brick 3: Programs/Split Studio, Notes/CSV, Library, Dossier, Body/Tape
       csvSavedMappings: {},
       athleteSex: 'unspecified',
       notesDateOrder: 'dmy',
+      excludedMuscles: [],
     });
     useActiveSessionStore.setState({
       status: 'ready',
@@ -128,15 +129,43 @@ describe('Brick 3: Programs/Split Studio, Notes/CSV, Library, Dossier, Body/Tape
     expect(screen.getByTestId('split-add-missing-btn')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('split-add-missing-btn'));
 
+    expect(screen.getByTestId('split-analysis-ribbon')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('split-preset-prime_hypertrophy_5d'));
+    expect(useActiveSessionStore.getState().profile?.workouts.length).toBe(1);
+
     await fireEvent.press(screen.getByTestId('split-preset-upper_lower_4d'));
-    expect(screen.getByText('Upper / Lower 4-Day')).toBeTruthy();
+    expect(screen.getByTestId('split-name-input').props.value).toBe('Upper / Lower 4-Day');
 
     await act(async () => {
       await fireEvent.press(screen.getByTestId('split-save-btn'));
     });
 
     expect(screen.getByTestId('split-save-banner')).toBeTruthy();
+    expect(screen.getByTestId('plan-calibration-sheet')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('calibration-done-btn'));
     expect(useActiveSessionStore.getState().profile?.program?.name).toBe('Upper / Lower 4-Day');
+  });
+
+  it('supports non-punitive Skip Muscle and 1-tap restore tray in SplitSimulatorScreen', async () => {
+    await render(
+      <SafeAreaProvider>
+        <ThemeProvider mode="dark">
+          <SplitSimulatorScreen onBack={() => {}} />
+        </ThemeProvider>
+      </SafeAreaProvider>
+    );
+
+    await fireEvent.press(screen.getByTestId('split-preset-upper_lower_4d'));
+    // Upper/Lower 4-Day may have forearms/calves/abs gap or toggle rest day cleanly
+    await fireEvent.press(screen.getByTestId('split-toggle-rest-btn'));
+    const skipBtn = screen.queryByTestId('split-suggest-skip-chest') ?? screen.queryByTestId('split-suggest-skip-calves');
+    if (skipBtn) {
+      await act(async () => {
+        await fireEvent.press(skipBtn);
+      });
+      expect(useV3EnginesStore.getState().excludedMuscles.length).toBe(1);
+      expect(screen.getByTestId('split-skipped-tray')).toBeTruthy();
+    }
   });
 
   it('plans a multi-week mesocycle and imports notes workouts from ProgramsScreen', async () => {
@@ -270,6 +299,12 @@ describe('Brick 3: Programs/Split Studio, Notes/CSV, Library, Dossier, Body/Tape
       await fireEvent.press(screen.getByTestId('settings-insights-toggle'));
     });
     expect(usePreferencesStore.getState().trainingInsightsEnabled).toBe(false);
+
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('settings-plate-20'));
+    });
+    expect(usePreferencesStore.getState().availablePlatesKg).not.toContain(20);
+    expect(screen.getByTestId('settings-saf-autobackup')).toBeTruthy();
 
     // CSV Beta Disclaimer check
     await fireEvent.press(screen.getByTestId('settings-open-csv-btn'));

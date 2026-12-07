@@ -8,6 +8,7 @@ import { EditorialSheet, SlidingTrackSelector, TactileButton } from '../../src/k
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
+import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
 import { useTheme } from '../../src/theme';
 
 export interface TrainFreshSheetProps {
@@ -31,6 +32,7 @@ export function TrainFreshSheet({
   const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
   const profile = useActiveSessionStore((s) => s.profile);
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
+  const excludedMuscles = useV3EnginesStore((s) => s.excludedMuscles);
 
   const [equipmentProfile, setEquipmentProfile] = useState<EquipmentProfileId>('full_gym');
   const [durationStr, setDurationStr] = useState<'30' | '45' | '60'>('45');
@@ -48,8 +50,9 @@ export function TrainFreshSheet({
       customExercises: profile?.customExercises ?? [],
       availablePlatesKg,
       bodyweightKg: bwKg,
+      excludedMuscles,
     });
-  }, [profile?.workouts, profile?.weights, profile?.customExercises, equipmentProfile, durationStr, preset, availablePlatesKg]);
+  }, [profile?.workouts, profile?.weights, profile?.customExercises, equipmentProfile, durationStr, preset, availablePlatesKg, excludedMuscles]);
 
   const handleLaunch = async () => {
     if (launching || generated.exercises.length === 0) return;

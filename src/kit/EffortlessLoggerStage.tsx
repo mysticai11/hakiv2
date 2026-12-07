@@ -28,7 +28,7 @@ import {
   formatRest,
   unitToKg,
 } from '../domain/formatters';
-import type { WeightUnit, WorkoutExercise } from '../domain/types';
+import type { SetType, WeightUnit, WorkoutExercise } from '../domain/types';
 import { findNextAutoAdvanceTarget } from '../domain/workout/loggerTransitions';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
@@ -44,7 +44,7 @@ export interface LoggerSetDraft {
   readonly weightKg: number | null;
   readonly reps: number;
   readonly rir: number;
-  readonly setType: 'working' | 'warmup';
+  readonly setType: SetType;
   readonly isCompleted: boolean;
 }
 
@@ -81,6 +81,7 @@ export interface EffortlessLoggerStageProps {
   readonly onAddRestSeconds: (deltaSec: number) => void;
   readonly onSkipRest: () => void;
   readonly onOpenLiftMenu?: () => void;
+  readonly onAddFirstExercise?: () => void;
   readonly prescriptionHint?: string | null;
   readonly loadModeLabel?: string | null;
   readonly onCycleLoadMode?: () => void;
@@ -125,6 +126,7 @@ export function EffortlessLoggerStage({
   onAddRestSeconds,
   onSkipRest,
   onOpenLiftMenu,
+  onAddFirstExercise,
   prescriptionHint,
   loadModeLabel,
   onCycleLoadMode,
@@ -278,10 +280,35 @@ export function EffortlessLoggerStage({
 
   if (!activeExercise || !activeSet) {
     return (
-      <View style={styles.emptyWrap}>
-        <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium }}>
-          No exercises queued in active session.
+      <View style={[styles.emptyWrap, { paddingHorizontal: spacing.xl, gap: spacing.md }]}>
+        <Text
+          style={{
+            color: palette.inkPrimary,
+            fontFamily: fonts.displayMedium,
+            fontSize: typeScale.sheetTitle.fontSize,
+            textAlign: 'center',
+          }}
+        >
+          {sessionTitle}
         </Text>
+        <Text
+          style={{
+            color: palette.inkSecondary,
+            fontFamily: fonts.sansRegular,
+            fontSize: typeScale.body.fontSize,
+            textAlign: 'center',
+          }}
+        >
+          Empty workout ready. Add your first exercise to start logging sets.
+        </Text>
+        {onAddFirstExercise ? (
+          <TactileButton
+            testID="logger-add-first-exercise-btn"
+            label="+ Add First Exercise"
+            variant="primary"
+            onPress={onAddFirstExercise}
+          />
+        ) : null}
       </View>
     );
   }
@@ -764,7 +791,18 @@ export function EffortlessLoggerStage({
                       },
                     ]}
                   >
-                    {s.isCompleted ? `✓ Set ${idx + 1}` : `Set ${idx + 1}`}
+                    {(() => {
+                      const prefix = s.isCompleted ? '✓ ' : '';
+                      const tag =
+                        s.setType === 'warmup'
+                          ? ' WU'
+                          : s.setType === 'drop'
+                            ? ' Drop'
+                            : s.setType === 'failure'
+                              ? ' Fail'
+                              : '';
+                      return `${prefix}Set ${idx + 1}${tag}`;
+                    })()}
                   </Text>
                 </Pressable>
               );

@@ -10,6 +10,7 @@ import {
   formatTonnage,
   unitToKg,
 } from '../../src/domain/formatters';
+import { getLocalDateKey } from '../../src/domain/program';
 import type { WorkoutRecord } from '../../src/domain/types';
 import {
   EditorialSurface,
@@ -26,6 +27,7 @@ export interface WorkoutDetailScreenProps {
   readonly onBack: () => void;
   readonly onShareDayPoster: (workoutId: string) => void;
   readonly onOpenLiftDossier: (exerciseId: string) => void;
+  readonly onRepeatWorkout?: () => void;
 }
 
 /**
@@ -39,6 +41,7 @@ export function WorkoutDetailScreen({
   onBack,
   onShareDayPoster,
   onOpenLiftDossier,
+  onRepeatWorkout,
 }: WorkoutDetailScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const insets = useSafeAreaInsets();
@@ -47,6 +50,7 @@ export function WorkoutDetailScreen({
   const profile = useActiveSessionStore((s) => s.profile);
   const updateWorkoutRecord = useActiveSessionStore((s) => s.updateWorkoutRecord);
   const deleteWorkoutRecord = useActiveSessionStore((s) => s.deleteWorkoutRecord);
+  const repeatWorkoutSession = useActiveSessionStore((s) => s.repeatWorkoutSession);
 
   const workout = useMemo(
     () => profile?.workouts.find((w) => w.id === workoutId) ?? null,
@@ -253,6 +257,18 @@ export function WorkoutDetailScreen({
             {`${formatDateShort(workout.dateKey)}  /  ${totalSets} sets  /  ${formatTonnage(totalVolumeKg, unit).compact}  /  ${formatDuration(workout.durationMinutes)}`}
           </Text>
         </View>
+
+        <TactileButton
+          testID="detail-repeat-workout-btn"
+          label="Repeat Workout"
+          secondaryMeta="Start again today"
+          variant="primary"
+          onPress={() => {
+            void repeatWorkoutSession(workout, getLocalDateKey(Date.now()), Date.now()).then(() => {
+              onRepeatWorkout?.();
+            });
+          }}
+        />
 
         {/* Tape Review Card */}
         {review ? (

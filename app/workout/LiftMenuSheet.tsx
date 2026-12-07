@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { strategies, swap } from '../../src/domain';
 import { getExerciseHistorySeries } from '../../src/domain/analytics';
 import { SET_CONTEXT_TAGS, type SetContextTag } from '../../src/domain/core/types';
+import type { SetType } from '../../src/domain/types';
 import { EXERCISE_CATALOG, searchExercises } from '../../src/domain/exercises/catalog';
 import {
   formatDateShort,
@@ -77,6 +78,9 @@ export function LiftMenuSheet({
   const togglePairSuperset = useActiveSessionStore((s) => s.togglePairSuperset);
   const insertWarmupRamp = useActiveSessionStore((s) => s.insertWarmupRamp);
   const toggleSetContextTag = useActiveSessionStore((s) => s.toggleSetContextTag);
+  const updateSetType = useActiveSessionStore((s) => s.updateSetType);
+  const duplicateSet = useActiveSessionStore((s) => s.duplicateSet);
+  const deleteSet = useActiveSessionStore((s) => s.deleteSet);
   const saveExerciseStickyNote = useActiveSessionStore((s) => s.saveExerciseStickyNote);
   const setActiveFocusCursor = useActiveSessionStore((s) => s.setActiveFocusCursor);
 
@@ -246,6 +250,59 @@ export function LiftMenuSheet({
                   }))}
                 />
               </View>
+
+              {/* Set Type & Set Actions */}
+              {activeSet ? (
+                <View style={{ gap: spacing.xs }}>
+                  <Text
+                    style={{
+                      color: palette.inkTertiary,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    {`SET ${setIndex + 1} TYPE & EDITING`}
+                  </Text>
+                  <SlidingTrackSelector
+                    testID="lift-set-type-track"
+                    selectedValue={activeSet.setType}
+                    onChange={(val) => {
+                      haptics.lightTick();
+                      void updateSetType(exerciseIndex, setIndex, val as SetType);
+                    }}
+                    options={[
+                      { value: 'working', label: 'Working', testID: 'set-type-working' },
+                      { value: 'warmup', label: 'Warm-up', testID: 'set-type-warmup' },
+                      { value: 'drop', label: 'Drop', testID: 'set-type-drop' },
+                      { value: 'failure', label: 'Failure', testID: 'set-type-failure' },
+                    ]}
+                  />
+                  <View style={[styles.twoUp, { gap: spacing.sm, marginTop: spacing.xxs }]}>
+                    <TactileButton
+                      testID="lift-duplicate-set-btn"
+                      label="Duplicate Set"
+                      variant="secondary"
+                      style={styles.flexCol}
+                      onPress={() => {
+                        void duplicateSet(exerciseIndex, setIndex);
+                        onDismiss();
+                      }}
+                    />
+                    {exercise.sets.length > 1 ? (
+                      <TactileButton
+                        testID="lift-delete-set-btn"
+                        label="Delete Set"
+                        variant="secondary"
+                        style={styles.flexCol}
+                        onPress={() => {
+                          void deleteSet(exerciseIndex, setIndex);
+                          onDismiss();
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
 
               {/* Set Context Tags */}
               {activeSet ? (

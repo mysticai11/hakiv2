@@ -167,12 +167,25 @@ describe('Brick 1: Today telemetry, Weigh-In, Quick Fresh, LiftMenu & FinishWork
       </SafeAreaProvider>
     );
 
-    // Log 1 working set
+    // Log 1 working set & pause/resume clock
     await fireEvent.press(screen.getByTestId('log-active-set-btn'));
+    expect(screen.getByTestId('undo-log-btn')).toBeTruthy();
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('workout-pause-toggle-btn'));
+    });
+    expect(useActiveSessionStore.getState().activeSession?.isPaused).toBe(true);
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('workout-pause-toggle-btn'));
+    });
+    expect(useActiveSessionStore.getState().activeSession?.isPaused).toBe(false);
 
-    // Open Lift Menu -> Plates tab
+    // Open Lift Menu -> Actions (Set Type & Duplicate Set) -> Plates tab
     await fireEvent.press(screen.getByTestId('logger-lift-menu-btn'));
     expect(screen.getByTestId('lift-menu-sheet')).toBeTruthy();
+    expect(screen.getByTestId('lift-set-type-track')).toBeTruthy();
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('set-type-drop'));
+    });
     await fireEvent.press(screen.getByTestId('lift-tab-plates'));
     expect(screen.getByTestId('plates-calc-summary')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('lift-menu-done-btn'));

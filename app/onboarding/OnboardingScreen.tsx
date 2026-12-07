@@ -20,17 +20,24 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { programStudio } from '../../src/domain';
 import { formatLoadNumber } from '../../src/domain/formatters';
-import { BrandMark, EarnedVfxBurst, EditorialSurface, SlidingTrackSelector, TactileButton } from '../../src/kit';
+import { BrandMark, EarnedVfxBurst, EditorialSheet, EditorialSurface, SlidingTrackSelector, TactileButton } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme';
+import { NotesImportSheet } from '../import/NotesImportSheet';
+import { CsvTransferSheet } from '../settings/CsvTransferSheet';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 type OnboardingStep = 1 | 2 | 3;
 
 const STARTER_PLANS = [
+  {
+    id: 'prime_hypertrophy_5',
+    title: '5-Day Prime Hypertrophy (Recommended)',
+    subtitle: 'Chest & Back / Legs & Shoulders / Arms  /  Science baseline',
+  },
   {
     id: 'full_body_3',
     title: 'Full Body (3 Days)',
@@ -61,7 +68,6 @@ export interface OnboardingScreenProps {
  */
 export function OnboardingScreen({
   onComplete,
-  onOpenImport,
 }: OnboardingScreenProps): React.JSX.Element {
   const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, elevation, toggleThemeWithWipe } =
     useTheme();
@@ -76,9 +82,12 @@ export function OnboardingScreen({
   const updateProgram = useActiveSessionStore((s) => s.updateProgram);
 
   const [step, setStep] = useState<OnboardingStep>(1);
-  const [selectedPlanId, setSelectedPlanId] = useState<string>('full_body_3');
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('prime_hypertrophy_5');
   const [revealStage, setRevealStage] = useState<1 | 2 | 3>(1);
   const [vfxCount, setVfxCount] = useState(0);
+  const [importPickerOpen, setImportPickerOpen] = useState(false);
+  const [notesImportOpen, setNotesImportOpen] = useState(false);
+  const [csvImportOpen, setCsvImportOpen] = useState(false);
   const ringProgress = useSharedValue(0);
   const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
 
@@ -516,51 +525,50 @@ export function OnboardingScreen({
                 );
               })}
 
-              {onOpenImport ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Bring workouts from Notes or CSV"
-                  onPress={() => {
-                    haptics.keyTap();
-                    onOpenImport();
-                  }}
-                  style={[
-                    styles.planRow,
-                    {
-                      minHeight: targets.primary * 1.3,
-                      backgroundColor: palette.surfaceSubtle,
-                      borderColor: palette.hairlineStrong,
-                      borderWidth: 1,
-                      borderRadius: radii.lg,
-                      padding: spacing.md,
-                      marginTop: spacing.xs,
-                    },
-                  ]}
-                >
-                  <View style={styles.planCopy}>
-                    <Text
-                      style={{
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.sansSemiBold,
-                        fontSize: typeScale.body.fontSize,
-                      }}
-                    >
-                      Bring workouts from Notes or CSV
-                    </Text>
-                    <Text
-                      style={{
-                        color: palette.inkTertiary,
-                        fontFamily: fonts.sansRegular,
-                        fontSize: typeScale.meta.fontSize,
-                        marginTop: 2,
-                      }}
-                    >
-                      Strong, Hevy, FitNotes, or pasted text logs
-                    </Text>
-                  </View>
-                  <Text style={{ color: palette.inkSecondary, fontFamily: fonts.monoMedium }}>›</Text>
-                </Pressable>
-              ) : null}
+              <Pressable
+                testID="onboarding-import-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Bring workouts from Notes or CSV"
+                onPress={() => {
+                  haptics.keyTap();
+                  setImportPickerOpen(true);
+                }}
+                style={[
+                  styles.planRow,
+                  {
+                    minHeight: targets.primary * 1.3,
+                    backgroundColor: palette.surfaceSubtle,
+                    borderColor: palette.hairlineStrong,
+                    borderWidth: 1,
+                    borderRadius: radii.lg,
+                    padding: spacing.md,
+                    marginTop: spacing.xs,
+                  },
+                ]}
+              >
+                <View style={styles.planCopy}>
+                  <Text
+                    style={{
+                      color: palette.inkPrimary,
+                      fontFamily: fonts.sansSemiBold,
+                      fontSize: typeScale.body.fontSize,
+                    }}
+                  >
+                    Bring workouts from Notes or CSV
+                  </Text>
+                  <Text
+                    style={{
+                      color: palette.inkTertiary,
+                      fontFamily: fonts.sansRegular,
+                      fontSize: typeScale.meta.fontSize,
+                      marginTop: 2,
+                    }}
+                  >
+                    Strong, Hevy, FitNotes, or pasted text logs
+                  </Text>
+                </View>
+                <Text style={{ color: palette.inkSecondary, fontFamily: fonts.monoMedium }}>›</Text>
+              </Pressable>
             </ScrollView>
 
             <View style={{ paddingHorizontal: spacing.xl, paddingTop: spacing.sm }}>
@@ -673,6 +681,48 @@ export function OnboardingScreen({
           </Animated.View>
         ) : null}
       </View>
+
+      <EditorialSheet
+        sheetId="onboarding-import-sheet"
+        visible={importPickerOpen}
+        onDismiss={() => setImportPickerOpen(false)}
+        detents={['auto', 0.5]}
+        testID="onboarding-import-sheet"
+      >
+        <View style={{ gap: spacing.md }}>
+          <View>
+            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.sheetTitle.fontSize }}>
+              Import Past Logs
+            </Text>
+            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize, marginTop: 2 }}>
+              Bring your training history straight into your offline SQLite log without leaving setup.
+            </Text>
+          </View>
+          <TactileButton
+            testID="onboarding-import-notes-btn"
+            label="Paste Workout Notes"
+            secondaryMeta="Text logs & templates"
+            variant="primary"
+            onPress={() => {
+              setImportPickerOpen(false);
+              setNotesImportOpen(true);
+            }}
+          />
+          <TactileButton
+            testID="onboarding-import-csv-btn"
+            label="Import CSV File (Beta)"
+            secondaryMeta="Strong, Hevy, FitNotes"
+            variant="secondary"
+            onPress={() => {
+              setImportPickerOpen(false);
+              setCsvImportOpen(true);
+            }}
+          />
+        </View>
+      </EditorialSheet>
+
+      <NotesImportSheet visible={notesImportOpen} onDismiss={() => setNotesImportOpen(false)} />
+      <CsvTransferSheet visible={csvImportOpen} onDismiss={() => setCsvImportOpen(false)} />
     </EditorialSurface>
   );
 }

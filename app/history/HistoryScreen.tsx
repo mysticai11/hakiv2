@@ -7,6 +7,7 @@ import { loadModes } from '../../src/domain';
 import {
   buildExerciseSummaryIndex,
   computePeriodAnalytics,
+  computePeriodConsistencyAndDailyBars,
   getDaysInCalendarMonth,
   getIsoWeekStartKey,
   getWorkingSetsCount,
@@ -43,6 +44,7 @@ import {
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
+import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
 import { useTheme } from '../../src/theme';
 
 export type HistoryViewMode = 'timeline' | 'calendar' | 'stats' | 'prs';
@@ -104,6 +106,7 @@ export function HistoryScreen({
   const insets = useSafeAreaInsets();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
+  const excludedMuscles = useV3EnginesStore((s) => s.excludedMuscles);
 
   const todayKey = getLocalDateKey(Date.now());
   const workouts = useMemo(
@@ -180,20 +183,44 @@ export function HistoryScreen({
       computePeriodAnalytics(
         workouts,
         statsWindowDays,
-        latestAnchorKey,
+        todayKey,
         profile?.customExercises ?? []
       ),
-    [workouts, statsWindowDays, latestAnchorKey, profile?.customExercises]
+    [workouts, statsWindowDays, todayKey, profile?.customExercises]
+  );
+
+  const weeklyPlannedDays = useMemo(() => {
+    if (!profile?.program?.weekSchedule) return 4;
+    const count = Object.values(profile.program.weekSchedule).filter(
+      (slot) => slot && !slot.rest && Boolean(slot.dayId)
+    ).length;
+    return Math.max(1, count);
+  }, [profile?.program?.weekSchedule]);
+
+  const consistencyReport = useMemo(
+    () =>
+      computePeriodConsistencyAndDailyBars(
+        workouts,
+        statsWindowDays,
+        todayKey,
+        weeklyPlannedDays
+      ),
+    [workouts, statsWindowDays, todayKey, weeklyPlannedDays]
+  );
+
+  const maxDailyBarSets = useMemo(
+    () => Math.max(1, ...consistencyReport.dailyBars.map((b) => b.workingSets)),
+    [consistencyReport.dailyBars]
   );
 
   const volumeTrendPoints = useMemo(() => {
-    const pts = selectSessionVolumeTrend(workouts, statsWindowDays, latestAnchorKey);
+    const pts = selectSessionVolumeTrend(workouts, statsWindowDays, todayKey);
     return pts.map((p) => ({
       label: formatDateShort(p.dateKey),
       value: Math.round(p.value),
       displayValue: formatTonnage(p.value, unit).compact,
     }));
-  }, [workouts, statsWindowDays, latestAnchorKey, unit]);
+  }, [workouts, statsWindowDays, todayKey, unit]);
 
   const weeklyTargets = useMemo(
     () =>
@@ -1052,11 +1079,60 @@ export function HistoryScreen({
             </View>
             <View>
               <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
+                CONSISTENCY
+              </Text>
+              <Text testID="stats-consistency-pct" style={[styles.tabnum, { color: palette.sage, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
+                {`${consistencyReport.consistencyPct}%`}
+              </Text>
+            </View>
+            <View>
+              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
                 SETS
               </Text>
               <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
                 {periodStats.workingSets}
               </Text>
+            </View>
+          </View>
+
+          <View
+            testID="stats-daily-activity-card"
+            style={[
+              styles.card,
+              elevation.surface,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.hairline,
+                borderRadius: radii.lg,
+                padding: spacing.md,
+                gap: spacing.xs,
+              },
+            ]}
+          >
+            <View style={styles.dayHead}>
+              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                DAILY ACTIVITY
+              </Text>
+              <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }]}>
+                {`${consistencyReport.activeDays} of ${consistencyReport.expectedActiveDays} planned days`}
+              </Text>
+            </View>
+            <View style={styles.dailyBarsRow}>
+              {consistencyReport.dailyBars.map((bar) => {
+                const ratio = bar.workingSets > 0 ? Math.max(0.18, bar.workingSets / maxDailyBarSets) : 0.08;
+                return (
+                  <View key={bar.dateKey} style={styles.dailyBarTrack}>
+                    <View
+                      style={{
+                        width: '100%',
+                        height: `${Math.round(ratio * 100)}%`,
+                        backgroundColor: bar.isActive ? palette.accent : palette.wellBorder,
+                        borderRadius: 2,
+                      }}
+                    />
+                  </View>
+                );
+              })}
             </View>
           </View>
 
@@ -1106,16 +1182,21 @@ export function HistoryScreen({
                 fontSize: typeScale.monoMicro.fontSize,
               }}
             >
-              WEEKLY SETS BY MUSCLE
+              {statsWindowDays === 7 ? 'WEEKLY SETS BY MUSCLE' : 'AVG WEEKLY SETS BY MUSCLE'}
             </Text>
             {CANONICAL_MUSCLE_ORDER.map((muscle) => {
-              const setsDone = periodStats.muscleSets[muscle] ?? 0;
+              const isSkipped = excludedMuscles.includes(muscle);
+              const rawSets = periodStats.muscleSets[muscle] ?? 0;
+              const weeklyAvg =
+                statsWindowDays === 7
+                  ? rawSets
+                  : Math.round(((rawSets * 7) / statsWindowDays) * 10) / 10;
               const target = weeklyTargets[muscle] ?? 10;
               return (
                 <View key={muscle} style={styles.muscleBalanceRow}>
                   <Text
                     style={{
-                      color: palette.inkPrimary,
+                      color: isSkipped ? palette.inkTertiary : palette.inkPrimary,
                       fontFamily: fonts.sansMedium,
                       fontSize: typeScale.meta.fontSize,
                     }}
@@ -1126,13 +1207,17 @@ export function HistoryScreen({
                     style={[
                       styles.tabnum,
                       {
-                        color: setsDone >= target ? palette.sage : palette.inkSecondary,
+                        color: isSkipped
+                          ? palette.inkTertiary
+                          : weeklyAvg >= target
+                            ? palette.sage
+                            : palette.inkSecondary,
                         fontFamily: fonts.monoMedium,
                         fontSize: typeScale.monoMeta.fontSize,
                       },
                     ]}
                   >
-                    {`${setsDone} / ${target} target`}
+                    {isSkipped ? 'Skipped (by choice)' : `${weeklyAvg} / ${target} target`}
                   </Text>
                 </View>
               );
@@ -1396,7 +1481,20 @@ const styles = StyleSheet.create({
   statsSummary: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 10,
     borderWidth: 1,
+  },
+  dailyBarsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    height: 44,
+    gap: 2,
+  },
+  dailyBarTrack: {
+    flex: 1,
+    height: '100%',
+    justifyContent: 'flex-end',
   },
   card: {
     borderWidth: 1,

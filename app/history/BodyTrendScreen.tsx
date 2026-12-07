@@ -11,7 +11,7 @@ import {
   unitToKg,
 } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
-import { EditorialSurface, TactileButton, WeightConeChart } from '../../src/kit';
+import { EditorialSurface, SlidingTrackSelector, TactileButton, WeightConeChart } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -51,11 +51,17 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
     goalKg ? formatLoadNumber(goalKg, unit) : ''
   );
 
-  // Tape measurement draft inputs (stored in canonical cm)
+  // Tape measurement unit & full 7-site draft inputs (stored canonically in cm)
+  const [tapeUnit, setTapeUnit] = useState<'cm' | 'in'>('cm');
   const [waistStr, setWaistStr] = useState('');
   const [chestStr, setChestStr] = useState('');
+  const [shouldersStr, setShouldersStr] = useState('');
   const [armsStr, setArmsStr] = useState('');
   const [thighsStr, setThighsStr] = useState('');
+  const [calvesStr, setCalvesStr] = useState('');
+  const [neckStr, setNeckStr] = useState('');
+  const [bodyFatStr, setBodyFatStr] = useState('');
+  const [tapeNoteStr, setTapeNoteStr] = useState('');
 
   const todayKey = getLocalDateKey(Date.now());
   const trendResult = useMemo(
@@ -105,28 +111,67 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
   };
 
   const handleSaveTape = async () => {
-    const parseNum = (s: string): number | null => {
+    const parseCm = (s: string): number | null => {
       const n = Number.parseFloat(s.replace(',', '.'));
-      return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : null;
+      if (!Number.isFinite(n) || n <= 0) return null;
+      const rawCm = tapeUnit === 'in' ? n * 2.54 : n;
+      return Math.round(rawCm * 10) / 10;
     };
-    const waistCm = parseNum(waistStr);
-    const chestCm = parseNum(chestStr);
-    const armsCm = parseNum(armsStr);
-    const thighsCm = parseNum(thighsStr);
-    if (!waistCm && !chestCm && !armsCm && !thighsCm) return;
+    const parsePct = (s: string): number | null => {
+      const n = Number.parseFloat(s.replace(',', '.'));
+      return Number.isFinite(n) && n > 1 && n < 70 ? Math.round(n * 10) / 10 : null;
+    };
+    const waistCm = parseCm(waistStr);
+    const chestCm = parseCm(chestStr);
+    const shouldersCm = parseCm(shouldersStr);
+    const armsCm = parseCm(armsStr);
+    const thighsCm = parseCm(thighsStr);
+    const calvesCm = parseCm(calvesStr);
+    const neckCm = parseCm(neckStr);
+    const bodyFatPct = parsePct(bodyFatStr);
+    const note = tapeNoteStr.trim();
+
+    if (
+      !waistCm &&
+      !chestCm &&
+      !shouldersCm &&
+      !armsCm &&
+      !thighsCm &&
+      !calvesCm &&
+      !neckCm &&
+      !bodyFatPct
+    ) {
+      return;
+    }
 
     await logMeasurementEntry({
       dateKey: todayKey,
       waistCm,
       chestCm,
+      shouldersCm,
       armsCm,
       thighsCm,
+      calvesCm,
+      neckCm,
+      bodyFatPct,
+      note: note.length > 0 ? note : undefined,
     });
     haptics.confirm();
     setWaistStr('');
     setChestStr('');
+    setShouldersStr('');
     setArmsStr('');
     setThighsStr('');
+    setCalvesStr('');
+    setNeckStr('');
+    setBodyFatStr('');
+    setTapeNoteStr('');
+  };
+
+  const formatTapeDisplay = (cmVal: number | null | undefined, labelPrefix: string): string | null => {
+    if (cmVal === null || cmVal === undefined || !Number.isFinite(cmVal)) return null;
+    const val = tapeUnit === 'in' ? Math.round((cmVal / 2.54) * 10) / 10 : Math.round(cmVal * 10) / 10;
+    return `${labelPrefix} ${val}`;
   };
 
   return (
@@ -256,16 +301,27 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
             },
           ]}
         >
-          <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
-            TAPE MEASUREMENTS (CM)
-          </Text>
+          <View style={styles.topRow}>
+            <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+              {`TAPE MEASUREMENTS (${tapeUnit.toUpperCase()})`}
+            </Text>
+          </View>
+          <SlidingTrackSelector
+            testID="tape-unit-track"
+            selectedValue={tapeUnit}
+            onChange={(val) => setTapeUnit(val === 'in' ? 'in' : 'cm')}
+            options={[
+              { value: 'cm', label: 'Centimeters (cm)', testID: 'tape-unit-cm' },
+              { value: 'in', label: 'Inches (in)', testID: 'tape-unit-in' },
+            ]}
+          />
           <View style={[styles.tapeGrid, { gap: spacing.xs }]}>
             <TextInput
               testID="tape-waist-input"
-              accessibilityLabel="Waist circumference in centimeters"
-              accessibilityHint="Enter waist measurement in cm"
+              accessibilityLabel={`Waist circumference in ${tapeUnit}`}
+              accessibilityHint={`Enter waist measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
-              placeholder="Waist cm"
+              placeholder={`Waist ${tapeUnit}`}
               placeholderTextColor={palette.inkTertiary}
               value={waistStr}
               onChangeText={setWaistStr}
@@ -273,21 +329,32 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
             />
             <TextInput
               testID="tape-chest-input"
-              accessibilityLabel="Chest circumference in centimeters"
-              accessibilityHint="Enter chest measurement in cm"
+              accessibilityLabel={`Chest circumference in ${tapeUnit}`}
+              accessibilityHint={`Enter chest measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
-              placeholder="Chest cm"
+              placeholder={`Chest ${tapeUnit}`}
               placeholderTextColor={palette.inkTertiary}
               value={chestStr}
               onChangeText={setChestStr}
               style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
             />
             <TextInput
-              testID="tape-arms-input"
-              accessibilityLabel="Arm circumference in centimeters"
-              accessibilityHint="Enter biceps/arm measurement in cm"
+              testID="tape-shoulders-input"
+              accessibilityLabel={`Shoulders circumference in ${tapeUnit}`}
+              accessibilityHint={`Enter shoulders measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
-              placeholder="Arms cm"
+              placeholder={`Shoulders ${tapeUnit}`}
+              placeholderTextColor={palette.inkTertiary}
+              value={shouldersStr}
+              onChangeText={setShouldersStr}
+              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+            />
+            <TextInput
+              testID="tape-arms-input"
+              accessibilityLabel={`Arm circumference in ${tapeUnit}`}
+              accessibilityHint={`Enter biceps/arm measurement in ${tapeUnit}`}
+              keyboardType="decimal-pad"
+              placeholder={`Arms ${tapeUnit}`}
               placeholderTextColor={palette.inkTertiary}
               value={armsStr}
               onChangeText={setArmsStr}
@@ -295,16 +362,59 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
             />
             <TextInput
               testID="tape-thighs-input"
-              accessibilityLabel="Thigh circumference in centimeters"
-              accessibilityHint="Enter thigh measurement in cm"
+              accessibilityLabel={`Thigh circumference in ${tapeUnit}`}
+              accessibilityHint={`Enter thigh measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
-              placeholder="Thighs cm"
+              placeholder={`Thighs ${tapeUnit}`}
               placeholderTextColor={palette.inkTertiary}
               value={thighsStr}
               onChangeText={setThighsStr}
               style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
             />
+            <TextInput
+              testID="tape-calves-input"
+              accessibilityLabel={`Calves circumference in ${tapeUnit}`}
+              accessibilityHint={`Enter calves measurement in ${tapeUnit}`}
+              keyboardType="decimal-pad"
+              placeholder={`Calves ${tapeUnit}`}
+              placeholderTextColor={palette.inkTertiary}
+              value={calvesStr}
+              onChangeText={setCalvesStr}
+              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+            />
+            <TextInput
+              testID="tape-neck-input"
+              accessibilityLabel={`Neck circumference in ${tapeUnit}`}
+              accessibilityHint={`Enter neck measurement in ${tapeUnit}`}
+              keyboardType="decimal-pad"
+              placeholder={`Neck ${tapeUnit}`}
+              placeholderTextColor={palette.inkTertiary}
+              value={neckStr}
+              onChangeText={setNeckStr}
+              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+            />
+            <TextInput
+              testID="tape-bodyfat-input"
+              accessibilityLabel="Estimated body fat percentage"
+              accessibilityHint="Optional body fat percentage"
+              keyboardType="decimal-pad"
+              placeholder="Body Fat %"
+              placeholderTextColor={palette.inkTertiary}
+              value={bodyFatStr}
+              onChangeText={setBodyFatStr}
+              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+            />
           </View>
+          <TextInput
+            testID="tape-note-input"
+            accessibilityLabel="Measurement session note"
+            accessibilityHint="Optional context note such as morning fasted check-in"
+            placeholder="Optional context note (fasted AM, hydrated…)"
+            placeholderTextColor={palette.inkTertiary}
+            value={tapeNoteStr}
+            onChangeText={setTapeNoteStr}
+            style={[styles.smallInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.sansRegular, paddingHorizontal: spacing.md }]}
+          />
           <TactileButton testID="tape-save-btn" label="Save Measurements" variant="primary" onPress={() => void handleSaveTape()} />
 
           {lastDeletedMeasurement ? (
@@ -316,10 +426,15 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
               <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMeta.fontSize, flex: 1 }]}>
                 {[
                   formatDateShort(m.dateKey),
-                  m.waistCm ? `W ${m.waistCm}` : null,
-                  m.chestCm ? `C ${m.chestCm}` : null,
-                  m.armsCm ? `A ${m.armsCm}` : null,
-                  m.thighsCm ? `T ${m.thighsCm}` : null,
+                  formatTapeDisplay(m.waistCm, 'W'),
+                  formatTapeDisplay(m.chestCm, 'C'),
+                  formatTapeDisplay(m.shouldersCm, 'S'),
+                  formatTapeDisplay(m.armsCm, 'A'),
+                  formatTapeDisplay(m.thighsCm, 'T'),
+                  formatTapeDisplay(m.calvesCm, 'Ca'),
+                  formatTapeDisplay(m.neckCm, 'N'),
+                  m.bodyFatPct ? `${m.bodyFatPct}% BF` : null,
+                  m.note ?? null,
                 ]
                   .filter(Boolean)
                   .join('  /  ')}
