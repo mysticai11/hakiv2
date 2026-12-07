@@ -1,19 +1,37 @@
 /**
- * Tactile Haptic Vocabulary — HAKI 2026 Specification.
+ * Tactile Haptic Vocabulary — HAKI Phase 0 Native Engine (`react-native-turbo-haptics` + `expo-haptics`).
  *
- * Distinct physical feedback per mechanical gesture:
- * - `keyTap` / `lightTick`: keypad digits, tab switches, row taps (`KEYBOARD_TAP` / Light).
- * - `clockTick`: `±2.5` / `±0.25` steppers, Vernier ruler detents, rest-filament scrub (`CLOCK_TICK` / Selection).
- * - `confirm` / `logSet`: logging a set, saving a session/weigh-in (`CONFIRM` / Medium).
- * - `prPulse` / `personalRecord`: distinct two-pulse waveform (`[0, 18, 45, 32]`) on PR.
- * - `restComplete`: distinct 3-pulse pocket buzz (`[0, 35, 65, 35, 65, 35]`) on rest expiry.
- * - `destructiveConfirm`: warning feedback on discard / delete.
+ * Uses synchronous JSI worklet haptics via `react-native-turbo-haptics` on Android/iOS when available,
+ * degrading cleanly to `expo-haptics` (or no-op on Web/tests), while preserving Android LRA multi-pulse
+ * `Vibration` waveforms for rest expiry and PR milestones.
  */
 
 import * as Haptics from 'expo-haptics';
 import { Platform, Vibration } from 'react-native';
+import type { HapticType } from 'react-native-turbo-haptics';
 
 let hapticsEnabled = true;
+
+type TurboTriggerFn = (type: HapticType) => void;
+let cachedTurboTrigger: TurboTriggerFn | null | undefined;
+
+function getTurboTrigger(): TurboTriggerFn | null {
+  if (cachedTurboTrigger !== undefined) return cachedTurboTrigger;
+  if (Platform.OS === 'web') {
+    cachedTurboTrigger = null;
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('react-native-turbo-haptics') as {
+      triggerHaptics?: TurboTriggerFn;
+    };
+    cachedTurboTrigger = typeof mod.triggerHaptics === 'function' ? mod.triggerHaptics : null;
+  } catch {
+    cachedTurboTrigger = null;
+  }
+  return cachedTurboTrigger;
+}
 
 export function setHapticsEnabled(enabled: boolean): void {
   hapticsEnabled = enabled;
@@ -23,13 +41,39 @@ export function isHapticsEnabled(): boolean {
   return hapticsEnabled;
 }
 
-function safeRun(fn: () => Promise<void> | void): void {
+/**
+ * Fires a synchronous UI-thread JSI haptic pulse when called from Reanimated/RNGH worklets,
+ * respecting the global `hapticsEnabled` toggle on native devices.
+ */
+export function triggerWorkletHaptic(type: HapticType): void {
+  'worklet';
+  if (!hapticsEnabled) return;
+  try {
+    const host = globalThis as unknown as {
+      createHapticFeedback?: () => { trigger: (t: HapticType) => void };
+    };
+    if (typeof host.createHapticFeedback === 'function') {
+      host.createHapticFeedback().trigger(type);
+    }
+  } catch {
+    // Worklet-safe fallback when native JSI binding is absent
+  }
+}
+
+function safeRun(turboType: HapticType | null, fallbackFn: () => Promise<void> | void): void {
   if (!hapticsEnabled || Platform.OS === 'web') return;
   try {
-    const res = fn();
+    if (turboType) {
+      const turbo = getTurboTrigger();
+      if (turbo) {
+        turbo(turboType);
+        return;
+      }
+    }
+    const res = fallbackFn();
     if (res && typeof (res as Promise<void>).catch === 'function') {
       (res as Promise<void>).catch(() => {
-        // Silently ignore on emulators/hardware without a haptic motor
+        // Silently ignore on hardware without a haptic actuator
       });
     }
   } catch {
@@ -38,34 +82,34 @@ function safeRun(fn: () => Promise<void> | void): void {
 }
 
 export const haptics = {
-  /** Tactile keypad digit click / light detent. */
+  /** Crisp light detent for keypad keys, chips, and step actions. */
   keyTap(): void {
-    safeRun(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
+    safeRun('impactLight', () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
   },
 
-  /** Mechanical vernier / stepper / filament scrub tick (`CLOCK_TICK`). */
+  /** Mechanical tick for dial notches, scrub crosshairs, and increment detents. */
   clockTick(): void {
-    safeRun(() => Haptics.selectionAsync());
+    safeRun('selection', () => Haptics.selectionAsync());
   },
 
-  /** Crisp light tick for tab switches, secondary taps, sheet toggles. */
+  /** Light selection tick for navigation switches and overlays. */
   lightTick(): void {
-    safeRun(() => Haptics.selectionAsync());
+    safeRun('selection', () => Haptics.selectionAsync());
   },
 
-  /** Authoritative confirmation detent (`CONFIRM` / Medium). */
+  /** Authoritative confirmation detent. */
   confirm(): void {
-    safeRun(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    safeRun('impactMedium', () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
   },
 
-  /** Crisp medium thump when logging a set. */
+  /** Crisp medium thump when completing a working set. */
   logSet(): void {
-    safeRun(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    safeRun('impactMedium', () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
   },
 
-  /** Distinct 3-pulse pocket buzz when the rest timer finishes (`[0, 35, 65, 35, 65, 35]`). */
+  /** Distinct 3-pulse pocket buzz when the rest timer expires (`[0, 35, 65, 35, 65, 35]`). */
   restComplete(): void {
-    safeRun(() => {
+    safeRun(null, () => {
       if (Platform.OS === 'android') {
         Vibration.vibrate([0, 35, 65, 35, 65, 35]);
         return;
@@ -76,7 +120,7 @@ export const haptics = {
 
   /** Distinct two-pulse waveform for personal records (`[0, 18, 45, 32]`). */
   prPulse(): void {
-    safeRun(() => {
+    safeRun(null, () => {
       if (Platform.OS === 'android') {
         Vibration.vibrate([0, 18, 45, 32]);
         return;
@@ -85,18 +129,22 @@ export const haptics = {
     });
   },
 
-  /** Alias for PR moment. */
+  /** Alias for PR milestone feedback. */
   personalRecord(): void {
     this.prPulse();
   },
 
-  /** Workout saved confirmation. */
+  /** Session saved confirmation. */
   workoutSaved(): void {
-    safeRun(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
+    safeRun('notificationSuccess', () =>
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+    );
   },
 
-  /** Destructive confirm / validation nudge. */
+  /** Destructive confirm / warning feedback. */
   destructiveConfirm(): void {
-    safeRun(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning));
+    safeRun('notificationWarning', () =>
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
+    );
   },
 };

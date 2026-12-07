@@ -263,3 +263,18 @@ jest.mock('react-native-keyboard-controller', () => {
       ReactMod.createElement(View, rest, children),
   };
 });
+
+jest.mock('react-native-turbo-haptics', () => ({
+  HapticTypes: {
+    impactHeavy: 'impactHeavy',
+    impactLight: 'impactLight',
+    impactMedium: 'impactMedium',
+    notificationError: 'notificationError',
+    notificationSuccess: 'notificationSuccess',
+    notificationWarning: 'notificationWarning',
+    rigid: 'rigid',
+    selection: 'selection',
+    soft: 'soft',
+  },
+  triggerHaptics: jest.fn(),
+}));

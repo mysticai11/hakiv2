@@ -10,7 +10,7 @@ Read this file first, every session.
 
 > **USER MANDATE (2026-12-07):** The entire previous UI structure, button styles, shapes, screen layouts, and setup were **explicitly rejected as completely rubbish** and **permanently deleted** (`legacy-ui/`, `legacy-reference/`, `docs/rebuild/`, `src/ui/`, `src/design-system/`, old `src/theme/`, and all old `app/` screens).
 
-**STRICT RULE FOR EVERY AGENT:** Never recreate, imitate, reskin, or incrementally tweak that removed structure. All future UI must start from a genuinely clean slate with user-approved architecture. Specifically banned forever:
+**STRICT RULE FOR EVERY AGENT:** Never recreate, imitate, reskin, polish, or incrementally tweak that removed structure. **Other than the pure mathematical anatomical vector dataset (`src/graphics/anatomy/anatomyVectors.ts`), ZERO layouts, shapes, button styles, setup flows, or screen mechanics from any prior HAKI UI may exist or be rebuilt — including the previous workout logger spreadsheet/table layout and rejected Phase-3 monochrome/Vernier/dock/datum-rail motifs.** All future UI must start from a genuinely clean slate with user-approved architecture. Specifically banned forever:
 
 - **No old Logger spreadsheet cards:** Never build `SET / KG / REPS / RIR / LOG` column grids with inline `[Log]` + `[Delete]` buttons per row, `[+ Add set | Log all | Swap lift]` toolbars, bordered progression `[Apply]` boxes, stacked bordered lift cards below, or a sticky timer box covering lists.
 - **No old Session / Split deck boxes:** Never build `+ Empty Session | Edit Split` 2-up rounded rectangles above stacked `Full Body A / B / C` bordered cards with right-side `Start` rectangles, horizontal rounded muscle chips, and bottom icon-chevron settings link rows.
@@ -60,3 +60,15 @@ Every change to `src/domain/`, `src/data/`, or `src/state/` MUST comply with `do
 - **Dual-Unit Invariance:** Exact `lb` / `kg` stepper & progression snapping (`B1`), warm-up exclusion, and `1 <= reps <= 10` E1RM bounds (`B2`).
 - **Backdated Edit Determinism & SQLite Atomicity:** Chronological PR recomputation inside serialized WAL transactions + pre-migration snapshots (`B6`, `B8`).
 - **Scale Budget:** Single-pass `O(total_sets)` selectors passing 1,500-workout / 30,000-set benchmarks in `< 25 ms` (`B5`).
+
+---
+
+## 5. Verified 2026 Native Graphics, Motion & Dependency Guardrails
+
+- **Approved Native Engine Stack:** `react-native-skia@3.14.0` (Graphite + Vulkan 1.1, `android.minSdkVersion: 26` via `expo-build-properties`), `react-native-reanimated@4.8.1`, `react-native-worklets@0.14.1` (`scheduleOnRN`, never `runOnJS`), `react-native-gesture-handler@3.5.1`, `@lodev09/react-native-true-sheet@4.2.0`, `react-native-keyboard-controller@1.25.0`, `react-native-turbo-haptics@1.2.0`, and pure-JS `react-native-sortables@1.10.1`.
+- **Banned / Rejected Packages (Do Not Re-Add):** `@gorhom/bottom-sheet` (redundant with `TrueSheet`), `expo-glass-effect` (iOS-only), `react-native-shine` (deprecated `react-native-wgpu` bloat), `react-native-filament` (`worklets-core` conflict), `react-native-wgpu` (deprecated), `victory-native` (v2 Skia peer lock), `react-native-fast-confetti` (v2 Skia `<3` peer lock), `react-native-theme-switch-animation` (unmaintained non-Skia), `react-native-tickle` / `@renegades/react-native-tickle` / `@camchis/react-native-tickle` (`nitro-modules` / iOS AHAP focus), `@native-springs/shaders` (separate OpenGL ES pipeline), `react-native-number-flow` (minimal alpha), and any `@shopify/react-native-skia`-scoped v2 wrapper.
+- **SkSL Shader & OLED Laws:** Every Skia `RuntimeEffect` shader must output premultiplied alpha (`half4(rgb * a, a)`), apply blue-noise or triangular dithering on subtle dark luminance ramps (preventing 8-bit AMOLED banding), pause uniforms when idle/static, pre-compile off interaction frames, and degrade cleanly to flat stepped surfaces under `useReducedMotion()`.
+- **Pixel-Art & PixelFX Integration Law:** Crisp pixel badges, micro-icons, and earned PR/milestone `/pixelfx` sheets must render via Skia with `FilterMode.Nearest` at exact integer scale factors (zero blurry bilinear filtering) and integrate deliberately alongside the sleek GPU instrument aesthetic rather than noisy ambient spam.
+- **Android 12+ Foreground Service & Release Law:** Any service started via `startForegroundService` (`modules/haki-rest-timer`) must call `startForeground()` before `stopSelf()`. Batch native dependency changes upfront and verify CI APK builds preserve R8/ProGuard keep rules and 16 KB ELF page alignment.
+- **Clean-Slate Directories:** Keep `legacy-ui/`, `legacy-reference/`, `docs/rebuild/`, `src/ui/`, and `src/design-system/` permanently deleted (`tests/audit/phase3Guards.test.ts`). Place new architecture specs in `docs/blueprint/` and new reusable primitives in `src/kit/` + `src/theme/`.
+

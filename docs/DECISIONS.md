@@ -38,14 +38,26 @@
 ---
 
 ## Freshness Verification Against Installed `package.json`
-- Verified `2026-12-06`: `expo@58.1.1`, `react@19.3.1`, `react-native@0.88.1`, `react-native-reanimated@4.8.1`, `react-native-worklets@0.14.1`, `react-native-gesture-handler@3.5.1`, `@shopify/react-native-skia@2.14.0`, `react-native-svg@15.16.2`, `@lodev09/react-native-true-sheet@4.2.0`, `@shopify/flash-list@2.3.3`, `react-native-keyboard-controller@1.25.0`, `react-native-safe-area-context@5.11.1`, `zustand@5.1.0`.
-- Verified `2026-12-06` API/Docs Check:
-  - `@shopify/react-native-skia@2.14.0` (`Paragraph/TextStyle.d.ts`): supports `fontVariations?: SkTextFontVariations[]` (`{ axis: 'wght' | 'wdth', value: number }`) & `fontFeatures?: SkTextFontFeatures[]` (`tnum`).
-  - `react-native@0.88.1` (`StyleSheetTypes.d.ts`) + `react-native-reanimated@4.8.1`: supports `fontVariant: ['tabular-nums']` and `withSpring(..., { reduceMotion: ReduceMotion.System })` + `fontVariationSettings` via Reanimated 4 Shadow Node bindings.
-  - Stack reconciliation against `DESIGN_GUIDE_2026_REACT_NATIVE.md`: App ships `@lodev09/react-native-true-sheet@4.2.0` (native bottom sheets instead of `@gorhom/bottom-sheet`), `react-native-reanimated@4.8.1` + Worklets (instead of `moti`), `@shopify/react-native-skia@2.14.0` + `d3-shape` paths (instead of `victory-native`), and monoline SVG / `lucide-react-native` vector icons; `expo-blur` and `lucide-react-native` require single pre-G2 native check only if native blur/icon package is added, otherwise crisp pure RN/SVG icons + surface scrim fallback work with zero extra native build dependencies.
+- **Verified Phase 0 Native Stack (`2026-12-07`):** `expo@58.1.1`, `react@19.3.1`, `react-native@0.88.1` (New Architecture + React Compiler), `react-native-reanimated@4.8.1`, `react-native-worklets@0.14.1`, `react-native-gesture-handler@3.5.1`, `react-native-skia@^3.14.0` (Graphite + Vulkan 1.1, `android.minSdkVersion: 26` via `expo-build-properties@~58.0.12`), `react-native-svg@15.16.2`, `@lodev09/react-native-true-sheet@4.2.0`, `@shopify/flash-list@2.3.3`, `react-native-keyboard-controller@1.25.0`, `react-native-turbo-haptics@^1.2.0`, `react-native-sortables@^1.10.1`, `react-native-safe-area-context@5.11.1`, `zustand@5.1.0`.
+- **Verified JS/Native Engine Notes:**
+  - `react-native-skia@3.14.0` Android Java namespace is `com.reactnative.skia.*` (ProGuard rule updated in `plugins/withHakiAndroidReleaseHardening.js`), exposing `Skia.Surface.MakeOffscreen` and custom SkSL `RuntimeEffect` shaders.
+  - `react-native-turbo-haptics@1.2.0` (`com.turbohaptics.*`) exposes synchronous JSI `'worklet'` haptic triggers (`triggerWorkletHaptic`) cleanly without Nitro dependencies.
+  - Offline rest-complete chime (`assets/audio/rest_chime.wav`) wired through `expo-audio@58.0.12` (`playsInSilentMode: false`).
+
+---
+
+## Rejected Playbook Packages (`2026-12-07`)
+- `@gorhom/bottom-sheet`: Redundant with native `@lodev09/react-native-true-sheet@4.2.0`.
+- `expo-glass-effect`: iOS-only (degrades to plain `View` on Android).
+- `react-native-shine` / `react-native-wgpu` / `react-native-filament`: Bloat (`react-native-wgpu` deprecated, `filament` pulls conflicting `worklets-core`). Author bespoke 20-line SkSL shaders instead.
+- `victory-native` / `react-native-fast-confetti` / `@shopify/react-native-skia` v2 wrappers: Peer-locked below or onto scoped Skia v2, incompatible with `react-native-skia@3.14.0`.
+- `react-native-theme-switch-animation`: Unmaintained (`0.8.0`), non-Skia; replace with custom Skia `makeImageFromView` circular clip reveal.
+- `react-native-tickle` / `@renegades/react-native-tickle` / `@camchis/react-native-tickle`: 404/Nitro/iOS-AHAP focus.
+- `native-springs-shaders` / `@native-springs/shaders`: 404 name / separate OpenGL ES pipeline.
+- `react-native-number-flow`: Minimal View-only alpha; build bespoke tabular odometer roller wired to `src/domain/formatters/`.
 
 ---
 
 ## UI Clean-Slate Reset (`2026-12-07`)
-- **All Old UI Structure Permanently Removed:** Previous screen layouts, button styles, shapes, setup chrome, `legacy-ui/`, `legacy-reference/`, and `docs/rebuild/` specs were rejected and permanently deleted (see `AGENTS.md` §0). Future UI must be designed completely fresh from scratch without borrowing structure, buttons, tables, or forms from any prior version.
-- **Bundled Font Assets Available:** Font files stored under `assets/fonts/` remain unopinionated static files (`DMSans-*`, `IBMPlexMono-*`, `HakiSans-*`, `JetBrainsMono-*`) pending new clean-slate typography selection.
+- **All Old UI Structure Permanently Removed:** Previous screen layouts, button styles, shapes, setup chrome, `legacy-ui/`, `legacy-reference/`, `docs/rebuild/`, `public/assets/aistudio/`, `src/ui/`, and `src/design-system/` are permanently deleted (`AGENTS.md` §0). Future specs reside in `docs/blueprint/`, reusable UI primitives in `src/kit/` + `src/theme/`.
+- **Bundled Font Assets Available:** Font files stored under `assets/fonts/` remain unopinionated static files (`DMSans-*`, `IBMPlexMono-*`, `HakiSans-*`, `JetBrainsMono-*`) pending Gate G1 clean-slate typography selection.

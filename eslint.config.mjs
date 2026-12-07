@@ -55,6 +55,10 @@ export default tseslint.config(
               importNames: ['runOnJS'],
               message: 'Use scheduleOnRN from react-native-worklets instead of deprecated runOnJS.',
             },
+            {
+              name: '@shopify/react-native-skia',
+              message: 'Use unscoped react-native-skia (v3 Graphite + Vulkan) instead of legacy @shopify/react-native-skia.',
+            },
           ],
         },
       ],
@@ -140,6 +144,10 @@ export default tseslint.config(
         {
           selector: `Literal[value=/${RAW_COLOR_REGEX}/]`,
           message: 'Raw hex/rgb colors are forbidden outside src/theme/.',
+        },
+        {
+          selector: `TemplateElement[value.raw=/${RAW_COLOR_REGEX}/]`,
+          message: 'Raw hex/rgb colors in template literals are forbidden outside src/theme/.',
         },
         {
           selector: 'Property[key.name="duration"] > Literal[value=/^[0-9]+$/]',

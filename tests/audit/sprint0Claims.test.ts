@@ -41,8 +41,9 @@ describe('Sprint 0.1 — Load-Bearing Audit Claims Verification', () => {
     expect(appConfig).not.toContain('useSQLCipher');
     expect(platformDb).not.toContain('sqlCipherKeyHex');
 
-    // Claim 5 (Sprint 3 native scope): Kotlin foreground service expired branch still tracked until Sprint 3
-    expect(restServiceKt).toMatch(/if\s*\(endsAtMs\s*<=\s*System\.currentTimeMillis\(\)\)\s*\{\s*stopAndClear\(\)/);
+    // Claim 5 fixed (Phase 0): Kotlin foreground service ensures startForeground() before stopSelf() on expired UPDATE
+    expect(restServiceKt).toContain('ensureForegroundBeforeStop()');
+    expect(restServiceKt).not.toContain('Rest · ');
 
     // Claim 6 fixed (Sprint 1.2): finishWorkout delegates to atomic finalizeWorkoutTransaction
     const activeStoreSrc = readFileSync(path.join(root, 'src/state/activeSessionStore.ts'), 'utf8');

@@ -33,6 +33,14 @@ const config: ExpoConfig = {
     ],
   },
   plugins: [
+    [
+      'expo-build-properties',
+      {
+        android: {
+          minSdkVersion: 26,
+        },
+      },
+    ],
     'expo-sqlite',
     [
       'expo-splash-screen',

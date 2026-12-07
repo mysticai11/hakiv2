@@ -16,7 +16,8 @@ ${HAKI_PROGUARD_MARKER}
 -keep class net.zetetic.** { *; }
 -keep class org.sqlite.** { *; }
 -keep class com.lodev09.truesheet.** { *; }
--keep class com.shopify.reactnative.skia.** { *; }
+-keep class com.reactnative.skia.** { *; }
+-keep class com.turbohaptics.** { *; }
 `;
 
 function setGradleProp(props, key, value) {

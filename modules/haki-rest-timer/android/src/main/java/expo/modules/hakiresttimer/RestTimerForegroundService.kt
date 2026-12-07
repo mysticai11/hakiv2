@@ -59,6 +59,7 @@ class RestTimerForegroundService : Service() {
   private var endsAtMs: Long = 0L
   private var totalSeconds: Int = 90
   private var exerciseName: String = "Rest timer"
+  private var isForegroundPromoted: Boolean = false
 
   override fun onCreate() {
     super.onCreate()
@@ -127,10 +128,11 @@ class RestTimerForegroundService : Service() {
 
   override fun onDestroy() {
     cancelExpiryCallback()
+    isForegroundPromoted = false
     super.onDestroy()
   }
 
-  private fun promoteAndSchedule() {
+  private fun promoteForegroundNow() {
     val notification = buildCountdownNotification()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       startForeground(
@@ -141,7 +143,18 @@ class RestTimerForegroundService : Service() {
     } else {
       startForeground(NOTIFICATION_ID, notification)
     }
+    isForegroundPromoted = true
+  }
+
+  private fun promoteAndSchedule() {
+    promoteForegroundNow()
     scheduleExpiryCallback()
+  }
+
+  private fun ensureForegroundBeforeStop() {
+    if (!isForegroundPromoted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      promoteForegroundNow()
+    }
   }
 
   private fun scheduleExpiryCallback() {
@@ -162,6 +175,7 @@ class RestTimerForegroundService : Service() {
 
   private fun stopAndClear() {
     cancelExpiryCallback()
+    ensureForegroundBeforeStop()
     persistState(0L, 0, "")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
       stopForeground(STOP_FOREGROUND_REMOVE)
@@ -169,6 +183,7 @@ class RestTimerForegroundService : Service() {
       @Suppress("DEPRECATION")
       stopForeground(true)
     }
+    isForegroundPromoted = false
     stopSelf()
   }
 
@@ -226,7 +241,7 @@ class RestTimerForegroundService : Service() {
 
     val builder = NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-      .setContentTitle("Rest · $exerciseName")
+      .setContentTitle(if (exerciseName.isBlank()) "Rest timer" else "Rest: $exerciseName")
       .setContentText("Next set coming up")
       .setOngoing(true)
       .setOnlyAlertOnce(true)

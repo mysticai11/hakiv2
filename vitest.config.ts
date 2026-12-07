@@ -15,10 +15,12 @@ export default defineConfig({
       'expo-secure-store': path.resolve(__dirname, 'tests/shims/expoSecureStore.ts'),
       'expo-audio': path.resolve(__dirname, 'tests/shims/expoAudio.ts'),
       'expo-haptics': path.resolve(__dirname, 'tests/shims/expoHaptics.ts'),
+      'react-native-turbo-haptics': path.resolve(__dirname, 'tests/shims/turboHaptics.ts'),
     },
   },
   test: {
     environment: 'node',
+    maxWorkers: 2,
     include: ['tests/**/*.test.ts'],
     exclude: ['legacy-reference/**', 'node_modules/**', 'android/**'],
     globals: false,

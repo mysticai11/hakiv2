@@ -1,9 +1,8 @@
 /**
- * Skia GPU Availability Guard
+ * Skia v3 GPU Availability Guard (Graphite + Vulkan 1.1, Android API 26+)
  *
- * Probing Skia safely before mounting GPU canvases ensures older non-Vulkan Android
- * handsets and Web preview gracefully fall back to crisp `react-native-svg` vector
- * rendering without crashing or getting filtered out on Play Store.
+ * Probes `react-native-skia` safely before mounting GPU canvases so Web preview,
+ * test runners, and software environments degrade cleanly to `react-native-svg`.
  */
 
 import { Platform } from 'react-native';
@@ -18,7 +17,7 @@ export function isSkiaGpuAvailable(): boolean {
   }
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const skiaMod = require('@shopify/react-native-skia') as {
+    const skiaMod = require('react-native-skia') as {
       Skia?: {
         Surface?: {
           MakeOffscreen?: (w: number, h: number) => { dispose?: () => void } | null;

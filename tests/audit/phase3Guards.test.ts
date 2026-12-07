@@ -19,7 +19,7 @@ function walkTsFiles(dir: string): string[] {
   return out;
 }
 
-describe('Clean-Slate Anti-Old-UI Guardrails & Vault Defaults', () => {
+describe('Clean-Slate Anti-Old-UI Guardrails & Phase 0 Invariants', () => {
   it('keeps dark theme default cleanly in preferencesStore and VaultRepository', async () => {
     expect(usePreferencesStore.getState().theme).toBe('dark');
 
@@ -37,7 +37,7 @@ describe('Clean-Slate Anti-Old-UI Guardrails & Vault Defaults', () => {
     }
   });
 
-  it('enforces zero imports of deleted legacy folders across app/ and src/', () => {
+  it('enforces zero imports of deleted legacy folders or scoped Skia v2 across app/ and src/', () => {
     const root = process.cwd();
     const activeFiles = [
       ...walkTsFiles(path.join(root, 'src')),
@@ -46,14 +46,18 @@ describe('Clean-Slate Anti-Old-UI Guardrails & Vault Defaults', () => {
     const offending: string[] = [];
     for (const file of activeFiles) {
       const text = fs.readFileSync(file, 'utf8');
-      if (text.includes('legacy-ui') || text.includes('legacy-reference')) {
+      if (
+        text.includes('legacy-ui') ||
+        text.includes('legacy-reference') ||
+        text.includes('@shopify/react-native-skia')
+      ) {
         offending.push(path.relative(root, file));
       }
     }
     expect(offending).toEqual([]);
   });
 
-  it('confirms all rejected old UI archives, old UI layers, and rebuild specs remain permanently deleted', () => {
+  it('confirms all rejected old UI archives, old UI layers, and rebuild specs remain permanently deleted and Phase 0 rules exist', () => {
     const root = process.cwd();
     const permanentlyDeletedPaths = [
       'legacy-ui',
@@ -61,6 +65,7 @@ describe('Clean-Slate Anti-Old-UI Guardrails & Vault Defaults', () => {
       'docs/rebuild',
       'src/ui',
       'src/design-system',
+      'public/assets/aistudio',
     ];
     for (const rel of permanentlyDeletedPaths) {
       expect(fs.existsSync(path.join(root, rel))).toBe(false);
@@ -68,5 +73,10 @@ describe('Clean-Slate Anti-Old-UI Guardrails & Vault Defaults', () => {
 
     const agentsMd = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
     expect(agentsMd).toContain('PERMANENT BAN');
+    expect(agentsMd).toContain('## 5. Verified 2026 Native Graphics');
+
+    expect(
+      fs.existsSync(path.join(root, '.agents/skills/haki-rebuild-gates/SKILL.md'))
+    ).toBe(true);
   });
 });
