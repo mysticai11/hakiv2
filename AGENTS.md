@@ -72,3 +72,21 @@ Every change to `src/domain/`, `src/data/`, or `src/state/` MUST comply with `do
 - **Android 12+ Foreground Service & Release Law:** Any service started via `startForegroundService` (`modules/haki-rest-timer`) must call `startForeground()` before `stopSelf()`. Batch native dependency changes upfront and verify CI APK builds preserve R8/ProGuard keep rules and 16 KB ELF page alignment.
 - **Clean-Slate Directories:** Keep `legacy-ui/`, `legacy-reference/`, `docs/rebuild/`, `src/ui/`, and `src/design-system/` permanently deleted (`tests/audit/phase3Guards.test.ts`). Place new architecture specs in `docs/blueprint/` and new reusable primitives in `src/kit/` + `src/theme/`.
 
+---
+
+## 6. Locked Editorial Design & Logger Laws (Gate G1)
+
+- **Mandatory Sculpted Anatomical Figure:** Never substitute flat, blocky, or multi-color "traffic light" geometry for the app's sculpted bilateral human figure (`assets/anatomy/{front,back}_{dark,light}.png` mapped inside `14`-region hitboxes from `src/graphics/anatomy/anatomyVectors.ts`). Apply soft vertical fade masks so extremities melt naturally into `#0A0A09` (Warm Obsidian Dark) or `#F7F5F0` (Museum Paper Light).
+- **Harmonized Warm Obsidian (Dark) + Museum Paper (Light) Co-Flagship Standard:**
+  - Preserve `>= 70%` quiet negative space on home/atlas stages with max `1` active elbow focus pointer unless drilling deeper.
+  - Dark surfaces use Warm Obsidian (`#0A0A09` ground, `#151412` surface, `#1F1E1B` elevated, strictly `R >= B` warm neutral — never cool/olive cast); Light surfaces use Museum Paper (`#F7F5F0` ground, `#FFFFFF` surface, `#ECE9E1` elevated).
+  - Strictly matte Bone-Chalk (`#F2EFE8`) primary CTAs in Dark mode and Matte Obsidian (`#141412`) in Light mode — zero outer button glows, zero neon halos, zero purple/violet hues (`OKLCH 270°–330°`), zero middots (`·`), and zero eyebrow kickers above titles.
+  - Accent hierarchy stays locked to **Terracotta Ember** (`#EE6C3E` Dark / `#C24117` Light) and **Mineral Sage** (`#7DA88A` Dark / `#2F6144` Light). Every visible label, metric, and interactive control must clear WCAG AA (`>= 4.5:1` tertiary ink, `>= 7.5:1` secondary ink).
+  - Do NOT display retro pixel-art badges or noisy PixelFX across editorial navigation or logging chrome; restrict subtle earned sparks strictly to rare hidden milestones (`< 1s`, never colliding with text or icons).
+- **Effortless Auto-Jump Logger & Zero-Collision Rest Lane (Rolling Weight Meters Banned):**
+  - **Rolling weight wheels, Vernier dials, and old multi-column logger tables are permanently banned.**
+  - Pre-fill Weight and Reps cleanly from progression/last-session defaults, pair spacious tap-to-type displays with `>= 48 dp` `−` / `+` tactile steppers, one clean `0..4` RIR strip, and a matte `Log Set` bar that triggers predictive **auto-jump** (`Weight → Reps → Next Set → Next Exercise`) with 1-tap `Undo` and 1-tap override.
+  - Render active Rest Timer strictly inside its own **permanently reserved top header lane** (adjacent pill with subtle countdown arc and `+30s`) so it NEVER overlaps, truncates, or covers exercise titles, inputs, or action bars.
+- **Typography Voice:** Editorial display/muscle/lift titles in `Newsreader`, controls in `Plus Jakarta Sans`, and sets/weights/timers in tabular `JetBrains Mono`.
+
+

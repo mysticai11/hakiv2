@@ -25,3 +25,10 @@ description: >-
 - **Phase 4 (Motion Stress):** Verify velocity-preserving gesture interruption, rapid-tap stability, background/resume rest-timer survival, and 1,500-workout list scrolling on device.
 - **Phase 5 (Craft & Brand):** Run `impeccable` `audit.native.md` + `craft-floor.md` + `ui-ux-pro-max` `pro-rules.md`; wire final adaptive icon and splash into `app.config.ts`.
 - **Phase 6 (Verification):** Rewrite `tests/maestro/` flows for the new IA, build signed Android Release APK (`build_variant: release`), execute functional regression on hardware, and publish an honest 0–5 score across all 20 checks of the UX/UI audit rubric in `docs/blueprint/REPORTS.md`.
+
+## Tooling, Asset & Verification Guardrails
+- **Sculpted Anatomy & Dual-Theme Parity:** Both `Warm Obsidian` (`#0A0A09`) and `Museum Paper` (`#F7F5F0`) themes must ship with identical polish, WCAG AA contrast (`>= 4.5:1`), `>= 48 dp` primary/stepper targets, and organic dithered Skia shader depth (`useReducedMotion()` flat fallback).
+- **Hidden Celebration PixelFX Rules:** If a rare hidden PR spark is triggered, use non-violet explicit hex palettes, `light: 0.75–0.8` (Dark) / `light: 0.0` with `0` semi-transparent pixels (Light), and render integer-scaled via `FilterMode.Nearest`.
+- **Windows Tooling Hygiene:** Run skill Python utilities with `python -B` (avoiding `.gemini/__pycache__` clutter) and author any text data assets in BOM-free UTF-8.
+- **`ui-ux-pro-max` & Stack Filtering:** Use `ui-ux-pro-max` strictly for ergonomics (`react-native` stack); discard any purple palette presets, Reanimated v3 syntax, or `@gorhom/bottom-sheet` suggestions in favor of Reanimated v4 (`scheduleOnRN`), `react-native-skia@3.14+`, `TurboHaptics`, and `TrueSheet`.
+- **`B5` Selector Cold-Start Profiling:** Never relax `< 25 ms` `B5` budgets or dismiss repeated timing failures as worker noise; profile cold vs. warm runs (`accumulatePRLedgerSets` monomorphic extraction pattern) so `npm.cmd run verify` stays deterministically green.
