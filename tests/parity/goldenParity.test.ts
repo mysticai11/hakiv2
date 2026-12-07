@@ -7,6 +7,7 @@ import { VaultRepository } from '../../src/data/vaultRepository';
 import { getMonthlyTotals } from '../../src/domain/analytics';
 import { decryptHakiVault, encryptHakiVault } from '../../src/domain/backup/hakiCodec';
 import { EXERCISE_CATALOG, getExerciseById } from '../../src/domain/exercises/catalog';
+import { EXTENDED_EXERCISE_PACK } from '../../src/domain/exercises/extendedPack';
 import type { VaultBundle } from '../../src/domain/types';
 
 // Self-contained historical v1 fixtures for backend crypto & catalog ID parity only (zero UI files)
@@ -59,7 +60,9 @@ describe('Backend Crypto & Catalog Alias Parity (v1 .haki Container)', () => {
   });
 
   it('maintains 100% 63-exercise catalog & legacy alias parity with legacy exercises.js', () => {
-    expect(EXERCISE_CATALOG.length).toBe(LEGACY_EXERCISE_CATALOG.length);
+    expect(EXERCISE_CATALOG.length).toBe(
+      LEGACY_EXERCISE_CATALOG.length + EXTENDED_EXERCISE_PACK.length
+    );
     for (const legacyEx of LEGACY_EXERCISE_CATALOG) {
       const found = getExerciseById(legacyEx.id);
       expect(found?.id).toBe(legacyEx.id);

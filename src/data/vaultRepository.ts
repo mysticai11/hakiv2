@@ -19,6 +19,7 @@ import {
 import type { CryptoPort } from '../domain/backup/cryptoPort';
 import type { HakiEncryptedContainer } from '../domain/backup/hakiCodec';
 import type { RestorePlan } from '../domain/backup/importer';
+import { LOAD_MODES, SET_CONTEXT_TAGS, type LoadMode, type SetContextTag } from '../domain/core/types';
 import { createFullBody3DayProgram, programToSplitShape } from '../domain/program';
 import { createIdleRestTimerState } from '../domain/timers';
 import type {
@@ -52,7 +53,41 @@ export const EXPORTED_APP_SETTING_KEYS = [
   'profile_goal',
   'onboarding_completed',
   'readiness_mode',
+  'strategy_assignments',
+  'schedule_overrides',
+  'resolved_misses',
+  'rolling_cycle',
+  'mesocycles',
+  'chapters',
+  'csv_saved_mappings',
+  'athlete_sex',
+  'notes_date_order',
 ] as const;
+
+function parseLoadMode(raw: string | null | undefined): LoadMode | null {
+  return typeof raw === 'string' && (LOAD_MODES as readonly string[]).includes(raw)
+    ? (raw as LoadMode)
+    : null;
+}
+
+function parseContextTags(raw: string | null | undefined): readonly SetContextTag[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const tags = Array.from(
+      new Set(
+        parsed.filter(
+          (t): t is SetContextTag =>
+            typeof t === 'string' && (SET_CONTEXT_TAGS as readonly string[]).includes(t)
+        )
+      )
+    );
+    return tags.length > 0 ? tags : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 interface ProfileRow extends Record<string, unknown> {
   id: string;
@@ -125,6 +160,9 @@ interface WorkoutSetRow extends Record<string, unknown> {
   effort_selected: number;
   is_pr: number;
   completed_at_ms: number | null;
+  load_mode?: string | null;
+  bodyweight_kg_snapshot?: number | null;
+  context_tags?: string | null;
 }
 
 interface ActiveSessionRow extends Record<string, unknown> {
@@ -463,8 +501,9 @@ export class VaultRepository {
           `INSERT INTO workout_sets (
             id, workout_exercise_id, set_number, weight_kg, reps, set_type,
             is_completed, rir, effort_selected, is_pr, completed_at_ms,
-            planned_weight_kg, planned_reps, domain_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            planned_weight_kg, planned_reps, domain_id,
+            load_mode, bodyweight_kg_snapshot, context_tags
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             setRowId,
             exRowId,
@@ -480,6 +519,9 @@ export class VaultRepository {
             s.plannedWeightKg ?? null,
             s.plannedReps ?? null,
             s.id,
+            s.loadMode ?? null,
+            s.bodyweightKgSnapshot ?? null,
+            s.contextTags && s.contextTags.length > 0 ? JSON.stringify(s.contextTags) : null,
           ]
         );
       }
@@ -556,6 +598,35 @@ export class VaultRepository {
     });
   }
 
+  /**
+   * Atomically persists any new custom exercises BEFORE inserting imported workouts
+   * (API Contract §5.4), then deterministically recomputes PR badges inside the same transaction.
+   */
+  async commitImportedWorkoutsTransaction(params: {
+    readonly profileId: string;
+    readonly workouts: readonly WorkoutRecord[];
+    readonly newCustomExercises?: readonly ExerciseDefinition[];
+    readonly existingCustomExercises?: readonly ExerciseDefinition[];
+  }): Promise<WorkoutRecord[]> {
+    const newCustoms = params.newCustomExercises ?? [];
+    const existingCustoms = params.existingCustomExercises ?? [];
+    const allCustoms = [...existingCustoms, ...newCustoms];
+    return this.db.withTransaction(async (tx) => {
+      for (const custom of newCustoms) {
+        await tx.run(
+          `INSERT INTO custom_exercises (id, profile_id, definition_json)
+           VALUES (?, ?, ?)
+           ON CONFLICT(profile_id, id) DO UPDATE SET definition_json = excluded.definition_json`,
+          [custom.id, params.profileId, JSON.stringify(custom)]
+        );
+      }
+      for (const workout of params.workouts) {
+        await this.saveWorkoutWithDb(tx, params.profileId, workout);
+      }
+      return this.recomputePRsInTx(tx, params.profileId, allCustoms);
+    });
+  }
+
   async deleteWorkout(workoutId: string): Promise<void> {
     await this.db.run('DELETE FROM workouts WHERE id = ?', [workoutId]);
   }
@@ -611,6 +682,14 @@ export class VaultRepository {
         effortSelected: s.effort_selected === 1,
         isPR: s.is_pr === 1,
         completedAtMs: s.completed_at_ms,
+        loadMode: parseLoadMode(s.load_mode),
+        bodyweightKgSnapshot:
+          typeof s.bodyweight_kg_snapshot === 'number' &&
+          Number.isFinite(s.bodyweight_kg_snapshot) &&
+          s.bodyweight_kg_snapshot > 0
+            ? s.bodyweight_kg_snapshot
+            : null,
+        contextTags: parseContextTags(s.context_tags),
       });
       setsByEx.set(s.workout_exercise_id, list);
     }

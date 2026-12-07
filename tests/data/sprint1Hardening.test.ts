@@ -162,12 +162,12 @@ describe('Sprint 1 — Persistence, Migration, Transaction & Crypto Hardening', 
 
     const finalVer = await runMigrations(port);
     expect(finalVer).toBe(LATEST_SCHEMA_VERSION);
-    expect(LATEST_SCHEMA_VERSION).toBe(3);
+    expect(LATEST_SCHEMA_VERSION).toBe(4);
 
     const versionRow = await port.getFirst<{ max_ver: number }>(
       'SELECT MAX(version) AS max_ver FROM schema_migrations'
     );
-    expect(Number(versionRow?.max_ver ?? 0)).toBe(3);
+    expect(Number(versionRow?.max_ver ?? 0)).toBe(4);
 
     // Multi-profile custom_exercises composite PK (profile_id, id) allows duplicate id across profiles
     const repo = new VaultRepository(port);
@@ -448,6 +448,15 @@ describe('Sprint 1 — Persistence, Migration, Transaction & Crypto Hardening', 
       profile_goal: 'strength',
       onboarding_completed: true,
       readiness_mode: 'recover',
+      strategy_assignments: { bench: 'top_set_backoff' },
+      schedule_overrides: [],
+      resolved_misses: [],
+      rolling_cycle: null,
+      mesocycles: [],
+      chapters: [],
+      csv_saved_mappings: { 'Bench Press': 'bench' },
+      athlete_sex: 'unspecified',
+      notes_date_order: 'dmy',
     };
 
     for (const [k, v] of Object.entries(expectedSettings)) {

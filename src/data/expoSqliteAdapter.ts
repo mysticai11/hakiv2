@@ -4,7 +4,7 @@
 
 import * as SQLite from 'expo-sqlite';
 import type { DatabasePort, DatabaseRunResult, SqlValue } from './databasePort';
-import { runMigrations } from './migrations';
+import { LATEST_SCHEMA_VERSION, runMigrations } from './migrations';
 import { capturePreMigrationSnapshotIfNeeded } from './preMigrationSnapshot';
 import { createSafeSqlitePort } from './sqliteTransactionHelper';
 
@@ -51,7 +51,7 @@ export async function openExpoSqliteDatabase(
     },
   });
 
-  await capturePreMigrationSnapshotIfNeeded(adapter, { targetVersion: 3 });
+  await capturePreMigrationSnapshotIfNeeded(adapter, { targetVersion: LATEST_SCHEMA_VERSION });
   await runMigrations(adapter);
   return adapter;
 }

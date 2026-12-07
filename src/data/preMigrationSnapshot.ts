@@ -8,6 +8,7 @@
 
 import { Platform } from 'react-native';
 import type { DatabasePort } from './databasePort';
+import { LATEST_SCHEMA_VERSION } from './migrations';
 import { VaultRepository } from './vaultRepository';
 
 export interface PreMigrationSnapshotRecord {
@@ -73,7 +74,7 @@ export async function capturePreMigrationSnapshotIfNeeded(
     readonly nowIso?: string;
   } = {}
 ): Promise<PreMigrationSnapshotRecord | null> {
-  const targetVersion = options.targetVersion ?? 3;
+  const targetVersion = options.targetVersion ?? LATEST_SCHEMA_VERSION;
   const nowIso = options.nowIso ?? new Date().toISOString();
 
   const hasMigrationsTable = await tableExists(db, 'schema_migrations');

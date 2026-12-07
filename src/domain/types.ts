@@ -2,6 +2,8 @@
  * HAKIV2 Canonical Domain Types — 100% Pure TypeScript
  */
 
+import type { LoadMode, SetContextTag } from './core/types';
+
 export type WeightUnit = 'kg' | 'lb';
 export type ThemeMode = 'dark' | 'light';
 export type SetType = 'working' | 'warmup' | 'drop' | 'failure';
@@ -40,6 +42,14 @@ export interface ExerciseDefinition {
   readonly bodyweight?: boolean;
   readonly bilateralDumbbell?: boolean;
   readonly isCustom?: boolean;
+  /** v3 (optional): extra search/import aliases, e.g. "bb bench", "rdl". */
+  readonly aliases?: readonly string[];
+  /** v3 (optional): single-limb exercise (load is entered per side). */
+  readonly unilateral?: boolean;
+  /** v3 (optional): fraction of bodyweight moved when the lift is bodyweight-based (default 1). */
+  readonly bodyweightFactor?: number;
+  /** v3 (optional): explicit load mode override. Derived from flags when omitted. */
+  readonly loadMode?: LoadMode;
 }
 
 export interface WorkoutSet {
@@ -55,6 +65,12 @@ export interface WorkoutSet {
   readonly effortSelected?: boolean;
   readonly isPR?: boolean;
   readonly completedAtMs?: number | null;
+  /** v3 (optional): how `weightKg` maps to real load. Falls back to the exercise's derived mode. */
+  readonly loadMode?: LoadMode | null;
+  /** v3 (optional): bodyweight (kg) at the time the set was logged, for BW / BW+ / assisted math. */
+  readonly bodyweightKgSnapshot?: number | null;
+  /** v3 (optional): Tape Review context tags (Belt, Straps, Paused, Grinder). */
+  readonly contextTags?: readonly SetContextTag[];
 }
 
 export interface WorkoutExercise {

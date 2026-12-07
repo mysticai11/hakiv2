@@ -124,7 +124,7 @@ function extractLegacySetDomainId(rowId: string, setNumber: number): string {
   return rowId;
 }
 
-export const LATEST_SCHEMA_VERSION = 3;
+export const LATEST_SCHEMA_VERSION = 4;
 
 export const MIGRATIONS: readonly SchemaMigration[] = [
   {
@@ -483,6 +483,15 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
           }
         }
       }
+    },
+  },
+  {
+    version: 4,
+    name: 'add_load_mode_snapshot_and_context_tags_to_sets',
+    run: async (tx) => {
+      await ensureColumnExists(tx, 'workout_sets', 'load_mode', 'TEXT');
+      await ensureColumnExists(tx, 'workout_sets', 'bodyweight_kg_snapshot', 'REAL');
+      await ensureColumnExists(tx, 'workout_sets', 'context_tags', 'TEXT');
     },
   },
 ];
