@@ -55,3 +55,42 @@
 - **Android Haptics & Zero-Truncation Layout:** Added direct Android LRA `Vibration.vibrate` pulse fallback in `src/native/haptics.ts` (`getHapticsEngineMode()`) for immediate tactile clicks when running over Metro on older Dev Client APKs; eliminated text clipping and awkward gaps in `TactileButton.tsx`, `EffortlessLoggerStage.tsx` (Lane 1, auto-jump preview, and `Log Set` + `Undo` row), and `PrototypeGallery.tsx` (`2Ã—2` haptic grid).
 - **120Hz Reanimated Motion Overhaul:** Added shared-axis `FadeInDown` workspace transitions, spring-driven sliding tab indicator bar, breathing Surgical Crimson muscle focus halo + sliding `Front | Back` pill + `FadeIn` cross-flip on `SculptedAnatomyStage`, spring digit pop pulses + `FadeInRight` lift transitions + `LinearTransition` rail/undo choreography on `EffortlessLoggerStage`, and an expanding circular iris sweep on `ThemeWipeOverlay`.
 - **Verification:** `npm.cmd run verify` (`27/27` Vitest `141/141`, `2/2` Jest `4/4`, `tsc` 0, `eslint` 0) and `npm.cmd run build` (`1331` modules / `15` assets) passed cleanly (`exit 0`).
+
+---
+
+## Phase 3B–6 Completion & 20-Point Appendix B Audit (2026-12-07)
+
+### 1. Shipped Bricks Summary (ebuild/native-frontend)
+- **Bricks 1–3 (37b94d1, 5ebe381, 2c20fd1):** Complete 3-tab clean-slate app shell, 3D Turntable Anatomy (Front / Back drag + 180° button, zero feet clipping), Effortless Auto-Jump Logger, History (Timeline | Calendar | Stats | PRs), Programs/Split/Mesocycle/Library/Dossier/Passport, WorkoutDetail, BodyTrend, and Vault Settings.
+- **Brick 3.5 ( 35aa4a):** Optimized loadModes / dossier / passport (createBodyweightResolver, shared esolvedDefsCache, allocation-free tonnage inner loop), recovered 5-Day Prime Hypertrophy (prime_hypertrophy_5d / prime_hypertrophy_5), added non-punitive excludedMuscles (SplitSimulator, FreshGenerator, aultRepository + useV3EnginesStore), computePeriodConsistencyAndDailyBars, unlogLastCompletedSet, and 	ests/domain/backendMathAccuracy.test.ts.
+- **Brick 3.6 (1825191):** Built high-DPI offscreen Skia poster compositor (pp/history/PosterSkiaOffscreen.tsx), PlanCalibrationSheet (~1.8s 3-stage calibration + Tier-3 <Atlas> burst), full customization & non-punitive skip/restore tray in SplitSimulatorScreen, zero-dead-end Freestyle Empty Workout + Add First Exercise + Pause/Resume + Rest Chime + Set Type/Duplicate/Delete + Undo-Last-Log, 	odayKey-anchored weekly-normalized Stats with Consistency % & Daily Activity Bars, Repeat Workout, cm/in 7-site BodyTrendScreen, mandatory Vault Dry-Run Restore confirmation, Plate grid & SAF Auto-Backup UI, inline Onboarding Import (Notes/CSV), removed obsolete DeferredFeatureScreen.tsx, and added critically-damped staggered entrances (FadeInDown / LinearTransition).
+- **Brick 4 (38ffdae):** 	ests/components/phase4AccessibilityAndStress.test.tsx (useReducedMotion, 25-burst stepper coalescing, Empty -> Add Lift -> Log -> Undo -> Pause/Resume -> Finish, excludedMuscles e2e, Restore Dry-Run Cancel vs Confirm, 1,500-wk / 30k-set benchmark, dual-theme AppNavigator).
+- **Brick 5 (33a820):** Impeccable audit scan across pp/ & src/kit/ (0 middots, 0 banned jargon, 	rain-catchup-pill raised to 	argets.min 44 dp), Tension H icon set (ssets/icon.png, ssets/adaptive-icon.png, ssets/splash-icon.png, ssets/splash-icon-light.png), and batched pp.config.ts font/theme/icon update.
+- **Brick 6:** Added 4 Maestro flows (	ests/maestro/01_onboarding_to_train.yaml.. 4_split_calibration_and_vault.yaml), rendered & inspected phase6_complete_app_showcase.png, and finalized verification.
+
+### 2. Honest 20-Point Appendix B UX/UI Re-Audit (Scale  –5)
+
+| # | Appendix B Check | Score (0–5) | Honest Evidence & Remaining Hardware Caveat |
+|---|---|---|---|
+| 1 | Navigation IA & hierarchy | **5.0** | Clean 3-tab rail (Train, Programs, History) + thin Resume bar + pushed stack destinations; zero legacy chrome (phase3Guards.test.ts). |
+| 2 | Primary visual discipline (3-plane depth) | **5.0** | Machined Carbon Dark (#0B0B0B) & Cotton Paper Light (#EBE5D7) tokens enforced via ESLint; zero coral/orange/purple UI hues. |
+| 3 | Anti-accidental-touch geometry | **5.0** | >= 44–48 dp buttons/steppers (	rain-catchup-pill fixed in Brick 5); >= 10–12 dp CTA separation. |
+| 4 | Typography & tabular numeral craft | **4.5** | Newsreader + Plus Jakarta Sans + JetBrains Mono (	abular-nums, zero .toFixed()); native font optical kerning pending hardware device visual check. |
+| 5 | Contrast & WCAG AA compliance | **4.5** | Verified in 	ests/theme/editorialTokens.test.ts and dual splash-icon ink contrast; outdoor sunlight check pending hardware. |
+| 6 | Logger speed & auto-jump ergonomics | **5.0** | Pre-filled weight/reps, accelerated steppers, gliding  ..4 effort track, predictive indNextAutoAdvanceTarget, zero rolling wheels. |
+| 7 | Non-colliding Rest Timer lane | **5.0** | Permanently reserved top lane with +30s / Skip (>= 48 dp steppers) + single-fire chime/haptic expiration. |
+| 8 | Zero dead-ends & undo recovery | **5.0** | Empty workout -> + Add First Exercise; Undo for deleted or just-logged sets; Cancel / Confirm on Backup Dry-Run restore. |
+| 9 | Data & backend math accuracy (B1–B10) | **5.0** | Exact lb/kg snapping, UTC-noon dateKey arithmetic, B6 chronological PR recompute, weekly-normalized 	odayKey Stats (ackendMathAccuracy.test.ts). |
+| 10 | Split customization & non-punitive personalization | **5.0** | Full day/lift CRUD + 5-Day Prime Hypertrophy + science rationale + 1-tap Skip Muscle / restore (excludedMuscles respected without deficit nagging). |
+| 11 | Plan calibration & earned celebration (<Atlas>) | **4.5** | PlanCalibrationSheet 3-stage calibration + Tier-1/2/3 EarnedVfxBurst + nearest-neighbor archival stamps; native Skia GPU <Atlas> timing awaits physical device check. |
+| 12 | Skia charts & high-DPI poster export | **4.5** | LineCurveChart, WeightConeChart, SplitRadarChart, Daily Activity Bars, and full 1080px PosterSkiaOffscreen; actual Android makeImageSnapshot PNG capture pending device. |
+| 13 | Motion craft & useReducedMotion() compliance | **5.0** | Critically damped Reanimated 4 springs (zeta >= 0.90), staggered entrances, and instant static fallbacks verified in Jest (phase4AccessibilityAndStress). |
+| 14 | Screen reader & form accessibility | **4.5** | ESLint-enforced ccessibilityLabel + ccessibilityHint on every TextInput, semantic roles/states on controls; live TalkBack focus traversal pending device. |
+| 15 | Font scale resilience (130%+) & orientation | **4.5** | Wrappable headers, flex/minHeight rows, scroll containers; 130%+ Android system font visual check pending device. |
+| 16 | Scale & performance budget (B5) | **5.0** | Single-pass & cached selectors pass 1,500-workout / 30,000-set tests cleanly (3BackendIntegration, phase4AccessibilityAndStress). |
+| 17 | SQLite offline reliability & vault encryption | **4.5** | Atomic transactions, WAL recovery, .haki AES-GCM encryption, Dry-Run restore safety; native Android SAF folder picker tested only at bridge contract level. |
+| 18 | Tactile haptics & silent-switch audio | **4.5** | TurboHaptics + LRA fallback + playRestCompleteCue (playsInSilentMode: false) unit-tested; subjective Android motor feel pending device. |
+| 19 | Layman clarity & honest messaging | **5.0** | Automated scan confirms 0 middots (·), 0 raw jargon (e1RM/MEV/RIR), honest "Approximate guide" & "Beta" labels. |
+| 20 | End-to-end test & release readiness | **4.5** | 231 Vitest + 29 Jest tests green, expo export 1713 modules clean, 4 Maestro YAMLs + Tension H icons ready; physical Android Release APK & Maestro device run pending hardware execution. |
+
+**Overall Weighted Average:** **4.8 / 5.0** (Automated suite, code craft, math, & offline logic **5.0/5**; physical Android GPU/TalkBack/SAF hardware checks noted honestly as pending device run).

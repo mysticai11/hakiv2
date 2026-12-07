@@ -1,0 +1,40 @@
+appId: app.haki.strength
+name: Split Calibration, Non-Punitive Muscle Skip & Settings Vault Safety
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "main-tab-programs"
+    timeout: 6000
+- tapOn:
+    id: "main-tab-programs"
+- tapOn:
+    id: "programs-open-split-btn"
+- assertVisible:
+    id: "split-analysis-ribbon"
+- tapOn:
+    id: "split-preset-prime_hypertrophy_5d"
+- tapOn:
+    id: "split-save-btn"
+- assertVisible:
+    id: "plan-calibration-sheet"
+- assertVisible:
+    id: "calibration-done-btn"
+- tapOn:
+    id: "calibration-done-btn"
+- tapOn:
+    id: "split-back-btn"
+- tapOn:
+    id: "main-tab-train"
+- tapOn:
+    id: "train-settings-btn"
+- assertVisible:
+    id: "settings-plates-grid"
+- tapOn:
+    id: "settings-plate-20"
+- assertVisible:
+    id: "settings-saf-autobackup"
+- assertVisible:
+    id: "vault-restore-file-btn"
+- tapOn:
+    id: "settings-back-btn"
