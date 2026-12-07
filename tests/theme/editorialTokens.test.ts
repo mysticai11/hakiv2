@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { EDITORIAL_SURFACE_SKSL } from '../../src/theme/shaders';
+import {
+  computeContrastRatio,
+  DARK_PALETTE,
+  getThemeTokens,
+  LIGHT_PALETTE,
+} from '../../src/theme/tokens';
+
+describe('Editorial Theme Tokens & SkSL Shader Laws (Phase 2)', () => {
+  it('enforces WCAG AA/AAA text & interactive legibility across Warm Obsidian Dark and Museum Paper Light', () => {
+    for (const palette of [DARK_PALETTE, LIGHT_PALETTE]) {
+      for (const bg of [palette.ground, palette.surface]) {
+        expect(computeContrastRatio(palette.inkPrimary, bg)).toBeGreaterThanOrEqual(12);
+        expect(computeContrastRatio(palette.inkSecondary, bg)).toBeGreaterThanOrEqual(7.5);
+        expect(computeContrastRatio(palette.inkTertiary, bg)).toBeGreaterThanOrEqual(4.5);
+        expect(computeContrastRatio(palette.accent, bg)).toBeGreaterThanOrEqual(4.5);
+        expect(computeContrastRatio(palette.sage, bg)).toBeGreaterThanOrEqual(4.5);
+        expect(computeContrastRatio(palette.danger, bg)).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(computeContrastRatio(palette.ctaInk, palette.ctaFill)).toBeGreaterThanOrEqual(10);
+    }
+  });
+
+  it('harmonizes Dark obsidian surfaces warmly (R >= B, zero cool/olive cast) without violet', () => {
+    for (const hex of [
+      DARK_PALETTE.ground,
+      DARK_PALETTE.surface,
+      DARK_PALETTE.surfaceElevated,
+      DARK_PALETTE.inkPrimary,
+      DARK_PALETTE.ctaFill,
+    ]) {
+      const r = parseInt(hex.slice(1, 3), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      expect(r).toBeGreaterThanOrEqual(b);
+    }
+    expect(getThemeTokens('dark').palette.mode).toBe('dark');
+    expect(getThemeTokens('light').palette.mode).toBe('light');
+  });
+
+  it('ships premultiplied alpha + triangular dithering in EDITORIAL_SURFACE_SKSL', () => {
+    expect(EDITORIAL_SURFACE_SKSL).toContain('half4(');
+    expect(EDITORIAL_SURFACE_SKSL).toContain('* alpha');
+    expect(EDITORIAL_SURFACE_SKSL).toContain('triNoise');
+    expect(EDITORIAL_SURFACE_SKSL).toContain('u_grainAmp');
+  });
+});

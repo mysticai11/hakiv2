@@ -278,3 +278,42 @@ jest.mock('react-native-turbo-haptics', () => ({
   },
   triggerHaptics: jest.fn(),
 }));
+
+jest.mock('expo-font', () => ({
+  useFonts: () => [true, null],
+  isLoaded: () => true,
+}));
+
+jest.mock('react-native-safe-area-context', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const ReactMod = require('react');
+  const { View } = require('react-native');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  return {
+    SafeAreaProvider: ({ children }: { children?: React.ReactNode }) =>
+      ReactMod.createElement(View, null, children),
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  };
+});
+
+jest.mock('react-native-svg', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const ReactMod = require('react');
+  const { View } = require('react-native');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const stub = (name: string) =>
+    ({ children, ...rest }: Record<string, unknown>) =>
+      ReactMod.createElement(View, { ...rest, 'data-svg': name }, children);
+  const Svg = stub('Svg');
+  return {
+    __esModule: true,
+    default: Svg,
+    Svg,
+    Path: stub('Path'),
+    Circle: stub('Circle'),
+    Rect: stub('Rect'),
+    Defs: stub('Defs'),
+    LinearGradient: stub('LinearGradient'),
+    Stop: stub('Stop'),
+  };
+});

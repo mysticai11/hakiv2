@@ -32,3 +32,20 @@
   - Completed round-2 visual polish pass adding `Weekly Cadence M–S` bars in Direction A, separating `crit-hit` PixelFX from `@3` in Direction A, spacing `Nov 08 / Nov 24 / Dec 07` evenly in Direction B, and replacing Direction C's 3-tile row with an inline open bar.
   - Authored `docs/blueprint/DIRECTION.md`, `HAKI_PHASE1_GATE_G1.md`, and `learning_proposal_phase1.md` with zero UI (`src/theme/`, `src/kit/`, `app/`), `AGENTS.md`, or `.agents/` modifications (plus 1 standalone `perf(domain)` monomorphic inner-loop refactor in `src/domain/selectors/train.ts` (`selectPRLedgerEntries` / `accumulatePRLedgerSets`) keeping the B5 `< 25 ms` benchmark green).
 - **Automated Verification:** Confirmed green via `npm.cmd run verify` (`tsc --noEmit`: 0 errors; `eslint src app tests scripts app.config.ts`: 0 errors/warnings; `vitest run`: 26/26 test files, 138/138 tests passing; `jest --config jest.config.js`: 1/1 suite, 2/2 tests passing).
+
+
+## Phase 2 Report (`2026-12-07`) — HARD STOP AT GATE G2
+
+- **Gate G1 & `/learn` Lock (`AGENTS.md` §6 + `.agents/skills/haki-rebuild-gates/SKILL.md`):**
+  - Applied owner-approved editorial laws and tooling/profiling guardrails (`§6` Warm Obsidian + Museum Paper, sculpted figure mandate, permanent ban on rolling weight drums/Vernier wheels, Effortless Auto-Jump Logger + non-colliding top Rest Timer lane, `Newsreader` + `Plus Jakarta Sans` + `JetBrains Mono`).
+- **Assets & Theme Engine (`src/theme/` + `assets/`):**
+  - Derived and bundled 4 lossless sculpted bilateral anatomy assets (`assets/anatomy/{front,back}_{dark,light}.png`) preserving terracotta & mineral sage muscle relief across Warm Obsidian (`#0A0A09`) and carved limestone (`#F7F5F0`).
+  - Downloaded and SFNT-verified (`00010000`) 8 static OFL `.ttf` fonts (`Newsreader-{Regular,Medium,SemiBold}.ttf`, `PlusJakartaSans-{Regular,Medium,SemiBold,Bold}.ttf`, `JetBrainsMono-Medium.ttf`) inside `assets/fonts/` and declared `*.png` / `*.ttf` in `src/assets.d.ts`.
+  - Built `src/theme/{tokens,shaders,ThemeProvider,index}.ts(x)`: harmonized Warm Obsidian (`#0A0A09` / `#151412` / `#1F1E1B`, strictly `R >= B`) + Museum Paper (`#F7F5F0` / `#FFFFFF` / `#ECE9E1`) with lifted text/interactive contrast (`>= 4.5:1` tertiary, `>= 7.5:1` secondary, `>= 12:1` primary) and premultiplied-alpha dithered `EDITORIAL_SURFACE_SKSL`.
+- **Reusable Editorial Primitives & Live Gallery (`src/kit/` + `app/dev/PrototypeGallery.tsx` + `src/App.tsx`):**
+  - Built `EditorialSurface`, `BrandMark` (`Tension H`), `TactileButton`, `SculptedAnatomyStage` (14-region tap hitboxes + bottom fade dissolve + single elbow leader), `MuscleDiveSheet` (native `TrueSheet` + Back Arbiter registration + `.web.tsx` Modal fallback so Web export bundles cleanly without optional DOM peers), `EffortlessLoggerStage` (permanently reserved top Rest Timer lane, `48 dp` steppers, tap-to-type `Weight -> Reps` auto-jump, `0..4` RIR strip, 1-tap `Undo` via `findNextAutoAdvanceTarget`), and `ThemeWipeOverlay`.
+  - Built interactive 3-tab `app/dev/PrototypeGallery.tsx` (`Train`, `Log`, `Lab`) and wired `KeyboardProvider` + `ThemeProvider` inside `src/App.tsx` (zero changes to `package.json`, `app.config.ts`, `modules/`, or `android/`).
+- **Automated Verification & Bundling:**
+  - `npm.cmd run verify` passed exit code `0`: `tsc --noEmit` (0 errors), `eslint src app tests scripts app.config.ts` (0 errors/warnings), `vitest run` (`27/27` test files, `141/141` tests passing including `tests/theme/editorialTokens.test.ts`), `jest --config jest.config.js` (`2/2` suites, `4/4` tests passing including `tests/components/prototypeGallery.test.tsx`).
+  - `npm.cmd run build` passed exit code `0`: `expo export --platform web` bundled `1331` modules and `15` assets (`4` sculpted PNGs, `rest_chime.wav`, `10` TTF fonts); cleaned up transient `dist/`.
+- **Untested on Physical Hardware (Gate G2):** On-device Android 120Hz Graphite/Vulkan shader, `TrueSheet`, Turbo Haptics, and keyboard auto-jump feel pending owner sign-off via `npx expo start --dev-client`.
