@@ -19,7 +19,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Ellipse, Path } from 'react-native-svg';
 import backDarkImg from '../../assets/anatomy/back_dark.png';
 import backLightImg from '../../assets/anatomy/back_light.png';
 import frontDarkImg from '../../assets/anatomy/front_dark.png';
@@ -49,6 +49,8 @@ export interface SculptedAnatomyStageProps {
   readonly focusSetsSummary: string;
   readonly focusRestSummary: string;
   readonly onInspectMuscle: (region: AnatomyRegionSpec) => void;
+  /** Hides the built-in sub-header when the parent screen docks Front|Back in its top bar. */
+  readonly hideSubHeader?: boolean;
 }
 
 function resolveTappedRegion(
@@ -93,6 +95,7 @@ export function SculptedAnatomyStage({
   focusSetsSummary,
   focusRestSummary,
   onInspectMuscle,
+  hideSubHeader = false,
 }: SculptedAnatomyStageProps): React.JSX.Element {
   const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = useReducedMotion();
@@ -153,11 +156,11 @@ export function SculptedAnatomyStage({
   };
 
   const figureAspect = ANATOMY_VIEWBOX_WIDTH / ANATOMY_VIEWBOX_HEIGHT;
-  const maxFigHeight = Math.max(220, stageSize.height - 12);
+  const maxFigHeight = Math.max(200, stageSize.height - 26);
   const figHeight = maxFigHeight;
   const figWidth = figHeight * figureAspect;
-  const figOriginX = (stageSize.width - figWidth) * 0.5;
-  const figOriginY = (stageSize.height - figHeight) * 0.5;
+  const figOriginX = (stageSize.width - figWidth) * 0.5 - 10;
+  const figOriginY = (stageSize.height - figHeight) * 0.5 - 4;
 
   const handleStagePress = (event: GestureResponderEvent) => {
     const lx = event.nativeEvent.locationX;
@@ -194,88 +197,90 @@ export function SculptedAnatomyStage({
 
   return (
     <View style={styles.container}>
-      {/* Active Region + Sliding Front | Back Switcher */}
-      <View style={[styles.toggleRow, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
-        <Text
-          numberOfLines={1}
-          style={[
-            styles.regionTitle,
-            {
-              color: palette.inkSecondary,
-              fontFamily: fonts.sansMedium,
-              fontSize: typeScale.meta.fontSize,
-            },
-          ]}
-        >
-          {activeRegion ? activeRegion.label : 'Anatomy'}
-        </Text>
-        <View
-          onLayout={(e) => {
-            if (e.nativeEvent.layout.width > 0) {
-              setSegWidth(e.nativeEvent.layout.width);
-            }
-          }}
-          style={[
-            styles.segmentWrap,
-            {
-              backgroundColor: palette.surfaceSubtle,
-              borderColor: palette.hairline,
-              borderRadius: radii.pill,
-            },
-          ]}
-        >
-          <Animated.View
-            pointerEvents="none"
+      {/* Active Region + Sliding Front | Back Switcher (when not hosted in outer header) */}
+      {!hideSubHeader ? (
+        <View style={[styles.toggleRow, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
+          <Text
+            numberOfLines={1}
             style={[
-              styles.segmentThumb,
-              elevation.surface,
-              segSliderStyle,
+              styles.regionTitle,
               {
-                backgroundColor: palette.surface,
+                color: palette.inkSecondary,
+                fontFamily: fonts.sansMedium,
+                fontSize: typeScale.meta.fontSize,
+              },
+            ]}
+          >
+            {activeRegion ? activeRegion.label : 'Anatomy'}
+          </Text>
+          <View
+            onLayout={(e) => {
+              if (e.nativeEvent.layout.width > 0) {
+                setSegWidth(e.nativeEvent.layout.width);
+              }
+            }}
+            style={[
+              styles.segmentWrap,
+              {
+                backgroundColor: palette.surfaceSubtle,
+                borderColor: palette.hairline,
                 borderRadius: radii.pill,
               },
             ]}
-          />
-          {(['front', 'back'] as const).map((targetSide) => {
-            const selected = side === targetSide;
-            return (
-              <Pressable
-                key={targetSide}
-                testID={`anatomy-side-${targetSide}`}
-                accessibilityRole="tab"
-                accessibilityLabel={targetSide === 'front' ? 'Front anatomy view' : 'Back anatomy view'}
-                accessibilityState={{ selected }}
-                hitSlop={6}
-                onPress={() => {
-                  if (side !== targetSide) {
-                    haptics.lightTick();
-                    onChangeSide(targetSide);
-                  }
-                }}
-                style={[
-                  styles.segmentBtn,
-                  {
-                    minHeight: targets.min - 8,
-                    borderRadius: radii.pill,
-                    paddingHorizontal: spacing.md,
-                  },
-                ]}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: selected ? palette.inkPrimary : palette.inkSecondary,
-                    fontFamily: selected ? fonts.sansSemiBold : fonts.sansMedium,
-                    fontSize: typeScale.monoMeta.fontSize,
+          >
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.segmentThumb,
+                elevation.surface,
+                segSliderStyle,
+                {
+                  backgroundColor: palette.surface,
+                  borderRadius: radii.pill,
+                },
+              ]}
+            />
+            {(['front', 'back'] as const).map((targetSide) => {
+              const selected = side === targetSide;
+              return (
+                <Pressable
+                  key={targetSide}
+                  testID={`anatomy-side-${targetSide}`}
+                  accessibilityRole="tab"
+                  accessibilityLabel={targetSide === 'front' ? 'Front anatomy view' : 'Back anatomy view'}
+                  accessibilityState={{ selected }}
+                  hitSlop={6}
+                  onPress={() => {
+                    if (side !== targetSide) {
+                      haptics.lightTick();
+                      onChangeSide(targetSide);
+                    }
                   }}
+                  style={[
+                    styles.segmentBtn,
+                    {
+                      minHeight: targets.min - 8,
+                      borderRadius: radii.pill,
+                      paddingHorizontal: spacing.md,
+                    },
+                  ]}
                 >
-                  {targetSide === 'front' ? 'Front' : 'Back'}
-                </Text>
-              </Pressable>
-            );
-          })}
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: selected ? palette.inkPrimary : palette.inkSecondary,
+                      fontFamily: selected ? fonts.sansSemiBold : fonts.sansMedium,
+                      fontSize: typeScale.monoMeta.fontSize,
+                    }}
+                  >
+                    {targetSide === 'front' ? 'Front' : 'Back'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
-      </View>
+      ) : null}
 
       {/* Full-bleed Sculpted Anatomy Stage */}
       <Pressable
@@ -289,7 +294,7 @@ export function SculptedAnatomyStage({
         <Animated.View
           key={`${mode}-${side}`}
           entering={reducedMotion ? undefined : FadeIn.duration(motion.durationMs.normal)}
-          style={styles.figureFrame}
+          style={[styles.figureFrame, { transform: [{ translateX: -10 }, { translateY: -4 }] }]}
         >
           <Image
             source={figureSource}
@@ -301,26 +306,19 @@ export function SculptedAnatomyStage({
           />
         </Animated.View>
 
-        {/* Bottom atmospheric dissolve into Ground + Elbow Leader */}
+        {/* Full-Figure Contact Ground Shadow (Zero Clipped Feet) + Single Elbow Leader */}
         <Svg
           pointerEvents="none"
           width={stageSize.width}
           height={stageSize.height}
           style={StyleSheet.absoluteFill}
         >
-          <Defs>
-            <LinearGradient id="anatomyGroundFade" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={palette.ground} stopOpacity="0" />
-              <Stop offset="0.72" stopColor={palette.ground} stopOpacity="0" />
-              <Stop offset="0.98" stopColor={palette.ground} stopOpacity="1" />
-            </LinearGradient>
-          </Defs>
-          <Rect
-            x="0"
-            y="0"
-            width={stageSize.width}
-            height={stageSize.height}
-            fill="url(#anatomyGroundFade)"
+          <Ellipse
+            cx={figOriginX + figWidth * 0.5}
+            cy={figOriginY + figHeight - 3}
+            rx={Math.max(28, figWidth * 0.24)}
+            ry={4.5}
+            fill={palette.surfaceSubtle}
           />
           <Circle cx={dotX} cy={dotY} r="3.6" fill={palette.accent} />
           <Path

@@ -5,15 +5,14 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BlankSlateRoot } from '../app/BlankSlateRoot';
-import { PrototypeGallery } from '../app/dev/PrototypeGallery';
 import {
   getPlatformVaultRepository,
   resetPlatformVaultRepositoryCache,
 } from './data/platformDatabase';
 import { ThemeWipeOverlay } from './kit';
 import { restTimerService } from './native/restTimerService';
+import { AppNavigator, getAndroidBackArbiterHandlers } from './navigation/AppNavigator';
 import { resolveAndroidBackPress } from './navigation/backArbiter';
-import { closeTopmostOpenSheet, hasAnyOpenSheet } from './navigation/sheetRegistry';
 import { useActiveSessionStore } from './state/activeSessionStore';
 import { usePreferencesStore } from './state/preferencesStore';
 import { ThemeProvider } from './theme';
@@ -23,7 +22,6 @@ export default function App(): React.JSX.Element {
   const storeStatus = useActiveSessionStore((s) => s.status);
   const errorMessage = useActiveSessionStore((s) => s.errorMessage);
   const theme = usePreferencesStore((s) => s.theme);
-  const unit = usePreferencesStore((s) => s.unit);
   const setTheme = usePreferencesStore((s) => s.setTheme);
 
   const initAndHydrate = useCallback(async () => {
@@ -73,16 +71,7 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      const result = resolveAndroidBackPress({
-        isSheetOpen: () => hasAnyOpenSheet(),
-        closeTopSheet: () => {
-          closeTopmostOpenSheet();
-        },
-        canPopStack: () => false,
-        popStack: () => {},
-        isNotOnTodayTab: () => false,
-        navigateToTodayTab: () => {},
-      });
+      const result = resolveAndroidBackPress(getAndroidBackArbiterHandlers());
       return result.handled;
     });
     return () => sub.remove();
@@ -94,10 +83,10 @@ export default function App(): React.JSX.Element {
         <SafeAreaProvider>
           <ThemeProvider mode={theme} onModeChange={(next) => void setTheme(next)}>
             <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-            {storeStatus === 'error' ? (
+            {storeStatus === 'error' || storeStatus === 'loading' ? (
               <BlankSlateRoot mode={theme} vaultStatus={storeStatus} errorMessage={errorMessage} />
             ) : (
-              <PrototypeGallery unit={unit} />
+              <AppNavigator />
             )}
             <ThemeWipeOverlay />
           </ThemeProvider>

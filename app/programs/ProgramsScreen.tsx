@@ -1,0 +1,225 @@
+import React, { useMemo } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import { getLocalDateKey } from '../../src/domain/program';
+import { programStudio } from '../../src/domain';
+import { TactileButton } from '../../src/kit';
+import { haptics } from '../../src/native/haptics';
+import { useActiveSessionStore } from '../../src/state/activeSessionStore';
+import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
+import { useTheme } from '../../src/theme';
+
+export interface ProgramsScreenProps {
+  readonly onOpenSplitSimulator: () => void;
+  readonly onOpenMesocyclePlanner: () => void;
+  readonly onOpenExerciseLibrary: () => void;
+}
+
+/**
+ * Quiet Programs Hub (`Programs` Tab — Phase 3A/3B):
+ * Keeps focus on current weekly plan & pushes into spacious dedicated studios (`Split Balance`,
+ * `Training Blocks`, `Exercises & Progress`) with generous negative space.
+ */
+export function ProgramsScreen({
+  onOpenSplitSimulator,
+  onOpenMesocyclePlanner,
+  onOpenExerciseLibrary,
+}: ProgramsScreenProps): React.JSX.Element {
+  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const insets = useSafeAreaInsets();
+  const profile = useActiveSessionStore((s) => s.profile);
+  const mesocycles = useV3EnginesStore((s) => s.mesocycles);
+  const rollingCycle = useV3EnginesStore((s) => s.rollingCycle);
+
+  const todayKey = useMemo(() => getLocalDateKey(Date.now()), []);
+  const activeBlockProgress = useMemo(() => {
+    const active = mesocycles[mesocycles.length - 1];
+    return active ? programStudio.getMesocycleProgress(active, todayKey) : null;
+  }, [mesocycles, todayKey]);
+
+  const programName = profile?.program?.name ?? 'Full Body 3-Day';
+  const daysPerWeek = profile?.program?.days.length ?? 3;
+
+  return (
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{
+        paddingTop: Math.max(insets.top, spacing.md),
+        paddingHorizontal: spacing.xl,
+        paddingBottom: spacing.xxl * 2,
+        gap: spacing.lg,
+      }}
+    >
+      <View>
+        <Text
+          style={{
+            color: palette.inkPrimary,
+            fontFamily: fonts.displayMedium,
+            fontSize: typeScale.heroTitle.fontSize,
+            lineHeight: typeScale.heroTitle.lineHeight,
+          }}
+        >
+          Programs
+        </Text>
+        <Text
+          style={{
+            color: palette.inkSecondary,
+            fontFamily: fonts.sansRegular,
+            fontSize: typeScale.body.fontSize,
+            marginTop: spacing.xxs,
+          }}
+        >
+          Your weekly routine, muscle balance, and training blocks.
+        </Text>
+      </View>
+
+      {/* Active Plan Card */}
+      <View
+        style={[
+          styles.card,
+          elevation.surface,
+          {
+            backgroundColor: palette.surface,
+            borderColor: palette.hairline,
+            borderTopColor: palette.specularRim,
+            borderRadius: radii.lg,
+            padding: spacing.lg,
+            gap: spacing.md,
+          },
+        ]}
+      >
+        <View>
+          <Text
+            style={{
+              color: palette.accent,
+              fontFamily: fonts.monoMedium,
+              fontSize: typeScale.monoMicro.fontSize,
+            }}
+          >
+            {rollingCycle ? 'ROLLING SCHEDULE ACTIVE' : 'ACTIVE WEEKLY ROUTINE'}
+          </Text>
+          <Text
+            style={{
+              color: palette.inkPrimary,
+              fontFamily: fonts.displayMedium,
+              fontSize: typeScale.sheetTitle.fontSize,
+              marginTop: spacing.xxs,
+            }}
+          >
+            {programName}
+          </Text>
+          <Text
+            style={{
+              color: palette.inkSecondary,
+              fontFamily: fonts.sansRegular,
+              fontSize: typeScale.meta.fontSize,
+              marginTop: spacing.xxs,
+            }}
+          >
+            {activeBlockProgress?.week
+              ? `${activeBlockProgress.week.label}  /  ${activeBlockProgress.week.targetRir} reps in reserve target`
+              : `${daysPerWeek} planned workouts per cycle`}
+          </Text>
+        </View>
+
+        <TactileButton
+          testID="programs-open-split-btn"
+          label="Open Split Balance"
+          secondaryMeta="12-muscle check"
+          variant="primary"
+          onPress={onOpenSplitSimulator}
+        />
+      </View>
+
+      {/* Calm Pushed Destinations */}
+      <View style={{ gap: spacing.sm }}>
+        {[
+          {
+            testID: 'programs-mesocycle-row',
+            title: 'Training Blocks',
+            subtitle: 'Plan 4–10 week cycles with scheduled recovery weeks',
+            onPress: onOpenMesocyclePlanner,
+          },
+          {
+            testID: 'programs-library-row',
+            title: 'Exercises & Progress',
+            subtitle: 'Explore 82 lifts, estimated 1-rep maxes, and standards',
+            onPress: onOpenExerciseLibrary,
+          },
+        ].map((item) => (
+          <Pressable
+            key={item.testID}
+            testID={item.testID}
+            accessibilityRole="button"
+            accessibilityLabel={item.title}
+            onPress={() => {
+              haptics.keyTap();
+              item.onPress();
+            }}
+            style={[
+              styles.navRow,
+              elevation.surface,
+              {
+                minHeight: targets.primary * 1.3,
+                backgroundColor: palette.surface,
+                borderColor: palette.hairline,
+                borderTopColor: palette.specularRim,
+                borderRadius: radii.lg,
+                padding: spacing.md,
+                gap: spacing.md,
+              },
+            ]}
+          >
+            <View style={styles.navCopy}>
+              <Text
+                style={{
+                  color: palette.inkPrimary,
+                  fontFamily: fonts.sansSemiBold,
+                  fontSize: typeScale.rowTitle.fontSize,
+                }}
+              >
+                {item.title}
+              </Text>
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansRegular,
+                  fontSize: typeScale.meta.fontSize,
+                  marginTop: 2,
+                }}
+              >
+                {item.subtitle}
+              </Text>
+            </View>
+            <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+              <Path
+                d="M6 3.5L10.5 8L6 12.5"
+                stroke={palette.inkTertiary}
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+          </Pressable>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderWidth: 1,
+  },
+  navRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+  },
+  navCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+});

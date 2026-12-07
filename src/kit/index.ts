@@ -3,6 +3,7 @@ export * from './BrandMark';
 export * from './TactileButton';
 export * from './EditorialToggle';
 export * from './EarnedVfxBurst';
+export * from './SkiaChartPrimitives';
 export * from './SculptedAnatomyStage';
 export * from './MuscleDiveSheet';
 export * from './EffortlessLoggerStage';

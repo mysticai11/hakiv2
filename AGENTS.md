@@ -76,7 +76,12 @@ Every change to `src/domain/`, `src/data/`, or `src/state/` MUST comply with `do
 
 ## 6. Locked Editorial Design & Logger Laws (Gate G1)
 
-- **Mandatory Sculpted Anatomical Figure:** Never substitute flat, blocky, or multi-color "traffic light" geometry for the app's sculpted bilateral human figure (`assets/anatomy/{front,back}_{dark,light}.png` tinted to Surgical Crimson + Mineral Sage on Carbon/Stone and mapped inside `14`-region hitboxes from `src/graphics/anatomy/anatomyVectors.ts`). Apply soft vertical fade masks so extremities melt naturally into `#0A0A0A` (Dark) or `#F7F6F2` (Light).
+- **Mandatory Full-Figure Sculpted Anatomy (Zero Feet Clipping):** Always render the complete bilateral human figure (`assets/anatomy/{front,back}_{dark,light}.png` mapped inside `14`-region hitboxes from `src/graphics/anatomy/anatomyVectors.ts`) head-to-toe with both feet cleanly visible above a soft ground contact shadow — NEVER use bottom fade masks that chop or dissolve the figure's feet. Dock `Front | Back` and utility icons in the top header rail away from elbow leader callouts, and keep primary `Start` actions separated by `>= 12 dp` from secondary buttons and bottom tabs.
+- **Uniform Accent Color Grammar:** Enforce strictly consistent meaning for every accent across all screens:
+  - **Surgical Crimson (`#E04F5C` / `#B82937`):** Active selection, active rest/logging timers, primary chart curves, and low-volume/gap alerts ONLY.
+  - **Mineral Sage (`#79B490` / `#2C6243`):** Completed sets, on-target/progressing health states, and achieved milestones/goals ONLY.
+  - **Monochrome Carbon/Paper Ink:** All static headers, baselines, structural containers, and non-active pills.
+- **Layman-First Everyday Copy:** Present all training telemetry in plain human language (`Estimated 1-Rep Max`, `Reps left in tank`, `Up next`, `Weekly Balance`, `Needs +2 sets`, `Weight Lifted`, `Est.`) — avoid raw technical jargon (`e1RM`, `MEV/MAV/MRV`, `RIR`, `EST`) on primary user labels.
 - **Monochrome Alabaster & Surgical Crimson Co-Flagship Standard (Orange Obsidian Rejected):**
   - Preserve `>= 70%` quiet negative space on home/atlas stages with max `1` active elbow focus pointer unless drilling deeper.
   - Dark surfaces use Pure Carbon Charcoal (`#0A0A0A` ground, `#141414` surface, `#1F1F1F` elevated, strictly `R >= B` neutral — zero orange/warm brown or cool olive cast); Light surfaces use Museum Paper (`#F7F6F2` ground, `#FFFFFF` surface, `#EBE9E2` elevated).

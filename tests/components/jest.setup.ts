@@ -298,10 +298,20 @@ jest.mock('react-native-safe-area-context', () => {
   const ReactMod = require('react');
   const { View } = require('react-native');
   /* eslint-enable @typescript-eslint/no-require-imports */
+  const insets = { top: 0, right: 0, bottom: 0, left: 0 };
+  const frame = { x: 0, y: 0, width: 390, height: 844 };
+  const SafeAreaInsetsContext = ReactMod.createContext(insets);
+  const SafeAreaFrameContext = ReactMod.createContext(frame);
   return {
     SafeAreaProvider: ({ children }: { children?: React.ReactNode }) =>
       ReactMod.createElement(View, null, children),
-    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+    SafeAreaInsetsContext,
+    SafeAreaFrameContext,
+    SafeAreaView: ({ children, ...rest }: Record<string, unknown>) =>
+      ReactMod.createElement(View, rest, children),
+    useSafeAreaInsets: () => insets,
+    useSafeAreaFrame: () => frame,
+    initialWindowMetrics: { insets, frame },
   };
 });
 
@@ -321,6 +331,11 @@ jest.mock('react-native-svg', () => {
     Path: stub('Path'),
     Circle: stub('Circle'),
     Rect: stub('Rect'),
+    Ellipse: stub('Ellipse'),
+    Line: stub('Line'),
+    Polygon: stub('Polygon'),
+    G: stub('G'),
+    Text: stub('SvgText'),
     Defs: stub('Defs'),
     LinearGradient: stub('LinearGradient'),
     Stop: stub('Stop'),
