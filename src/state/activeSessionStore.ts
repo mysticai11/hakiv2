@@ -1,22 +1,31 @@
 /**
- * Scoped Zustand Vault & Active Session Store
+ * Scoped Zustand Vault & Active Session Store (Sprint 1 & 2 Hardened)
  *
- * Architectural Guarantees:
- * - Immediate write-through SQLite WAL persistence via `VaultRepository` on EVERY mutation
- *   (set log, edit, delete, warmup ramp, swap, superset, pause/resume, finish, discard).
- * - Logging any set while paused automatically resumes the session (`resumeActiveSession`).
- * - Stores ONLY persisted timestamps (`startedAtMs`, `pausedAtMs`, `accumulatedPausedMs`, `restEndsAtMs`)
- *   — zero screen-level `setInterval` ticks!
+ * Guarantees:
+ * - Immediate SQLite WAL persistence on structural mutations (`logSet`, `toggleSetCompleted`,
+ *   `insertWarmupRamp`, `swapExercise`, `moveExercise`, `pauseSession`, `finishWorkout`).
+ * - Latest-state-wins ~200 ms coalesced write queue (`1.3b`) for rapid value steppers (`updateSetValues`),
+ *   force-flushed on app backgrounding, finish, and discard, serialized over a single write chain.
+ * - Atomic `finishWorkout` (`finalizeWorkoutTransaction`) + derived PR recomputation on edit/delete (`1.5`).
+ * - Equipment-compatible swap preservation (`2.6`), ID-anchored set undo (`2.6`), and live reorder (`2.5`).
  */
 
 import { create } from 'zustand';
 import type { VaultRepository } from '../data/vaultRepository';
+import {
+  loadModes,
+  resolveBodyweightKgAt,
+  tapeReview,
+  type LoadMode,
+  type SetContextTag,
+} from '../domain';
 import { getExerciseById } from '../domain/exercises/catalog';
 import type { VolumeLandmarkPreset } from '../domain/fatigue';
 import {
   DEFAULT_BAR_WEIGHT_KG,
   STANDARD_METRIC_PLATES_KG,
 } from '../domain/plates';
+import { getLocalDateKey } from '../domain/program';
 import {
   acknowledgeRestTimer,
   adjustRestTimer,
@@ -27,6 +36,7 @@ import {
 } from '../domain/timers';
 import type {
   ActiveSession,
+  EquipmentType,
   ExerciseDefinition,
   MeasurementEntry,
   ProfileGoal,
@@ -46,17 +56,37 @@ import {
   createActiveSessionFromProgramDay,
   createEmptyActiveSession,
   finalizeActiveSessionToWorkout,
+  getPreviousExerciseSets,
+  recomputePRsForWorkouts,
   renumberSets,
 } from '../domain/workout';
 import { restTimerService } from '../native/restTimerService';
 import { vaultBackupService } from '../native/vaultBackupService';
 import { usePreferencesStore } from './preferencesStore';
+import { bindReadinessPersistence, useReadinessStore, type ReadinessMode } from './readinessStore';
+import { useV3EnginesStore } from './v3EnginesStore';
 
 export interface DeletedSetUndoSnapshot {
   readonly exerciseIndex: number;
-  readonly setIndex: number;
+  readonly exerciseId: string;
+  readonly anchorAfterSetId: string | null;
+  readonly fallbackIndex: number;
   readonly setRow: WorkoutSet;
   readonly exerciseName: string;
+}
+
+export interface LastLoggedSetCursor {
+  readonly exerciseIndex: number;
+  readonly setIndex: number;
+  readonly setId: string;
+  readonly exerciseName: string;
+  readonly prevIsCompleted: boolean;
+  readonly prevCompletedAtMs: number | null;
+  readonly prevWeightKg: number | null;
+  readonly prevReps: number;
+  readonly prevRir: number | null;
+  readonly prevEffortSelected: boolean;
+  readonly prevSetType: SetType;
 }
 
 export interface CompletedWorkoutSummary {
@@ -77,18 +107,37 @@ export interface ActiveSessionStoreState {
   readonly activeSession: ActiveSession | null;
   readonly restTimer: RestTimerState;
   readonly lastDeletedSet: DeletedSetUndoSnapshot | null;
+  readonly lastLoggedSetCursor: LastLoggedSetCursor | null;
   readonly lastDeletedWeight: WeightEntry | null;
   readonly lastDeletedMeasurement: MeasurementEntry | null;
   readonly lastCompletedSummary: CompletedWorkoutSummary | null;
   readonly exerciseStickyNotes: Readonly<Record<string, string>>;
+  readonly focusedExerciseIndex: number;
+  readonly focusedSetIndex: number;
 
+  setActiveFocusCursor: (exerciseIndex: number, setIndex: number) => void;
   bindRepository: (repo: VaultRepository) => void;
   getRepository: () => VaultRepository | null;
   hydrate: () => Promise<void>;
+  flushPendingSessionWrites: () => Promise<void>;
 
-  startProgramDaySession: (day: ProgramDay, dateKey: string, nowMs?: number, isExtra?: boolean) => Promise<ActiveSession>;
+  startProgramDaySession: (
+    day: ProgramDay,
+    dateKey: string,
+    nowMs?: number,
+    isExtra?: boolean
+  ) => Promise<ActiveSession>;
+  swapActiveSessionToProgramDay: (
+    day: ProgramDay,
+    dateKey: string,
+    nowMs?: number
+  ) => Promise<ActiveSession>;
   startEmptySession: (name: string, dateKey: string, nowMs?: number) => Promise<ActiveSession>;
-  repeatWorkoutSession: (source: WorkoutRecord, dateKey: string, nowMs?: number) => Promise<ActiveSession>;
+  repeatWorkoutSession: (
+    source: WorkoutRecord,
+    dateKey: string,
+    nowMs?: number
+  ) => Promise<ActiveSession>;
 
   logSet: (params: {
     readonly exerciseIndex: number;
@@ -96,6 +145,7 @@ export interface ActiveSessionStoreState {
     readonly weightKg: number | null;
     readonly reps: number;
     readonly rir?: number | null;
+    readonly setType?: SetType;
     readonly nowMs?: number;
     readonly autoStartRest?: boolean;
   }) => Promise<void>;
@@ -112,21 +162,27 @@ export interface ActiveSessionStoreState {
   updateSetValues: (
     exerciseIndex: number,
     setIndex: number,
-    values: { readonly weightKg?: number | null; readonly reps?: number; readonly rir?: number | null }
+    patch: { readonly weightKg?: number | null; readonly reps?: number; readonly rir?: number | null }
   ) => Promise<void>;
+
   toggleSetCompleted: (exerciseIndex: number, setIndex: number, nowMs?: number) => Promise<void>;
   updateSetType: (exerciseIndex: number, setIndex: number, setType: SetType) => Promise<void>;
+  updateSetLoadMode: (exerciseIndex: number, setIndex: number, loadMode: LoadMode | null) => Promise<void>;
+  toggleSetContextTag: (exerciseIndex: number, setIndex: number, tag: SetContextTag) => Promise<void>;
   duplicateSet: (exerciseIndex: number, setIndex: number) => Promise<void>;
   deleteSet: (exerciseIndex: number, setIndex: number) => Promise<void>;
   undoDeleteSet: () => Promise<void>;
+  unlogLastCompletedSet: () => Promise<void>;
   clearUndoBanner: () => void;
 
   addSetToExercise: (exerciseIndex: number) => Promise<void>;
   insertWarmupRamp: (exerciseIndex: number, workingWeightKg: number) => Promise<void>;
   logAllExerciseSets: (exerciseIndex: number, nowMs?: number) => Promise<LogAllExerciseSetsResult>;
   swapExercise: (exerciseIndex: number, newExerciseId: string) => Promise<void>;
+  moveExercise: (fromIndex: number, toIndex: number) => Promise<void>;
   togglePairSuperset: (exerciseIndex: number) => Promise<void>;
   addExerciseToSession: (exerciseId: string) => Promise<void>;
+  removeExercise: (exerciseIndex: number) => Promise<void>;
 
   pauseSession: (nowMs?: number) => Promise<void>;
   resumeSession: (nowMs?: number) => Promise<void>;
@@ -143,21 +199,45 @@ export interface ActiveSessionStoreState {
   discardWorkout: () => Promise<void>;
   clearCompletedSummary: () => void;
 
-  // Stage 5 & Stage 6 Vault Mutations
   updateWorkoutRecord: (workout: WorkoutRecord) => Promise<void>;
   deleteWorkoutRecord: (workoutId: string) => Promise<void>;
-  logWeightEntry: (params: { readonly weightKg: number; readonly dateKey: string; readonly note?: string }) => Promise<WeightEntry | null>;
+  logWeightEntry: (params: {
+    readonly weightKg: number;
+    readonly dateKey: string;
+    readonly note?: string;
+  }) => Promise<WeightEntry | null>;
   deleteWeightEntry: (entryId: string) => Promise<void>;
   undoDeleteWeight: () => Promise<void>;
-  logMeasurementEntry: (entry: Omit<MeasurementEntry, 'id' | 'createdAt'>) => Promise<MeasurementEntry | null>;
+  logMeasurementEntry: (
+    entry: Omit<MeasurementEntry, 'id' | 'createdAt'>
+  ) => Promise<MeasurementEntry | null>;
   deleteMeasurementEntry: (entryId: string) => Promise<void>;
   undoDeleteMeasurement: () => Promise<void>;
-  updateProfile: (patch: Partial<Pick<UserProfile, 'name' | 'tagline' | 'unit' | 'defaultRestSeconds' | 'autoStartRest' | 'hapticsEnabled' | 'soundEnabled' | 'weightIncrementKg' | 'weightIncrementLb' | 'hasCompletedSetup' | 'lastBackupAt' | 'weightGoal'>>) => Promise<void>;
+  updateProfile: (
+    patch: Partial<
+      Pick<
+        UserProfile,
+        | 'name'
+        | 'tagline'
+        | 'unit'
+        | 'defaultRestSeconds'
+        | 'autoStartRest'
+        | 'hapticsEnabled'
+        | 'soundEnabled'
+        | 'weightIncrementKg'
+        | 'weightIncrementLb'
+        | 'hasCompletedSetup'
+        | 'lastBackupAt'
+        | 'weightGoal'
+      >
+    >
+  ) => Promise<void>;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
   setBarWeightKg: (kg: number) => Promise<void>;
   setAvailablePlatesKg: (plates: readonly number[]) => Promise<void>;
   setVolumeLandmarkPreset: (preset: VolumeLandmarkPreset) => Promise<void>;
   setAutoAdvanceExercise: (enabled: boolean) => Promise<void>;
+  setTrainingInsightsEnabled: (enabled: boolean) => Promise<void>;
   setProfileDisplayName: (name: string) => Promise<void>;
   setProfileAvatarUri: (uri: string | null) => Promise<void>;
   setProfileGoal: (goal: ProfileGoal) => Promise<void>;
@@ -165,13 +245,89 @@ export interface ActiveSessionStoreState {
   saveExerciseStickyNote: (exerciseId: string, note: string) => Promise<void>;
   updateProgram: (program: TrainingProgram) => Promise<void>;
   addCustomExercise: (def: ExerciseDefinition) => Promise<void>;
+  commitImportedWorkouts: (params: {
+    readonly workouts: readonly WorkoutRecord[];
+    readonly newCustomExercises?: readonly ExerciseDefinition[];
+  }) => Promise<WorkoutRecord[]>;
 }
 
+const SESSION_COALESCE_DEBOUNCE_MS = 200;
+
 let boundRepo: VaultRepository | null = null;
+let sessionWriteChain: Promise<void> = Promise.resolve();
+let profileMutationChain: Promise<void> = Promise.resolve();
+let pendingCoalescedSession: { session: ActiveSession; nowMs: number } | null = null;
+let pendingCoalescedTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingFlushWaiters: Array<() => void> = [];
+
+function enqueueSessionWrite(fn: () => Promise<void>): Promise<void> {
+  const next = sessionWriteChain.then(fn, fn);
+  sessionWriteChain = next.catch(() => undefined);
+  return next;
+}
+
+function enqueueProfileMutation<T>(fn: () => Promise<T>): Promise<T> {
+  const next = profileMutationChain.then(fn, fn);
+  profileMutationChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+function clearPendingDebounceTimer(): void {
+  if (pendingCoalescedTimer !== null) {
+    clearTimeout(pendingCoalescedTimer);
+    pendingCoalescedTimer = null;
+  }
+}
+
+function resolveFlushWaiters(): void {
+  if (pendingFlushWaiters.length === 0) return;
+  const waiters = pendingFlushWaiters;
+  pendingFlushWaiters = [];
+  for (const resolve of waiters) resolve();
+}
+
+async function flushPendingSessionWriteQueue(): Promise<void> {
+  clearPendingDebounceTimer();
+  const payload = pendingCoalescedSession;
+  pendingCoalescedSession = null;
+  if (payload && boundRepo) {
+    const repo = boundRepo;
+    await enqueueSessionWrite(async () => {
+      await repo.saveActiveSession(payload.session, payload.nowMs);
+    });
+  } else {
+    await sessionWriteChain;
+  }
+  resolveFlushWaiters();
+}
+
+function scheduleCoalescedSessionWrite(session: ActiveSession, nowMs: number): Promise<void> {
+  pendingCoalescedSession = { session, nowMs };
+  clearPendingDebounceTimer();
+  return new Promise<void>((resolve) => {
+    pendingFlushWaiters.push(resolve);
+    pendingCoalescedTimer = setTimeout(() => {
+      pendingCoalescedTimer = null;
+      void flushPendingSessionWriteQueue();
+    }, SESSION_COALESCE_DEBOUNCE_MS);
+  });
+}
 
 async function persistSessionWriteThrough(session: ActiveSession, nowMs: number): Promise<void> {
-  if (!boundRepo) return;
-  await boundRepo.saveActiveSession(session, nowMs);
+  clearPendingDebounceTimer();
+  pendingCoalescedSession = null;
+  if (!boundRepo) {
+    resolveFlushWaiters();
+    return;
+  }
+  const repo = boundRepo;
+  await enqueueSessionWrite(async () => {
+    await repo.saveActiveSession(session, nowMs);
+  });
+  resolveFlushWaiters();
 }
 
 async function persistRestWriteThrough(state: RestTimerState, nowMs: number): Promise<void> {
@@ -183,6 +339,41 @@ function makeUid(prefix: string, nowMs: number): string {
   return `${prefix}_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function equipmentCompatibilityGroup(
+  equipment?: EquipmentType,
+  isBodyweight?: boolean
+): 'free_bar' | 'dumbbell' | 'cable_machine' | 'bodyweight' {
+  if (isBodyweight || equipment === 'bodyweight') return 'bodyweight';
+  if (equipment === 'barbell') return 'free_bar';
+  if (equipment === 'dumbbell') return 'dumbbell';
+  return 'cable_machine';
+}
+
+function parseFirstRepMin(targetReps?: string): number {
+  const match = /^(\d+)/.exec((targetReps ?? '').trim());
+  const val = match ? Number(match[1]) : 8;
+  return Number.isFinite(val) && val > 0 ? val : 8;
+}
+
+function cleanupOrphanedSupersetGroups(exercises: WorkoutExercise[]): WorkoutExercise[] {
+  const counts = new Map<string, number>();
+  for (const ex of exercises) {
+    if (ex.supersetGroupId) {
+      counts.set(ex.supersetGroupId, (counts.get(ex.supersetGroupId) ?? 0) + 1);
+    }
+  }
+  return exercises.map((ex, idx) => {
+    if (!ex.supersetGroupId) return ex;
+    const count = counts.get(ex.supersetGroupId) ?? 0;
+    const prevSame = exercises[idx - 1]?.supersetGroupId === ex.supersetGroupId;
+    const nextSame = exercises[idx + 1]?.supersetGroupId === ex.supersetGroupId;
+    if (count < 2 || (!prevSame && !nextSame)) {
+      return { ...ex, supersetGroupId: null };
+    }
+    return ex;
+  });
+}
+
 export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) => ({
   status: 'loading',
   errorMessage: null,
@@ -190,16 +381,35 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
   activeSession: null,
   restTimer: createIdleRestTimerState(),
   lastDeletedSet: null,
+  lastLoggedSetCursor: null,
   lastDeletedWeight: null,
   lastDeletedMeasurement: null,
   lastCompletedSummary: null,
   exerciseStickyNotes: {},
+  focusedExerciseIndex: 0,
+  focusedSetIndex: 0,
+
+  setActiveFocusCursor: (exerciseIndex, setIndex) =>
+    set({
+      focusedExerciseIndex: Math.max(0, exerciseIndex),
+      focusedSetIndex: Math.max(0, setIndex),
+    }),
 
   bindRepository: (repo) => {
+    clearPendingDebounceTimer();
+    pendingCoalescedSession = null;
+    resolveFlushWaiters();
     boundRepo = repo;
+    bindReadinessPersistence(async (mode) => {
+      if (boundRepo) {
+        await boundRepo.setSetting<ReadinessMode>('readiness_mode', mode);
+      }
+    });
   },
 
   getRepository: () => boundRepo,
+
+  flushPendingSessionWrites: () => flushPendingSessionWriteQueue(),
 
   hydrate: async () => {
     if (!boundRepo) {
@@ -220,10 +430,12 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         volumeLandmarkPreset,
         exerciseStickyNotes,
         autoAdvanceExercise,
+        trainingInsightsEnabled,
         profileDisplayName,
         profileAvatarUri,
         profileGoal,
-        onboardingCompleted,
+        onboardingCompletedSetting,
+        readinessMode,
       ] = await Promise.all([
         boundRepo.getSetting<'dark' | 'light'>('theme', 'dark'),
         boundRepo.getSetting<number>('bar_weight_kg', DEFAULT_BAR_WEIGHT_KG),
@@ -231,6 +443,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         boundRepo.getSetting<VolumeLandmarkPreset>('volume_landmark_preset', 'intermediate'),
         boundRepo.getSetting<Record<string, string>>('exercise_sticky_notes', {}),
         boundRepo.getSetting<boolean>('auto_advance_exercise', true),
+        boundRepo.getSetting<boolean>('training_insights_enabled', true),
         boundRepo.getSetting<string>(
           'profile_display_name',
           profile.name && profile.name !== 'Lifter' ? profile.name : 'Athlete'
@@ -238,7 +451,14 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         boundRepo.getSetting<string | null>('profile_avatar_uri', null),
         boundRepo.getSetting<ProfileGoal>('profile_goal', 'Strength'),
         boundRepo.getSetting<boolean>('onboarding_completed', false),
+        boundRepo.getSetting<ReadinessMode>('readiness_mode', 'steady'),
       ]);
+
+      const resolvedOnboardingCompleted =
+        onboardingCompletedSetting || Boolean(profile.hasCompletedSetup);
+
+      useReadinessStore.getState().hydrateMode(readinessMode);
+      await useV3EnginesStore.getState().hydrateFromRepository(boundRepo, getLocalDateKey(Date.now()));
 
       usePreferencesStore.getState().hydrateFromProfile({
         theme,
@@ -248,6 +468,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         defaultRestSeconds: profile.defaultRestSeconds,
         autoStartRest: profile.autoStartRest,
         autoAdvanceExercise,
+        trainingInsightsEnabled,
         hapticsEnabled: profile.hapticsEnabled,
         soundEnabled: profile.soundEnabled,
         barWeightKg,
@@ -256,8 +477,19 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         profileDisplayName,
         profileAvatarUri,
         profileGoal,
-        onboardingCompleted,
+        onboardingCompleted: resolvedOnboardingCompleted,
       });
+
+      let initialExIdx = 0;
+      let initialSetIdx = 0;
+      if (activeSession) {
+        const foundEx = activeSession.exercises.findIndex((ex) => ex.sets.some((s) => !s.isCompleted));
+        if (foundEx >= 0) {
+          initialExIdx = foundEx;
+          const foundSet = activeSession.exercises[foundEx]?.sets.findIndex((s) => !s.isCompleted) ?? 0;
+          initialSetIdx = Math.max(0, foundSet);
+        }
+      }
 
       set({
         status: 'ready',
@@ -265,7 +497,10 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         profile,
         activeSession,
         restTimer,
-        exerciseStickyNotes: exerciseStickyNotes && typeof exerciseStickyNotes === 'object' ? exerciseStickyNotes : {},
+        focusedExerciseIndex: initialExIdx,
+        focusedSetIndex: initialSetIdx,
+        exerciseStickyNotes:
+          exerciseStickyNotes && typeof exerciseStickyNotes === 'object' ? exerciseStickyNotes : {},
       });
     } catch (err) {
       set({
@@ -288,9 +523,23 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       customExercises: profile?.customExercises ?? [],
       isExtra,
     });
-    set({ activeSession: session, lastDeletedSet: null, lastCompletedSummary: null });
+    set({
+      activeSession: session,
+      focusedExerciseIndex: 0,
+      focusedSetIndex: 0,
+      lastDeletedSet: null,
+      lastCompletedSummary: null,
+    });
     await persistSessionWriteThrough(session, nowMs);
     return session;
+  },
+
+  swapActiveSessionToProgramDay: async (day, dateKey, nowMs = Date.now()) => {
+    const idle = createIdleRestTimerState();
+    set({ restTimer: idle });
+    await persistRestWriteThrough(idle, nowMs);
+    await restTimerService.stop();
+    return get().startProgramDaySession(day, dateKey, nowMs, false);
   },
 
   startEmptySession: async (name, dateKey, nowMs = Date.now()) => {
@@ -302,7 +551,13 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       nowMs,
       name,
     });
-    set({ activeSession: session, lastDeletedSet: null, lastCompletedSummary: null });
+    set({
+      activeSession: session,
+      focusedExerciseIndex: 0,
+      focusedSetIndex: 0,
+      lastDeletedSet: null,
+      lastCompletedSummary: null,
+    });
     await persistSessionWriteThrough(session, nowMs);
     return session;
   },
@@ -338,7 +593,14 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       accumulatedPausedMs: 0,
       exercises,
     };
-    set({ activeSession: session, lastDeletedSet: null, lastCompletedSummary: null });
+    set({
+      activeSession: session,
+      focusedExerciseIndex: 0,
+      focusedSetIndex: 0,
+      lastDeletedSet: null,
+      lastLoggedSetCursor: null,
+      lastCompletedSummary: null,
+    });
     await persistSessionWriteThrough(session, nowMs);
     return session;
   },
@@ -348,45 +610,80 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     setIndex,
     weightKg,
     reps,
-    rir = null,
+    rir,
+    setType,
     nowMs = Date.now(),
-    autoStartRest,
+    autoStartRest = true,
   }) => {
     const current = get().activeSession;
     if (!current) return;
-    const ex = current.exercises[exerciseIndex];
-    if (!ex || !ex.sets[setIndex]) return;
+    const targetEx = current.exercises[exerciseIndex];
+    const targetSet = targetEx?.sets[setIndex];
+    if (!targetEx || !targetSet) return;
 
-    // Auto-resume if session was paused when the lifter logs a set!
     const baseSession = current.isPaused ? resumeActiveSession(current, nowMs) : current;
+    const profile = get().profile;
+    const bwSnapshot =
+      targetSet.bodyweightKgSnapshot ??
+      resolveBodyweightKgAt(profile?.weights, baseSession.dateKey) ??
+      null;
+    const defaultLoadMode = loadModes.resolveSetLoadMode(
+      { loadMode: undefined },
+      targetEx,
+      profile?.customExercises ?? []
+    );
+    const resolvedMode = targetSet.loadMode ?? loadModes.inferModeFromEntry(defaultLoadMode, weightKg);
+    const explicitLoadMode = resolvedMode !== defaultLoadMode ? resolvedMode : targetSet.loadMode ?? null;
 
-    const updatedExercises = baseSession.exercises.map((item, eIdx) => {
-      if (eIdx !== exerciseIndex) return item;
-      const updatedSets = item.sets.map((s, sIdx) => {
-        if (sIdx !== setIndex) return s;
-        return {
-          ...s,
-          weightKg,
-          reps,
-          rir: rir !== undefined ? rir : s.rir ?? null,
-          effortSelected: rir !== null && rir !== undefined ? true : s.effortSelected,
-          isCompleted: true,
-          completedAtMs: nowMs,
-        };
-      });
-      return { ...item, sets: updatedSets };
+    const updatedExercises = baseSession.exercises.map((ex, eIdx) => {
+      if (eIdx !== exerciseIndex) return ex;
+      return {
+        ...ex,
+        sets: ex.sets.map((s, sIdx) => {
+          if (sIdx !== setIndex) return s;
+          const nextRir = rir !== undefined ? rir : s.rir ?? null;
+          return {
+            ...s,
+            weightKg,
+            reps,
+            rir: nextRir,
+            effortSelected: nextRir !== null,
+            setType: setType ?? s.setType,
+            isCompleted: true,
+            completedAtMs: nowMs,
+            ...(bwSnapshot !== null ? { bodyweightKgSnapshot: bwSnapshot } : {}),
+            ...(explicitLoadMode !== null ? { loadMode: explicitLoadMode } : {}),
+          };
+        }),
+      };
     });
 
+    const cursorSnapshot: LastLoggedSetCursor = {
+      exerciseIndex,
+      setIndex,
+      setId: targetSet.id,
+      exerciseName: targetEx.name,
+      prevIsCompleted: targetSet.isCompleted,
+      prevCompletedAtMs: targetSet.completedAtMs ?? null,
+      prevWeightKg: targetSet.weightKg ?? null,
+      prevReps: targetSet.reps,
+      prevRir: targetSet.rir ?? null,
+      prevEffortSelected: Boolean(targetSet.effortSelected),
+      prevSetType: targetSet.setType,
+    };
+
     const nextSession: ActiveSession = { ...baseSession, exercises: updatedExercises };
-    set({ activeSession: nextSession, lastDeletedSet: null });
+    set({ activeSession: nextSession, lastDeletedSet: null, lastLoggedSetCursor: cursorSnapshot });
     await persistSessionWriteThrough(nextSession, nowMs);
 
     const prefs = usePreferencesStore.getState();
-    const shouldStartRest = autoStartRest ?? prefs.autoStartRest;
-    const loggedSet = ex.sets[setIndex]!;
-    if (shouldStartRest && loggedSet.setType !== 'warmup') {
-      const restSec = ex.restSeconds ?? prefs.defaultRestSeconds;
-      await get().startRest(restSec, ex.name, nowMs);
+    const resolvedType = setType ?? targetSet.setType;
+    if (autoStartRest && prefs.autoStartRest && resolvedType !== 'warmup') {
+      await get().startRest(
+        targetEx.restSeconds ?? prefs.defaultRestSeconds,
+        targetEx.name,
+        nowMs
+      );
     }
   },
 
@@ -419,30 +716,34 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     await persistSessionWriteThrough(nextSession, nowMs);
   },
 
-  updateSetValues: async (exerciseIndex, setIndex, values) => {
+  updateSetValues: async (exerciseIndex, setIndex, patch) => {
     const current = get().activeSession;
-    const target = current?.exercises[exerciseIndex]?.sets[setIndex];
-    if (!current || !target) return;
+    if (!current) return;
+    const ex = current.exercises[exerciseIndex];
+    const targetSet = ex?.sets[setIndex];
+    if (!ex || !targetSet) return;
     const nowMs = Date.now();
-    const updatedExercises = current.exercises.map((exercise, eIdx) => {
-      if (eIdx !== exerciseIndex) return exercise;
+    const updatedExercises = current.exercises.map((item, eIdx) => {
+      if (eIdx !== exerciseIndex) return item;
       return {
-        ...exercise,
-        sets: exercise.sets.map((set, sIdx) =>
+        ...item,
+        sets: item.sets.map((s, sIdx) =>
           sIdx === setIndex
             ? {
-                ...set,
-                ...(values.weightKg !== undefined ? { weightKg: values.weightKg } : {}),
-                ...(values.reps !== undefined ? { reps: values.reps } : {}),
-                ...(values.rir !== undefined ? { rir: values.rir } : {}),
+                ...s,
+                ...(patch.weightKg !== undefined ? { weightKg: patch.weightKg } : {}),
+                ...(patch.reps !== undefined ? { reps: patch.reps } : {}),
+                ...(patch.rir !== undefined
+                  ? { rir: patch.rir, effortSelected: patch.rir !== null }
+                  : {}),
               }
-            : set
+            : s
         ),
       };
     });
     const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
     set({ activeSession: nextSession });
-    await persistSessionWriteThrough(nextSession, nowMs);
+    await scheduleCoalescedSessionWrite(nextSession, nowMs);
   },
 
   toggleSetCompleted: async (exerciseIndex, setIndex, nowMs = Date.now()) => {
@@ -453,7 +754,12 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     if (!ex || !target) return;
 
     const nextCompleted = !target.isCompleted;
-    const baseSession = nextCompleted && current.isPaused ? resumeActiveSession(current, nowMs) : current;
+    const baseSession =
+      nextCompleted && current.isPaused ? resumeActiveSession(current, nowMs) : current;
+    const profile = get().profile;
+    const bwSnapshot = nextCompleted
+      ? target.bodyweightKgSnapshot ?? resolveBodyweightKgAt(profile?.weights, baseSession.dateKey) ?? null
+      : target.bodyweightKgSnapshot;
 
     const updatedExercises = baseSession.exercises.map((item, eIdx) => {
       if (eIdx !== exerciseIndex) return item;
@@ -461,7 +767,12 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         ...item,
         sets: item.sets.map((s, sIdx) =>
           sIdx === setIndex
-            ? { ...s, isCompleted: nextCompleted, completedAtMs: nextCompleted ? nowMs : null }
+            ? {
+                ...s,
+                isCompleted: nextCompleted,
+                completedAtMs: nextCompleted ? nowMs : null,
+                ...(nextCompleted && bwSnapshot !== null ? { bodyweightKgSnapshot: bwSnapshot } : {}),
+              }
             : s
         ),
       };
@@ -471,8 +782,16 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     set({ activeSession: nextSession });
     await persistSessionWriteThrough(nextSession, nowMs);
 
-    if (nextCompleted && target.setType !== 'warmup' && usePreferencesStore.getState().autoStartRest) {
-      await get().startRest(ex.restSeconds ?? usePreferencesStore.getState().defaultRestSeconds, ex.name, nowMs);
+    if (
+      nextCompleted &&
+      target.setType !== 'warmup' &&
+      usePreferencesStore.getState().autoStartRest
+    ) {
+      await get().startRest(
+        ex.restSeconds ?? usePreferencesStore.getState().defaultRestSeconds,
+        ex.name,
+        nowMs
+      );
     }
   },
 
@@ -485,6 +804,38 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       return {
         ...item,
         sets: item.sets.map((s, sIdx) => (sIdx === setIndex ? { ...s, setType } : s)),
+      };
+    });
+    const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
+    set({ activeSession: nextSession });
+    await persistSessionWriteThrough(nextSession, nowMs);
+  },
+
+  updateSetLoadMode: async (exerciseIndex, setIndex, loadMode) => {
+    const current = get().activeSession;
+    if (!current) return;
+    const nowMs = Date.now();
+    const updatedExercises = current.exercises.map((item, eIdx) => {
+      if (eIdx !== exerciseIndex) return item;
+      return {
+        ...item,
+        sets: item.sets.map((s, sIdx) => (sIdx === setIndex ? { ...s, loadMode } : s)),
+      };
+    });
+    const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
+    set({ activeSession: nextSession });
+    await persistSessionWriteThrough(nextSession, nowMs);
+  },
+
+  toggleSetContextTag: async (exerciseIndex, setIndex, tag) => {
+    const current = get().activeSession;
+    if (!current) return;
+    const nowMs = Date.now();
+    const updatedExercises = current.exercises.map((item, eIdx) => {
+      if (eIdx !== exerciseIndex) return item;
+      return {
+        ...item,
+        sets: item.sets.map((s, sIdx) => (sIdx === setIndex ? tapeReview.toggleSetContextTag(s, tag) : s)),
       };
     });
     const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
@@ -522,6 +873,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     const target = ex?.sets[setIndex];
     if (!ex || !target) return;
     const nowMs = Date.now();
+    const anchorAfterSetId = setIndex > 0 ? ex.sets[setIndex - 1]?.id ?? null : null;
     const remaining = ex.sets.filter((_, idx) => idx !== setIndex);
     const updatedExercises = current.exercises.map((item, eIdx) =>
       eIdx === exerciseIndex ? { ...item, sets: renumberSets(remaining) } : item
@@ -531,7 +883,9 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       activeSession: nextSession,
       lastDeletedSet: {
         exerciseIndex,
-        setIndex,
+        exerciseId: ex.id,
+        anchorAfterSetId,
+        fallbackIndex: setIndex,
         setRow: target,
         exerciseName: ex.name,
       },
@@ -543,24 +897,106 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     const snapshot = get().lastDeletedSet;
     const current = get().activeSession;
     if (!snapshot || !current) return;
-    const ex = current.exercises[snapshot.exerciseIndex];
+    const exIdx = current.exercises.findIndex((item) => item.id === snapshot.exerciseId);
+    const resolvedExIdx = exIdx >= 0 ? exIdx : snapshot.exerciseIndex;
+    const ex = current.exercises[resolvedExIdx];
     if (!ex) return;
+
     const nowMs = Date.now();
-    const insertAt = Math.min(snapshot.setIndex, ex.sets.length);
+    let insertAt: number;
+    if (snapshot.anchorAfterSetId === null) {
+      // Restore after any leading sets inserted before original anchor? If leading warmup sets exist
+      // and the deleted set was a working set, preserve original boundary before first existing working set
+      if (snapshot.setRow.setType !== 'warmup') {
+        const firstWorkingIdx = ex.sets.findIndex((s) => s.setType !== 'warmup');
+        insertAt = firstWorkingIdx >= 0 ? firstWorkingIdx : ex.sets.length;
+      } else {
+        insertAt = 0;
+      }
+    } else {
+      const anchorIdx = ex.sets.findIndex((s) => s.id === snapshot.anchorAfterSetId);
+      insertAt =
+        anchorIdx >= 0 ? anchorIdx + 1 : Math.min(snapshot.fallbackIndex, ex.sets.length);
+    }
+
     const restored = [
       ...ex.sets.slice(0, insertAt),
       snapshot.setRow,
       ...ex.sets.slice(insertAt),
     ];
     const updatedExercises = current.exercises.map((item, eIdx) =>
-      eIdx === snapshot.exerciseIndex ? { ...item, sets: renumberSets(restored) } : item
+      eIdx === resolvedExIdx ? { ...item, sets: renumberSets(restored) } : item
     );
     const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
     set({ activeSession: nextSession, lastDeletedSet: null });
     await persistSessionWriteThrough(nextSession, nowMs);
   },
 
-  clearUndoBanner: () => set({ lastDeletedSet: null }),
+  clearUndoBanner: () => set({ lastDeletedSet: null, lastLoggedSetCursor: null }),
+
+  unlogLastCompletedSet: async () => {
+    const current = get().activeSession;
+    const cursor = get().lastLoggedSetCursor;
+    if (!current || !cursor) return;
+    let resolvedExIdx = current.exercises.findIndex((ex) =>
+      ex.sets.some((s) => s.id === cursor.setId)
+    );
+    if (resolvedExIdx < 0 && cursor.exerciseIndex >= 0 && cursor.exerciseIndex < current.exercises.length) {
+      resolvedExIdx = cursor.exerciseIndex;
+    }
+    if (resolvedExIdx < 0) {
+      set({ lastLoggedSetCursor: null });
+      return;
+    }
+    const ex = current.exercises[resolvedExIdx];
+    if (!ex) {
+      set({ lastLoggedSetCursor: null });
+      return;
+    }
+    const resolvedSetIdx = ex.sets.findIndex((s) => s.id === cursor.setId);
+    const targetSetIdx =
+      resolvedSetIdx >= 0
+        ? resolvedSetIdx
+        : cursor.setIndex >= 0 && cursor.setIndex < ex.sets.length
+          ? cursor.setIndex
+          : -1;
+    if (targetSetIdx < 0) {
+      set({ lastLoggedSetCursor: null });
+      return;
+    }
+    const nowMs = Date.now();
+    const updatedExercises = current.exercises.map((item, eIdx) => {
+      if (eIdx !== resolvedExIdx) return item;
+      return {
+        ...item,
+        sets: item.sets.map((s, sIdx) =>
+          sIdx === targetSetIdx
+            ? {
+                ...s,
+                weightKg: cursor.prevWeightKg,
+                reps: cursor.prevReps,
+                rir: cursor.prevRir,
+                effortSelected: cursor.prevEffortSelected,
+                setType: cursor.prevSetType,
+                isCompleted: cursor.prevIsCompleted,
+                completedAtMs: cursor.prevCompletedAtMs,
+              }
+            : s
+        ),
+      };
+    });
+    const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
+    set({
+      activeSession: nextSession,
+      lastLoggedSetCursor: null,
+      focusedExerciseIndex: resolvedExIdx,
+      focusedSetIndex: targetSetIdx,
+    });
+    await persistSessionWriteThrough(nextSession, nowMs);
+    if (get().restTimer.endsAtMs !== null) {
+      await get().dismissRest();
+    }
+  },
 
   addSetToExercise: async (exerciseIndex) => {
     const current = get().activeSession;
@@ -573,9 +1009,9 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       id: makeUid('set', nowMs),
       setNumber: ex.sets.length + 1,
       weightKg: prev?.weightKg ?? null,
-      reps: prev?.reps ?? 10,
+      reps: prev?.reps ?? parseFirstRepMin(ex.targetReps),
       plannedWeightKg: prev?.weightKg ?? null,
-      plannedReps: prev?.reps ?? 10,
+      plannedReps: prev?.reps ?? parseFirstRepMin(ex.targetReps),
       setType: 'working',
       isCompleted: false,
       rir: null,
@@ -649,7 +1085,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       eIdx === exerciseIndex ? { ...item, sets: nextSets } : item
     );
     const nextSession: ActiveSession = { ...baseSession, exercises: updatedExercises };
-    set({ activeSession: nextSession, lastDeletedSet: null });
+    set({ activeSession: nextSession, lastDeletedSet: null, lastLoggedSetCursor: null });
     await persistSessionWriteThrough(nextSession, nowMs);
 
     const prefs = usePreferencesStore.getState();
@@ -677,8 +1113,30 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     const cat = getExerciseById(newExerciseId, profile?.customExercises ?? []);
     if (!cat) return;
     const nowMs = Date.now();
+    const targetRepsFallback = parseFirstRepMin(cat.reps);
+
     const updatedExercises = current.exercises.map((item, eIdx) => {
       if (eIdx !== exerciseIndex) return item;
+      const compatible =
+        equipmentCompatibilityGroup(item.equipment, item.bodyweight) ===
+        equipmentCompatibilityGroup(cat.equipment, cat.bodyweight);
+
+      const nextSets: readonly WorkoutSet[] = compatible
+        ? item.sets
+        : item.sets.map((s, sIdx) => ({
+            ...s,
+            setNumber: sIdx + 1,
+            weightKg: cat.bodyweight ? 0 : null,
+            plannedWeightKg: cat.bodyweight ? 0 : null,
+            reps: targetRepsFallback,
+            plannedReps: targetRepsFallback,
+            isCompleted: false,
+            rir: null,
+            effortSelected: false,
+            isPR: false,
+            completedAtMs: null,
+          }));
+
       return {
         ...item,
         exerciseId: cat.id,
@@ -687,11 +1145,37 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         secondaryMuscle: cat.secondaryMuscle ?? null,
         equipment: cat.equipment,
         bodyweight: Boolean(cat.bodyweight),
+        targetReps: cat.reps,
         restSeconds: cat.rest,
         cue: cat.cue,
+        sets: nextSets,
       };
     });
     const nextSession: ActiveSession = { ...current, exercises: updatedExercises };
+    set({ activeSession: nextSession, lastDeletedSet: null });
+    await persistSessionWriteThrough(nextSession, nowMs);
+  },
+
+  moveExercise: async (fromIndex, toIndex) => {
+    const current = get().activeSession;
+    if (!current) return;
+    if (
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= current.exercises.length ||
+      toIndex >= current.exercises.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+    const nowMs = Date.now();
+    const reordered = [...current.exercises];
+    const [moved] = reordered.splice(fromIndex, 1);
+    if (!moved) return;
+    reordered.splice(toIndex, 0, moved);
+    const cleaned = cleanupOrphanedSupersetGroups(reordered);
+
+    const nextSession: ActiveSession = { ...current, exercises: cleaned };
     set({ activeSession: nextSession });
     await persistSessionWriteThrough(nextSession, nowMs);
   },
@@ -731,25 +1215,34 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     const current = get().activeSession;
     const profile = get().profile;
     if (!current) return;
-    const cat = getExerciseById(exerciseId, profile?.customExercises ?? []);
+    const custom = profile?.customExercises ?? [];
+    const cat = getExerciseById(exerciseId, custom);
     if (!cat) return;
     const nowMs = Date.now();
     const exIdx = current.exercises.length;
     const setCount = Math.max(1, cat.sets || 3);
-    const sets: WorkoutSet[] = Array.from({ length: setCount }, (_, sIdx) => ({
-      id: `${current.id}_e${exIdx}_s${sIdx + 1}_${nowMs}`,
-      setNumber: sIdx + 1,
-      weightKg: null,
-      reps: 10,
-      plannedWeightKg: null,
-      plannedReps: 10,
-      setType: 'working',
-      isCompleted: false,
-      rir: null,
-      effortSelected: false,
-      isPR: false,
-      completedAtMs: null,
-    }));
+    const prevSets = getPreviousExerciseSets(profile?.workouts ?? [], cat.id, custom);
+    const defaultRepMin = parseFirstRepMin(cat.reps);
+
+    const sets: WorkoutSet[] = Array.from({ length: setCount }, (_, sIdx) => {
+      const prev = prevSets[sIdx] ?? prevSets[prevSets.length - 1] ?? null;
+      const prefillReps = prev?.reps && prev.reps > 0 ? prev.reps : defaultRepMin;
+      const prefillWeight = prev?.weightKg ?? (cat.bodyweight ? 0 : null);
+      return {
+        id: `${current.id}_e${exIdx}_s${sIdx + 1}_${nowMs}`,
+        setNumber: sIdx + 1,
+        weightKg: prefillWeight,
+        reps: prefillReps,
+        plannedWeightKg: prefillWeight,
+        plannedReps: prefillReps,
+        setType: 'working',
+        isCompleted: false,
+        rir: null,
+        effortSelected: false,
+        isPR: false,
+        completedAtMs: null,
+      };
+    });
     const newEx: WorkoutExercise = {
       id: `${current.id}_e${exIdx}_${nowMs}`,
       exerciseId: cat.id,
@@ -770,6 +1263,26 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       exercises: [...current.exercises, newEx],
     };
     set({ activeSession: nextSession });
+    await persistSessionWriteThrough(nextSession, nowMs);
+  },
+
+  removeExercise: async (exerciseIndex) => {
+    const current = get().activeSession;
+    if (!current || exerciseIndex < 0 || exerciseIndex >= current.exercises.length) return;
+    const nowMs = Date.now();
+    const filtered = current.exercises.filter((_, idx) => idx !== exerciseIndex);
+    const cleaned = cleanupOrphanedSupersetGroups(filtered);
+    const nextSession: ActiveSession = {
+      ...current,
+      exercises: cleaned,
+    };
+    const nextFocus = Math.max(0, Math.min(get().focusedExerciseIndex, cleaned.length - 1));
+    set({
+      activeSession: nextSession,
+      focusedExerciseIndex: nextFocus,
+      focusedSetIndex: 0,
+      lastDeletedSet: null,
+    });
     await persistSessionWriteThrough(nextSession, nowMs);
   },
 
@@ -818,71 +1331,94 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
   },
 
   finishWorkout: async ({ overrideDurationMinutes, notes, nowMs = Date.now() }) => {
-    const current = get().activeSession;
-    const profile = get().profile;
-    if (!current || !profile) return null;
+    await flushPendingSessionWriteQueue();
+    return enqueueProfileMutation(async () => {
+      const current = get().activeSession;
+      const profile = get().profile;
+      if (!current || !profile) return null;
 
-    const { workout, prCount } = finalizeActiveSessionToWorkout({
-      session: current,
-      nowMs,
-      overrideDurationMinutes,
-      notes,
-      priorWorkouts: profile.workouts,
-      customExercises: profile.customExercises,
-    });
+      const { workout, prCount } = finalizeActiveSessionToWorkout({
+        session: current,
+        nowMs,
+        overrideDurationMinutes,
+        notes,
+        priorWorkouts: profile.workouts,
+        customExercises: profile.customExercises,
+      });
 
-    if (boundRepo) {
-      await boundRepo.saveWorkout(profile.id, workout);
-      await boundRepo.clearActiveSession();
-      await boundRepo.saveRestTimerState(createIdleRestTimerState(), nowMs);
-    }
-    await restTimerService.stop();
+      let nextWorkouts: WorkoutRecord[];
+      if (boundRepo) {
+        nextWorkouts = await boundRepo.finalizeWorkoutTransaction({
+          profileId: profile.id,
+          workout,
+          customExercises: profile.customExercises,
+          nowMs,
+        });
+      } else {
+        nextWorkouts = recomputePRsForWorkouts({
+          workouts: [workout, ...profile.workouts.filter((w) => w.id !== workout.id)],
+          customExercises: profile.customExercises,
+        }).workouts;
+      }
 
-    const updatedProfile: UserProfile = {
-      ...profile,
-      workouts: [workout, ...profile.workouts.filter((w) => w.id !== workout.id)],
-    };
+      await restTimerService.stop();
 
-    const summary: CompletedWorkoutSummary = { workout, prCount };
-    set({
-      profile: updatedProfile,
-      activeSession: null,
-      restTimer: createIdleRestTimerState(),
-      lastDeletedSet: null,
-      lastCompletedSummary: summary,
-    });
+      const savedWorkout = nextWorkouts.find((w) => w.id === workout.id) ?? workout;
+      const latestProfile = get().profile ?? profile;
+      const updatedProfile: UserProfile = {
+        ...latestProfile,
+        workouts: nextWorkouts,
+      };
 
-    // Fire-and-forget encrypted SAF auto-backup if user configured BOTH folder + Keystore passphrase
-    if (boundRepo) {
-      const repoRef = boundRepo;
-      void (async () => {
-        try {
-          const bundle = await repoRef.exportVaultBundle(new Date(nowMs).toISOString());
-          const writeRes = await vaultBackupService.runAutoBackupIfConfigured(
-            JSON.stringify(bundle),
-            nowMs
-          );
-          if (writeRes) {
-            await get().updateProfile({ lastBackupAt: new Date(nowMs).toISOString() });
+      const summary: CompletedWorkoutSummary = { workout: savedWorkout, prCount };
+      set({
+        profile: updatedProfile,
+        activeSession: null,
+        focusedExerciseIndex: 0,
+        focusedSetIndex: 0,
+        restTimer: createIdleRestTimerState(),
+        lastDeletedSet: null,
+        lastCompletedSummary: summary,
+      });
+
+      if (boundRepo) {
+        const repoRef = boundRepo;
+        void (async () => {
+          try {
+            const bundle = await repoRef.exportVaultBundle(new Date(nowMs).toISOString());
+            const writeRes = await vaultBackupService.runAutoBackupIfConfigured(
+              JSON.stringify(bundle),
+              nowMs
+            );
+            if (writeRes.status === 'written') {
+              await get().updateProfile({ lastBackupAt: new Date(nowMs).toISOString() });
+            }
+          } catch {
+            // Never interrupt session completion if SAF backup fails
           }
-        } catch {
-          // Never interrupt session completion if SAF backup fails
-        }
-      })();
-    }
+        })();
+      }
 
-    return summary;
+      return summary;
+    });
   },
 
   discardWorkout: async () => {
+    clearPendingDebounceTimer();
+    pendingCoalescedSession = null;
+    resolveFlushWaiters();
     const nowMs = Date.now();
-    if (boundRepo) {
-      await boundRepo.clearActiveSession();
-      await boundRepo.saveRestTimerState(createIdleRestTimerState(), nowMs);
-    }
+    await enqueueSessionWrite(async () => {
+      if (boundRepo) {
+        await boundRepo.clearActiveSession();
+        await boundRepo.saveRestTimerState(createIdleRestTimerState(), nowMs);
+      }
+    });
     await restTimerService.stop();
     set({
       activeSession: null,
+      focusedExerciseIndex: 0,
+      focusedSetIndex: 0,
       restTimer: createIdleRestTimerState(),
       lastDeletedSet: null,
     });
@@ -890,159 +1426,199 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
 
   clearCompletedSummary: () => set({ lastCompletedSummary: null }),
 
-  updateWorkoutRecord: async (workout) => {
-    const profile = get().profile;
-    if (!profile) return;
-    if (boundRepo) {
-      await boundRepo.saveWorkout(profile.id, workout);
-    }
-    const nextWorkouts = profile.workouts
-      .map((w) => (w.id === workout.id ? workout : w))
-      .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-    set({ profile: { ...profile, workouts: nextWorkouts } });
-  },
+  updateWorkoutRecord: async (workout) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile) return;
 
-  deleteWorkoutRecord: async (workoutId) => {
-    const profile = get().profile;
-    if (!profile) return;
-    if (boundRepo) {
-      await boundRepo.deleteWorkout(workoutId);
-    }
-    set({
-      profile: {
-        ...profile,
-        workouts: profile.workouts.filter((w) => w.id !== workoutId),
-      },
-    });
-  },
+      let nextWorkouts: WorkoutRecord[];
+      if (boundRepo) {
+        nextWorkouts = await boundRepo.saveWorkoutAndRecomputePRs(
+          profile.id,
+          workout,
+          profile.customExercises
+        );
+      } else {
+        const replaced = profile.workouts.map((w) => (w.id === workout.id ? workout : w));
+        nextWorkouts = recomputePRsForWorkouts({
+          workouts: replaced,
+          customExercises: profile.customExercises,
+        }).workouts;
+      }
+      const latestProfile = get().profile ?? profile;
+      set({ profile: { ...latestProfile, workouts: nextWorkouts } });
+    }),
 
-  logWeightEntry: async ({ weightKg, dateKey, note }) => {
-    const profile = get().profile;
-    if (!profile || !Number.isFinite(weightKg) || weightKg <= 0) return null;
-    const nowMs = Date.now();
-    const entry: WeightEntry = {
-      id: makeUid('wt', nowMs),
-      dateKey,
-      weightKg: Math.round(weightKg * 100) / 100,
-      note: note?.trim() || undefined,
-      createdAt: new Date(nowMs).toISOString(),
-    };
-    if (boundRepo) {
-      await boundRepo.saveWeightEntry(profile.id, entry);
-    }
-    const nextWeights = [entry, ...profile.weights].sort((a, b) =>
-      b.dateKey.localeCompare(a.dateKey) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
-    );
-    set({ profile: { ...profile, weights: nextWeights }, lastDeletedWeight: null });
-    return entry;
-  },
+  deleteWorkoutRecord: async (workoutId) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile) return;
 
-  deleteWeightEntry: async (entryId) => {
-    const profile = get().profile;
-    if (!profile) return;
-    const target = profile.weights.find((w) => w.id === entryId) ?? null;
-    if (!target) return;
-    if (boundRepo) {
-      await boundRepo.deleteWeightEntry(entryId);
-    }
-    set({
-      profile: {
-        ...profile,
-        weights: profile.weights.filter((w) => w.id !== entryId),
-      },
-      lastDeletedWeight: target,
-    });
-  },
+      let nextWorkouts: WorkoutRecord[];
+      if (boundRepo) {
+        nextWorkouts = await boundRepo.deleteWorkoutAndRecomputePRs(
+          profile.id,
+          workoutId,
+          profile.customExercises
+        );
+      } else {
+        nextWorkouts = recomputePRsForWorkouts({
+          workouts: profile.workouts.filter((w) => w.id !== workoutId),
+          customExercises: profile.customExercises,
+        }).workouts;
+      }
+      const latestProfile = get().profile ?? profile;
+      set({ profile: { ...latestProfile, workouts: nextWorkouts } });
+    }),
 
-  undoDeleteWeight: async () => {
-    const profile = get().profile;
-    const target = get().lastDeletedWeight;
-    if (!profile || !target) return;
-    if (boundRepo) {
-      await boundRepo.saveWeightEntry(profile.id, target);
-    }
-    const nextWeights = [target, ...profile.weights].sort((a, b) =>
-      b.dateKey.localeCompare(a.dateKey) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
-    );
-    set({ profile: { ...profile, weights: nextWeights }, lastDeletedWeight: null });
-  },
+  logWeightEntry: async ({ weightKg, dateKey, note }) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile || !Number.isFinite(weightKg) || weightKg <= 0) return null;
+      const nowMs = Date.now();
+      const entry: WeightEntry = {
+        id: makeUid('wt', nowMs),
+        dateKey,
+        weightKg: Math.round(weightKg * 100) / 100,
+        note: note?.trim() || undefined,
+        createdAt: new Date(nowMs).toISOString(),
+      };
+      if (boundRepo) {
+        await boundRepo.saveWeightEntry(profile.id, entry);
+      }
+      const latestProfile = get().profile ?? profile;
+      const nextWeights = [entry, ...latestProfile.weights].sort(
+        (a, b) =>
+          b.dateKey.localeCompare(a.dateKey) ||
+          (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+      );
+      set({ profile: { ...latestProfile, weights: nextWeights }, lastDeletedWeight: null });
+      return entry;
+    }),
 
-  logMeasurementEntry: async (entryInput) => {
-    const profile = get().profile;
-    if (!profile) return null;
-    const nowMs = Date.now();
-    const entry: MeasurementEntry = {
-      ...entryInput,
-      id: makeUid('ms', nowMs),
-      createdAt: new Date(nowMs).toISOString(),
-    };
-    if (boundRepo) {
-      await boundRepo.saveMeasurementEntry(profile.id, entry);
-    }
-    const nextMeasurements = [entry, ...profile.measurements].sort((a, b) =>
-      b.dateKey.localeCompare(a.dateKey) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
-    );
-    set({
-      profile: { ...profile, measurements: nextMeasurements },
-      lastDeletedMeasurement: null,
-    });
-    return entry;
-  },
+  deleteWeightEntry: async (entryId) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile) return;
+      const target = profile.weights.find((w) => w.id === entryId) ?? null;
+      if (!target) return;
+      if (boundRepo) {
+        await boundRepo.deleteWeightEntry(entryId);
+      }
+      const latestProfile = get().profile ?? profile;
+      set({
+        profile: {
+          ...latestProfile,
+          weights: latestProfile.weights.filter((w) => w.id !== entryId),
+        },
+        lastDeletedWeight: target,
+      });
+    }),
 
-  deleteMeasurementEntry: async (entryId) => {
-    const profile = get().profile;
-    if (!profile) return;
-    const target = profile.measurements.find((m) => m.id === entryId) ?? null;
-    if (!target) return;
-    if (boundRepo) {
-      await boundRepo.deleteMeasurementEntry(entryId);
-    }
-    set({
-      profile: {
-        ...profile,
-        measurements: profile.measurements.filter((m) => m.id !== entryId),
-      },
-      lastDeletedMeasurement: target,
-    });
-  },
+  undoDeleteWeight: async () =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      const target = get().lastDeletedWeight;
+      if (!profile || !target) return;
+      if (boundRepo) {
+        await boundRepo.saveWeightEntry(profile.id, target);
+      }
+      const latestProfile = get().profile ?? profile;
+      const nextWeights = [target, ...latestProfile.weights].sort(
+        (a, b) =>
+          b.dateKey.localeCompare(a.dateKey) ||
+          (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+      );
+      set({ profile: { ...latestProfile, weights: nextWeights }, lastDeletedWeight: null });
+    }),
 
-  undoDeleteMeasurement: async () => {
-    const profile = get().profile;
-    const target = get().lastDeletedMeasurement;
-    if (!profile || !target) return;
-    if (boundRepo) {
-      await boundRepo.saveMeasurementEntry(profile.id, target);
-    }
-    const nextMeasurements = [target, ...profile.measurements].sort((a, b) =>
-      b.dateKey.localeCompare(a.dateKey) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
-    );
-    set({
-      profile: { ...profile, measurements: nextMeasurements },
-      lastDeletedMeasurement: null,
-    });
-  },
+  logMeasurementEntry: async (entryInput) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile) return null;
+      const nowMs = Date.now();
+      const entry: MeasurementEntry = {
+        ...entryInput,
+        id: makeUid('ms', nowMs),
+        createdAt: new Date(nowMs).toISOString(),
+      };
+      if (boundRepo) {
+        await boundRepo.saveMeasurementEntry(profile.id, entry);
+      }
+      const latestProfile = get().profile ?? profile;
+      const nextMeasurements = [entry, ...latestProfile.measurements].sort(
+        (a, b) =>
+          b.dateKey.localeCompare(a.dateKey) ||
+          (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+      );
+      set({
+        profile: { ...latestProfile, measurements: nextMeasurements },
+        lastDeletedMeasurement: null,
+      });
+      return entry;
+    }),
 
-  updateProfile: async (patch) => {
-    const profile = get().profile;
-    if (!profile) return;
-    const updated: UserProfile = { ...profile, ...patch };
-    if (boundRepo) {
-      await boundRepo.saveProfile(updated);
-    }
-    usePreferencesStore.getState().hydrateFromProfile({
-      theme: usePreferencesStore.getState().theme,
-      unit: updated.unit,
-      weightIncrementKg: updated.weightIncrementKg,
-      weightIncrementLb: updated.weightIncrementLb,
-      defaultRestSeconds: updated.defaultRestSeconds,
-      autoStartRest: updated.autoStartRest,
-      hapticsEnabled: updated.hapticsEnabled,
-      soundEnabled: updated.soundEnabled,
-      barWeightKg: usePreferencesStore.getState().barWeightKg,
-      availablePlatesKg: usePreferencesStore.getState().availablePlatesKg,
-    });
-    set({ profile: updated });
-  },
+  deleteMeasurementEntry: async (entryId) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile) return;
+      const target = profile.measurements.find((m) => m.id === entryId) ?? null;
+      if (!target) return;
+      if (boundRepo) {
+        await boundRepo.deleteMeasurementEntry(entryId);
+      }
+      const latestProfile = get().profile ?? profile;
+      set({
+        profile: {
+          ...latestProfile,
+          measurements: latestProfile.measurements.filter((m) => m.id !== entryId),
+        },
+        lastDeletedMeasurement: target,
+      });
+    }),
+
+  undoDeleteMeasurement: async () =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      const target = get().lastDeletedMeasurement;
+      if (!profile || !target) return;
+      if (boundRepo) {
+        await boundRepo.saveMeasurementEntry(profile.id, target);
+      }
+      const latestProfile = get().profile ?? profile;
+      const nextMeasurements = [target, ...latestProfile.measurements].sort(
+        (a, b) =>
+          b.dateKey.localeCompare(a.dateKey) ||
+          (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
+      );
+      set({
+        profile: { ...latestProfile, measurements: nextMeasurements },
+        lastDeletedMeasurement: null,
+      });
+    }),
+
+  updateProfile: async (patch) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile) return;
+      const updated: UserProfile = { ...profile, ...patch };
+      if (boundRepo) {
+        await boundRepo.saveProfile(updated);
+      }
+      usePreferencesStore.getState().hydrateFromProfile({
+        theme: usePreferencesStore.getState().theme,
+        unit: updated.unit,
+        weightIncrementKg: updated.weightIncrementKg,
+        weightIncrementLb: updated.weightIncrementLb,
+        defaultRestSeconds: updated.defaultRestSeconds,
+        autoStartRest: updated.autoStartRest,
+        hapticsEnabled: updated.hapticsEnabled,
+        soundEnabled: updated.soundEnabled,
+        barWeightKg: usePreferencesStore.getState().barWeightKg,
+        availablePlatesKg: usePreferencesStore.getState().availablePlatesKg,
+      });
+      set({ profile: updated });
+    }),
 
   setThemeMode: async (mode) => {
     usePreferencesStore.getState().setTheme(mode);
@@ -1054,7 +1630,10 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
   setBarWeightKg: async (kg) => {
     usePreferencesStore.getState().setBarWeightKg(kg);
     if (boundRepo) {
-      await boundRepo.setSetting<number>('bar_weight_kg', usePreferencesStore.getState().barWeightKg);
+      await boundRepo.setSetting<number>(
+        'bar_weight_kg',
+        usePreferencesStore.getState().barWeightKg
+      );
     }
   },
 
@@ -1082,6 +1661,13 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     usePreferencesStore.getState().setAutoAdvanceExercise(enabled);
     if (boundRepo) {
       await boundRepo.setSetting<boolean>('auto_advance_exercise', enabled);
+    }
+  },
+
+  setTrainingInsightsEnabled: async (enabled) => {
+    usePreferencesStore.getState().setTrainingInsightsEnabled(enabled);
+    if (boundRepo) {
+      await boundRepo.setSetting<boolean>('training_insights_enabled', enabled);
     }
   },
 
@@ -1139,32 +1725,77 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     }
   },
 
-  updateProgram: async (program) => {
-    const profile = get().profile;
-    if (!profile) return;
-    const updated: UserProfile = {
-      ...profile,
-      activeProgramId: program.id,
-      program,
-      muscleTargets: program.targets,
-    };
-    if (boundRepo) {
-      await boundRepo.saveProfile(updated);
-    }
-    set({ profile: updated });
-  },
-
-  addCustomExercise: async (def) => {
-    const profile = get().profile;
-    if (!profile) return;
-    if (boundRepo) {
-      await boundRepo.saveCustomExercise(profile.id, def);
-    }
-    set({
-      profile: {
+  updateProgram: async (program) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile) return;
+      const updated: UserProfile = {
         ...profile,
-        customExercises: [...profile.customExercises.filter((e) => e.id !== def.id), def],
-      },
-    });
-  },
+        activeProgramId: program.id,
+        program,
+        muscleTargets: program.targets,
+      };
+      if (boundRepo) {
+        await boundRepo.saveProfile(updated);
+      }
+      set({ profile: updated });
+    }),
+
+  addCustomExercise: async (def) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile) return;
+      if (boundRepo) {
+        await boundRepo.saveCustomExercise(profile.id, def);
+      }
+      const latestProfile = get().profile ?? profile;
+      set({
+        profile: {
+          ...latestProfile,
+          customExercises: [
+            ...latestProfile.customExercises.filter((e) => e.id !== def.id),
+            def,
+          ],
+        },
+      });
+    }),
+
+  commitImportedWorkouts: async ({ workouts, newCustomExercises = [] }) =>
+    enqueueProfileMutation(async () => {
+      const profile = get().profile;
+      if (!profile) return [];
+
+      const customMap = new Map<string, ExerciseDefinition>();
+      for (const c of profile.customExercises) customMap.set(c.id, c);
+      for (const c of newCustomExercises) customMap.set(c.id, c);
+      const mergedCustoms = [...customMap.values()];
+
+      let nextWorkouts: WorkoutRecord[];
+      if (boundRepo) {
+        nextWorkouts = await boundRepo.commitImportedWorkoutsTransaction({
+          profileId: profile.id,
+          workouts,
+          newCustomExercises,
+          existingCustomExercises: profile.customExercises,
+        });
+      } else {
+        const merged = new Map<string, WorkoutRecord>();
+        for (const w of profile.workouts) merged.set(w.id, w);
+        for (const w of workouts) merged.set(w.id, w);
+        nextWorkouts = recomputePRsForWorkouts({
+          workouts: [...merged.values()],
+          customExercises: mergedCustoms,
+        }).workouts;
+      }
+
+      const latestProfile = get().profile ?? profile;
+      set({
+        profile: {
+          ...latestProfile,
+          customExercises: mergedCustoms,
+          workouts: nextWorkouts,
+        },
+      });
+      return nextWorkouts;
+    }),
 }));

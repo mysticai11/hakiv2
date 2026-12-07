@@ -60,7 +60,7 @@ function makeWorkout(params: {
 }
 
 describe('9:16 Selfie Poster dynamic card layout math', () => {
-  it('keeps cardTop >= 0 and cardTop + cardHeight <= 1920 - 48 for 1, 3, and 6-lift sessions', () => {
+  it('keeps cardTop >= 0 and cardTop + cardHeight <= 1920 - 48 for 1, 3, 6, 7, and 8-lift sessions (all up to 7 visible)', () => {
     const w1 = makeWorkout({ id: 'w1', dateKey: '2026-12-06', name: 'Bench Focus', liftCount: 1 });
     const w3 = makeWorkout({
       id: 'w3',
@@ -74,10 +74,24 @@ describe('9:16 Selfie Poster dynamic card layout math', () => {
       name: 'Full Body Heavy Compound & Accessory Day',
       liftCount: 6,
     });
+    const w7 = makeWorkout({
+      id: 'w7',
+      dateKey: '2026-12-06',
+      name: 'Seven-Lift Push Pull Legs Hybrid Session',
+      liftCount: 7,
+    });
+    const w8 = makeWorkout({
+      id: 'w8',
+      dateKey: '2026-12-06',
+      name: 'Eight-Lift Marathon Session',
+      liftCount: 8,
+    });
 
     const m1 = buildWorkoutPosterModel({ workout: w1, unit: 'kg', aspect: '9:16', frameMode: 'full' });
     const m3 = buildWorkoutPosterModel({ workout: w3, unit: 'kg', aspect: '9:16', frameMode: 'full' });
     const m6 = buildWorkoutPosterModel({ workout: w6, unit: 'kg', aspect: '9:16', frameMode: 'full' });
+    const m7 = buildWorkoutPosterModel({ workout: w7, unit: 'kg', aspect: '9:16', frameMode: 'full' });
+    const m8 = buildWorkoutPosterModel({ workout: w8, unit: 'kg', aspect: '9:16', frameMode: 'full' });
 
     const l1 = computeStorySelfieCardLayout({
       title: m1.title,
@@ -94,25 +108,47 @@ describe('9:16 Selfie Poster dynamic card layout math', () => {
       visibleLiftsCount: m6.rows.length,
       overflowCount: m6.overflowCount,
     });
+    const l7 = computeStorySelfieCardLayout({
+      title: m7.title,
+      visibleLiftsCount: m7.rows.length,
+      overflowCount: m7.overflowCount,
+    });
+    const l8 = computeStorySelfieCardLayout({
+      title: m8.title,
+      visibleLiftsCount: m8.rows.length,
+      overflowCount: m8.overflowCount,
+    });
 
-    for (const layout of [l1, l3, l6]) {
+    for (const layout of [l1, l3, l6, l7, l8]) {
       expect(layout.cardLeft).toBe(56);
       expect(layout.cardWidth).toBe(POSTER_CANVAS['9:16'].width - 112);
       expect(layout.innerContentWidth).toBe(layout.cardWidth - 88);
-      expect(layout.rowHeight).toBe(68);
-      expect(layout.liftMetricOffsetY).toBe(30);
       expect(layout.cardTop).toBeGreaterThanOrEqual(0);
       expect(layout.cardTop + layout.cardHeight).toBeLessThanOrEqual(1920 - 48);
       expect(layout.footerY).toBeLessThan(layout.cardBottom);
     }
 
-    expect(l6.hasOverflow).toBe(true);
-    expect(m6.overflowCount).toBe(3);
-    expect(l6.cardHeight).toBeLessThanOrEqual(620);
-    expect(l6.cardHeight).toBeGreaterThan(l3.cardHeight);
-    expect(l3.cardHeight).toBeGreaterThan(l1.cardHeight);
-    expect(l6.cardTop).toBeLessThan(l3.cardTop);
-    expect(l3.cardTop).toBeLessThan(l1.cardTop);
+    expect(l3.isCompactList).toBe(false);
+    expect(l3.rowHeight).toBe(68);
+    expect(l3.liftMetricOffsetY).toBe(30);
+
+    // 6 & 7 lifts show ALL exercises with zero "+N more" truncation
+    expect(m6.rows).toHaveLength(6);
+    expect(m6.overflowCount).toBe(0);
+    expect(l6.hasOverflow).toBe(false);
+    expect(l6.isCompactList).toBe(true);
+
+    expect(m7.rows).toHaveLength(7);
+    expect(m7.overflowCount).toBe(0);
+    expect(l7.hasOverflow).toBe(false);
+    expect(l7.isCompactList).toBe(true);
+    expect(l7.cardHeight).toBeLessThanOrEqual(700);
+
+    // Overflow begins only at 8+ exercises
+    expect(m8.rows).toHaveLength(7);
+    expect(m8.overflowCount).toBe(1);
+    expect(l8.hasOverflow).toBe(true);
+    expect(l8.cardHeight).toBeLessThanOrEqual(700);
   });
 });
 

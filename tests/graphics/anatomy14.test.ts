@@ -13,7 +13,6 @@ import {
   mirrorSvgPathX,
 } from '../../src/graphics/anatomy/anatomyVectors';
 import type { CanonicalMuscleId } from '../../src/domain/types';
-import { DARK_TOKENS, LIGHT_TOKENS } from '../../src/theme/tokens';
 
 describe('HAKI 2026 14-Group Medical-Atlas Anatomy Vector System', () => {
   it('defines exactly 14 interactive muscle groups (6 front + 8 back)', () => {
@@ -55,7 +54,32 @@ describe('HAKI 2026 14-Group Medical-Atlas Anatomy Vector System', () => {
     expect(computeAnatomyHeatLevel(12, 12)).toBe(4); // 100%
     expect(computeAnatomyHeatLevel(18, 12)).toBe(4); // >100%
 
-    for (const tokens of [DARK_TOKENS, LIGHT_TOKENS]) {
+    const samplePalettes = [
+      {
+        color: {
+          heat: {
+            level0: '#161719',
+            level1: '#42231B',
+            level2: '#7A3825',
+            level3: '#B35234',
+            level4: '#D96B48',
+          },
+        },
+      },
+      {
+        color: {
+          heat: {
+            level0: '#EBE8E1',
+            level1: '#F1D4C8',
+            level2: '#E09A80',
+            level3: '#C86646',
+            level4: '#A63E1E',
+          },
+        },
+      },
+    ] as const;
+
+    for (const tokens of samplePalettes) {
       const palette = ([0, 1, 2, 3, 4] as const).map((lvl) =>
         getAnatomyHeatColor(lvl, tokens)
       );

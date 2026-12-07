@@ -16,6 +16,7 @@ export interface PreferencesState {
   readonly defaultRestSeconds: number;
   readonly autoStartRest: boolean;
   readonly autoAdvanceExercise: boolean;
+  readonly trainingInsightsEnabled: boolean;
   readonly hapticsEnabled: boolean;
   readonly soundEnabled: boolean;
   readonly barWeightKg: number;
@@ -31,6 +32,7 @@ export interface PreferencesState {
   setDefaultRestSeconds: (seconds: number) => void;
   setAutoStartRest: (enabled: boolean) => void;
   setAutoAdvanceExercise: (enabled: boolean) => void;
+  setTrainingInsightsEnabled: (enabled: boolean) => void;
   setHapticsEnabled: (enabled: boolean) => void;
   setSoundEnabled: (enabled: boolean) => void;
   setBarWeightKg: (kg: number) => void;
@@ -48,6 +50,7 @@ export interface PreferencesState {
     readonly defaultRestSeconds: number;
     readonly autoStartRest: boolean;
     readonly autoAdvanceExercise?: boolean;
+    readonly trainingInsightsEnabled?: boolean;
     readonly hapticsEnabled: boolean;
     readonly soundEnabled: boolean;
     readonly barWeightKg?: number;
@@ -108,6 +111,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   defaultRestSeconds: 90,
   autoStartRest: true,
   autoAdvanceExercise: true,
+  trainingInsightsEnabled: true,
   hapticsEnabled: true,
   soundEnabled: false,
   barWeightKg: DEFAULT_BAR_WEIGHT_KG,
@@ -131,6 +135,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
     set({ defaultRestSeconds: Math.max(15, Math.round(defaultRestSeconds)) }),
   setAutoStartRest: (autoStartRest) => set({ autoStartRest }),
   setAutoAdvanceExercise: (autoAdvanceExercise) => set({ autoAdvanceExercise }),
+  setTrainingInsightsEnabled: (trainingInsightsEnabled) => set({ trainingInsightsEnabled }),
   setHapticsEnabled: (enabled) => {
     setHapticsEnabled(enabled);
     set({ hapticsEnabled: enabled });
@@ -158,6 +163,8 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       defaultRestSeconds: prefs.defaultRestSeconds,
       autoStartRest: prefs.autoStartRest,
       autoAdvanceExercise: prefs.autoAdvanceExercise ?? get().autoAdvanceExercise,
+      trainingInsightsEnabled:
+        prefs.trainingInsightsEnabled ?? get().trainingInsightsEnabled,
       hapticsEnabled: prefs.hapticsEnabled,
       soundEnabled: prefs.soundEnabled,
       barWeightKg: sanitizeBarWeight(prefs.barWeightKg),

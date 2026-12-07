@@ -10,6 +10,8 @@ export default tseslint.config(
   {
     ignores: [
       'legacy-reference/**',
+      'legacy-ui/**',
+      'tests/parity/backend-fixtures/**',
       'node_modules/**',
       'android/**',
       'ios/**',
@@ -42,12 +44,20 @@ export default tseslint.config(
               group: ['*legacy-reference*', '**/legacy-reference/**'],
               message: 'Never import from quarantined /legacy-reference inside src/ or app/.',
             },
+            {
+              group: ['*legacy-ui*', '**/legacy-ui/**'],
+              message: 'Never import from quarantined /legacy-ui inside src/ or app/.',
+            },
           ],
           paths: [
             {
               name: 'react-native-reanimated',
               importNames: ['runOnJS'],
               message: 'Use scheduleOnRN from react-native-worklets instead of deprecated runOnJS.',
+            },
+            {
+              name: '@shopify/react-native-skia',
+              message: 'Use unscoped react-native-skia (v3 Graphite + Vulkan) instead of legacy @shopify/react-native-skia.',
             },
           ],
         },
@@ -136,6 +146,10 @@ export default tseslint.config(
           message: 'Raw hex/rgb colors are forbidden outside src/theme/.',
         },
         {
+          selector: `TemplateElement[value.raw=/${RAW_COLOR_REGEX}/]`,
+          message: 'Raw hex/rgb colors in template literals are forbidden outside src/theme/.',
+        },
+        {
           selector: 'Property[key.name="duration"] > Literal[value=/^[0-9]+$/]',
           message: 'Raw ms animation durations are forbidden outside src/theme/.',
         },
@@ -158,7 +172,7 @@ export default tseslint.config(
   },
   // Tests & scripts allow legacy-reference comparison for golden parity tests
   {
-    files: ['tests/**/*.ts', 'scripts/**/*.ts', 'scripts/**/*.mjs', 'app.config.ts'],
+    files: ['tests/**/*.ts', 'tests/**/*.tsx', 'scripts/**/*.ts', 'scripts/**/*.mjs', 'app.config.ts'],
     languageOptions: {
       globals: {
         process: 'readonly',

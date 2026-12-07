@@ -1,0 +1,54 @@
+appId: app.haki.strength
+name: Onboarding Calibration to Train Atlas & Empty Session Recovery
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "onboarding-unit-track"
+- tapOn:
+    id: "onboarding-theme-dark"
+- tapOn:
+    id: "onboarding-unit-kg"
+- tapOn:
+    id: "onboarding-continue-btn"
+- assertVisible:
+    id: "onboarding-plan-prime_hypertrophy_5"
+- tapOn:
+    id: "onboarding-plan-prime_hypertrophy_5"
+- assertVisible:
+    id: "onboarding-import-btn"
+- tapOn:
+    id: "onboarding-finish-btn"
+- extendedWaitUntil:
+    visible:
+      id: "train-start-workout-btn"
+    timeout: 6000
+- assertVisible:
+    id: "anatomy-rotate-btn"
+- tapOn:
+    id: "anatomy-rotate-btn"
+- assertVisible:
+    id: "train-weigh-in-btn"
+- tapOn:
+    id: "train-weigh-in-btn"
+- assertVisible:
+    id: "weigh-in-sheet"
+- tapOn:
+    id: "weigh-in-plus"
+- tapOn:
+    id: "weigh-in-save-btn"
+- tapOn:
+    id: "train-empty-workout-btn"
+- assertVisible:
+    id: "logger-add-first-exercise-btn"
+- tapOn:
+    id: "logger-add-first-exercise-btn"
+- assertVisible:
+    id: "workout-add-first-sheet"
+- tapOn:
+    id: "workout-first-lift-search"
+- inputText: "Flat Barbell Bench"
+- tapOn:
+    id: "workout-pick-first-bench"
+- assertVisible:
+    id: "log-active-set-btn"

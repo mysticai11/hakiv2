@@ -1,12 +1,13 @@
 /**
- * HAKIV2 Write-Through SQLite WAL Vault Repository
+ * HAKIV2 Write-Through SQLite WAL Vault Repository (v3 Schema)
  *
- * Key Architectural Guarantees:
- * - Zero 500ms draft debounce: `saveActiveSession` and `saveRestTimerState` write through
- *   immediately in an atomic SQLite WAL transaction so Android force-stop never loses sets/timers.
- * - Transactional backup restore: `previewRestore` returns a dry-run summary first (defaulting to
- *   `'merge'`); `commitRestore` writes the full normalized bundle inside a single SQLite transaction
- *   with automatic rollback on failure.
+ * Guarantees:
+ * - Zero composite `__` ID delimiter corruption: stores exact `domain_id` in dedicated columns.
+ * - Persists `superset_group_id`, `planned_weight_kg`, `planned_reps`, and full 13-column measurements.
+ * - Atomic `finalizeWorkoutTransaction` saves workout + clears `active_session` + resets rest timer
+ *   + updates derived PR flags inside ONE SQLite transaction.
+ * - Explicit `EXPORTED_APP_SETTING_KEYS` allowlist in `exportVaultBundle()` & `commitRestore()`.
+ * - Fast single-profile lookup in `ensureDefaultProfile()` instead of scanning the full vault.
  */
 
 import {
@@ -18,6 +19,7 @@ import {
 import type { CryptoPort } from '../domain/backup/cryptoPort';
 import type { HakiEncryptedContainer } from '../domain/backup/hakiCodec';
 import type { RestorePlan } from '../domain/backup/importer';
+import { LOAD_MODES, SET_CONTEXT_TAGS, type LoadMode, type SetContextTag } from '../domain/core/types';
 import { createFullBody3DayProgram, programToSplitShape } from '../domain/program';
 import { createIdleRestTimerState } from '../domain/timers';
 import type {
@@ -35,7 +37,59 @@ import type {
   WorkoutRecord,
   WorkoutSet,
 } from '../domain/types';
+import { recomputePRsForWorkouts } from '../domain/workout';
 import type { DatabasePort } from './databasePort';
+
+export const EXPORTED_APP_SETTING_KEYS = [
+  'theme',
+  'activeProfileId',
+  'bar_weight_kg',
+  'available_plates_kg',
+  'volume_landmark_preset',
+  'exercise_sticky_notes',
+  'auto_advance_exercise',
+  'profile_display_name',
+  'profile_avatar_uri',
+  'profile_goal',
+  'onboarding_completed',
+  'readiness_mode',
+  'strategy_assignments',
+  'schedule_overrides',
+  'resolved_misses',
+  'rolling_cycle',
+  'mesocycles',
+  'chapters',
+  'csv_saved_mappings',
+  'athlete_sex',
+  'notes_date_order',
+  'training_insights_enabled',
+  'excluded_muscles',
+] as const;
+
+function parseLoadMode(raw: string | null | undefined): LoadMode | null {
+  return typeof raw === 'string' && (LOAD_MODES as readonly string[]).includes(raw)
+    ? (raw as LoadMode)
+    : null;
+}
+
+function parseContextTags(raw: string | null | undefined): readonly SetContextTag[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const tags = Array.from(
+      new Set(
+        parsed.filter(
+          (t): t is SetContextTag =>
+            typeof t === 'string' && (SET_CONTEXT_TAGS as readonly string[]).includes(t)
+        )
+      )
+    );
+    return tags.length > 0 ? tags : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 interface ProfileRow extends Record<string, unknown> {
   id: string;
@@ -76,6 +130,8 @@ interface WorkoutRow extends Record<string, unknown> {
 interface WorkoutExerciseRow extends Record<string, unknown> {
   id: string;
   workout_id: string;
+  domain_id?: string | null;
+  superset_group_id?: string | null;
   position: number;
   exercise_id: string;
   name: string;
@@ -94,15 +150,21 @@ interface WorkoutExerciseRow extends Record<string, unknown> {
 interface WorkoutSetRow extends Record<string, unknown> {
   id: string;
   workout_exercise_id: string;
+  domain_id?: string | null;
   set_number: number;
   weight_kg: number | null;
   reps: number;
+  planned_weight_kg?: number | null;
+  planned_reps?: number | null;
   set_type: string;
   is_completed: number;
   rir: number | null;
   effort_selected: number;
   is_pr: number;
   completed_at_ms: number | null;
+  load_mode?: string | null;
+  bodyweight_kg_snapshot?: number | null;
+  context_tags?: string | null;
 }
 
 interface ActiveSessionRow extends Record<string, unknown> {
@@ -154,24 +216,29 @@ interface MeasurementRow extends Record<string, unknown> {
   created_at: string | null;
 }
 
+function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 export class VaultRepository {
   constructor(private readonly db: DatabasePort) {}
 
-  async getSetting<T>(key: string, fallback: T): Promise<T> {
-    const row = await this.db.getFirst<{ value_json: string }>(
+  async getSetting<T>(key: string, fallback: T, dbPort: DatabasePort = this.db): Promise<T> {
+    const row = await dbPort.getFirst<{ value_json: string }>(
       'SELECT value_json FROM app_settings WHERE key = ?',
       [key]
     );
     if (!row) return fallback;
-    try {
-      return JSON.parse(row.value_json) as T;
-    } catch {
-      return fallback;
-    }
+    return safeJsonParse<T>(row.value_json, fallback);
   }
 
-  async setSetting<T>(key: string, value: T): Promise<void> {
-    await this.db.run(
+  async setSetting<T>(key: string, value: T, dbPort: DatabasePort = this.db): Promise<void> {
+    await dbPort.run(
       `INSERT INTO app_settings (key, value_json, updated_at)
        VALUES (?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
@@ -179,12 +246,25 @@ export class VaultRepository {
     );
   }
 
+  /**
+   * Single-profile boot loader (never scans unrelated profiles via full exportVaultBundle).
+   */
   async ensureDefaultProfile(nowIso = new Date().toISOString()): Promise<UserProfile> {
-    const existing = await this.db.getFirst<{ id: string }>('SELECT id FROM profiles LIMIT 1');
-    if (existing) {
-      const bundle = await this.exportVaultBundle(nowIso);
-      const found = bundle.profiles.find((p) => p.id === bundle.activeProfileId) ?? bundle.profiles[0]!;
-      return found;
+    const activeId = await this.getSetting<string | null>('activeProfileId', null);
+    let existingRow: ProfileRow | null = null;
+    if (activeId) {
+      existingRow = await this.db.getFirst<ProfileRow>(
+        'SELECT * FROM profiles WHERE id = ?',
+        [activeId]
+      );
+    }
+    if (!existingRow) {
+      existingRow = await this.db.getFirst<ProfileRow>(
+        'SELECT * FROM profiles ORDER BY created_at ASC LIMIT 1'
+      );
+    }
+    if (existingRow) {
+      return this.hydrateSingleProfile(existingRow);
     }
 
     const program = createFullBody3DayProgram(null);
@@ -214,30 +294,103 @@ export class VaultRepository {
       measurements: [],
     };
 
-    await this.db.withTransaction(async () => {
-      await this.upsertProfileRow(defaultProfile);
-      await this.setSetting('activeProfileId', defaultProfile.id);
-      await this.setSetting<ThemeMode>('theme', 'dark');
+    await this.db.withTransaction(async (tx) => {
+      await this.upsertProfileRowWithDb(tx, defaultProfile);
+      await this.setSetting('activeProfileId', defaultProfile.id, tx);
+      await this.setSetting<ThemeMode>('theme', 'dark', tx);
     });
 
     return defaultProfile;
   }
 
+  private async hydrateSingleProfile(
+    row: ProfileRow,
+    dbPort: DatabasePort = this.db
+  ): Promise<UserProfile> {
+    const [workouts, weightRows, measurementRows, customRows] = await Promise.all([
+      this.getWorkoutsForProfileWithDb(dbPort, row.id),
+      dbPort.getAll<WeightRow>(
+        'SELECT * FROM weight_entries WHERE profile_id = ? ORDER BY date_key DESC',
+        [row.id]
+      ),
+      dbPort.getAll<MeasurementRow>(
+        'SELECT * FROM measurement_entries WHERE profile_id = ? ORDER BY date_key DESC',
+        [row.id]
+      ),
+      dbPort.getAll<{ definition_json: string }>(
+        'SELECT definition_json FROM custom_exercises WHERE profile_id = ?',
+        [row.id]
+      ),
+    ]);
+
+    const customExercises: ExerciseDefinition[] = [];
+    for (const c of customRows) {
+      const parsed = safeJsonParse<ExerciseDefinition | null>(c.definition_json, null);
+      if (parsed) customExercises.push(parsed);
+    }
+
+    return {
+      id: row.id,
+      name: row.name,
+      tagline: row.tagline ?? undefined,
+      unit: row.unit === 'lb' ? 'lb' : 'kg',
+      defaultRestSeconds: row.default_rest_seconds,
+      autoStartRest: row.auto_start_rest === 1,
+      hapticsEnabled: row.haptics_enabled === 1,
+      soundEnabled: row.sound_enabled === 1,
+      weightIncrementKg: row.weight_increment_kg,
+      weightIncrementLb: row.weight_increment_lb,
+      hasCompletedSetup: row.has_completed_setup === 1,
+      hasDismissedEffortTip: row.has_dismissed_effort_tip === 1,
+      lastBackupAt: row.last_backup_at,
+      createdAt: row.created_at,
+      schemaVersion: row.schema_version,
+      activeProgramId: row.active_program_id,
+      program: safeJsonParse<UserProfile['program']>(row.program_json, null),
+      split: safeJsonParse<UserProfile['split']>(row.split_json, null),
+      weightGoal: safeJsonParse<UserProfile['weightGoal']>(row.weight_goal_json, null),
+      muscleTargets: safeJsonParse<UserProfile['muscleTargets']>(row.muscle_targets_json, {}),
+      customExercises,
+      workouts,
+      weights: weightRows.map((w) => ({
+        id: w.id,
+        dateKey: w.date_key,
+        weightKg: w.weight_kg,
+        note: w.note ?? undefined,
+        createdAt: w.created_at ?? undefined,
+      })),
+      measurements: measurementRows.map((m) => ({
+        id: m.id,
+        dateKey: m.date_key,
+        waistCm: m.waist_cm,
+        chestCm: m.chest_cm,
+        armsCm: m.arms_cm,
+        thighsCm: m.thighs_cm,
+        shouldersCm: m.shoulders_cm,
+        neckCm: m.neck_cm,
+        calvesCm: m.calves_cm,
+        bodyFatPct: m.body_fat_pct ?? null,
+        note: m.note ?? undefined,
+        createdAt: m.created_at ?? undefined,
+      })),
+    };
+  }
+
   async saveProfile(profile: UserProfile): Promise<void> {
-    await this.upsertProfileRow(profile);
+    await this.upsertProfileRowWithDb(this.db, profile);
   }
 
   async saveCustomExercise(profileId: string, exercise: ExerciseDefinition): Promise<void> {
     await this.db.run(
       `INSERT INTO custom_exercises (id, profile_id, definition_json)
        VALUES (?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET definition_json = excluded.definition_json`,
+       ON CONFLICT(profile_id, id) DO UPDATE SET definition_json = excluded.definition_json`,
       [exercise.id, profileId, JSON.stringify(exercise)]
     );
   }
 
-  private async upsertProfileRow(profile: UserProfile): Promise<void> {
-    await this.db.run(
+  private async upsertProfileRowWithDb(dbPort: DatabasePort, profile: UserProfile): Promise<void> {
+    await dbPort.run(
       `INSERT INTO profiles (
         id, name, tagline, unit, default_rest_seconds, auto_start_rest, haptics_enabled,
         sound_enabled, weight_increment_kg, weight_increment_lb, has_completed_setup,
@@ -288,79 +441,191 @@ export class VaultRepository {
     );
   }
 
-  async saveWorkout(profileId: string, workout: WorkoutRecord): Promise<void> {
-    await this.db.withTransaction(async () => {
-      await this.db.run('DELETE FROM workouts WHERE id = ?', [workout.id]);
-      await this.db.run(
-        `INSERT INTO workouts (
-          id, profile_id, date_key, name, program_id, program_day_id,
-          start_time, end_time, duration_minutes, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  private async saveWorkoutWithDb(
+    dbPort: DatabasePort,
+    profileId: string,
+    workout: WorkoutRecord
+  ): Promise<void> {
+    await dbPort.run('DELETE FROM workouts WHERE id = ?', [workout.id]);
+    await dbPort.run(
+      `INSERT INTO workouts (
+        id, profile_id, date_key, name, program_id, program_day_id,
+        start_time, end_time, duration_minutes, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        workout.id,
+        profileId,
+        workout.dateKey,
+        workout.name,
+        workout.programId ?? null,
+        workout.programDayId ?? null,
+        workout.startTime ?? null,
+        workout.endTime ?? null,
+        workout.durationMinutes,
+        workout.notes ?? null,
+      ]
+    );
+
+    for (let exIdx = 0; exIdx < workout.exercises.length; exIdx++) {
+      const ex = workout.exercises[exIdx]!;
+      const exRowId = `${workout.id}::ex::${exIdx}`;
+      await dbPort.run(
+        `INSERT INTO workout_exercises (
+          id, workout_id, position, exercise_id, name, primary_muscle, secondary_muscle,
+          equipment, bodyweight, target_sets, target_reps, rest_seconds, increment_kg,
+          cue, notes, superset_group_id, domain_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
+          exRowId,
           workout.id,
-          profileId,
-          workout.dateKey,
-          workout.name,
-          workout.programId ?? null,
-          workout.programDayId ?? null,
-          workout.startTime ?? null,
-          workout.endTime ?? null,
-          workout.durationMinutes,
-          workout.notes ?? null,
+          exIdx,
+          ex.exerciseId,
+          ex.name,
+          ex.primaryMuscle ?? null,
+          ex.secondaryMuscle ?? null,
+          ex.equipment ?? null,
+          ex.bodyweight ? 1 : 0,
+          ex.targetSets ?? null,
+          ex.targetReps ?? null,
+          ex.restSeconds ?? null,
+          ex.incrementKg ?? null,
+          ex.cue ?? null,
+          ex.notes ?? null,
+          ex.supersetGroupId ?? null,
+          ex.id,
         ]
       );
 
-      for (let exIdx = 0; exIdx < workout.exercises.length; exIdx++) {
-        const ex = workout.exercises[exIdx]!;
-        const exRowId = `${workout.id}__ex_${exIdx}__${ex.id}`;
-        await this.db.run(
-          `INSERT INTO workout_exercises (
-            id, workout_id, position, exercise_id, name, primary_muscle, secondary_muscle,
-            equipment, bodyweight, target_sets, target_reps, rest_seconds, increment_kg, cue, notes
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      for (let sIdx = 0; sIdx < ex.sets.length; sIdx++) {
+        const s = ex.sets[sIdx]!;
+        const setRowId = `${exRowId}::s::${sIdx}`;
+        await dbPort.run(
+          `INSERT INTO workout_sets (
+            id, workout_exercise_id, set_number, weight_kg, reps, set_type,
+            is_completed, rir, effort_selected, is_pr, completed_at_ms,
+            planned_weight_kg, planned_reps, domain_id,
+            load_mode, bodyweight_kg_snapshot, context_tags
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
+            setRowId,
             exRowId,
-            workout.id,
-            exIdx,
-            ex.exerciseId,
-            ex.name,
-            ex.primaryMuscle ?? null,
-            ex.secondaryMuscle ?? null,
-            ex.equipment ?? null,
-            ex.bodyweight ? 1 : 0,
-            ex.targetSets ?? null,
-            ex.targetReps ?? null,
-            ex.restSeconds ?? null,
-            ex.incrementKg ?? null,
-            ex.cue ?? null,
-            ex.notes ?? null,
+            s.setNumber,
+            s.weightKg,
+            s.reps,
+            s.setType,
+            s.isCompleted ? 1 : 0,
+            s.rir ?? null,
+            s.effortSelected ? 1 : 0,
+            s.isPR ? 1 : 0,
+            s.completedAtMs ?? null,
+            s.plannedWeightKg ?? null,
+            s.plannedReps ?? null,
+            s.id,
+            s.loadMode ?? null,
+            s.bodyweightKgSnapshot ?? null,
+            s.contextTags && s.contextTags.length > 0 ? JSON.stringify(s.contextTags) : null,
           ]
         );
-
-        for (let sIdx = 0; sIdx < ex.sets.length; sIdx++) {
-          const s = ex.sets[sIdx]!;
-          const setRowId = `${exRowId}__s_${sIdx}__${s.id}`;
-          await this.db.run(
-            `INSERT INTO workout_sets (
-              id, workout_exercise_id, set_number, weight_kg, reps, set_type,
-              is_completed, rir, effort_selected, is_pr, completed_at_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              setRowId,
-              exRowId,
-              s.setNumber,
-              s.weightKg,
-              s.reps,
-              s.setType,
-              s.isCompleted ? 1 : 0,
-              s.rir ?? null,
-              s.effortSelected ? 1 : 0,
-              s.isPR ? 1 : 0,
-              s.completedAtMs ?? null,
-            ]
-          );
-        }
       }
+    }
+  }
+
+  async saveWorkout(profileId: string, workout: WorkoutRecord): Promise<void> {
+    await this.db.withTransaction(async (tx) => {
+      await this.saveWorkoutWithDb(tx, profileId, workout);
+    });
+  }
+
+  private async recomputePRsInTx(
+    tx: DatabasePort,
+    profileId: string,
+    customExercises: readonly ExerciseDefinition[] = [],
+    exerciseIdOrName?: string
+  ): Promise<WorkoutRecord[]> {
+    const existingWorkouts = await this.getWorkoutsForProfileWithDb(tx, profileId);
+    const { workouts: recomputed, changedWorkoutIds } = recomputePRsForWorkouts({
+      workouts: existingWorkouts,
+      customExercises,
+      exerciseIdOrName,
+    });
+    const changedSet = new Set(changedWorkoutIds);
+    for (const wk of recomputed) {
+      if (changedSet.has(wk.id)) {
+        await this.saveWorkoutWithDb(tx, profileId, wk);
+      }
+    }
+    return recomputed;
+  }
+
+  /**
+   * Atomic workout finish transaction (Sprint 1.2 + 1.5):
+   * Saves the completed workout, clears `active_session`, resets `rest_timer_state`,
+   * and recomputes profile PR flags cleanly inside ONE SQLite transaction.
+   */
+  async finalizeWorkoutTransaction(params: {
+    readonly profileId: string;
+    readonly workout: WorkoutRecord;
+    readonly customExercises?: readonly ExerciseDefinition[];
+    readonly nowMs?: number;
+  }): Promise<WorkoutRecord[]> {
+    const nowMs = params.nowMs ?? Date.now();
+    return this.db.withTransaction(async (tx) => {
+      await this.saveWorkoutWithDb(tx, params.profileId, params.workout);
+      await tx.run('DELETE FROM active_session WHERE singleton_id = 1');
+      const idleRest = createIdleRestTimerState();
+      await this.saveRestTimerStateWithDb(tx, idleRest, nowMs);
+      return this.recomputePRsInTx(tx, params.profileId, params.customExercises ?? []);
+    });
+  }
+
+  async saveWorkoutAndRecomputePRs(
+    profileId: string,
+    workout: WorkoutRecord,
+    customExercises: readonly ExerciseDefinition[] = []
+  ): Promise<WorkoutRecord[]> {
+    return this.db.withTransaction(async (tx) => {
+      await this.saveWorkoutWithDb(tx, profileId, workout);
+      return this.recomputePRsInTx(tx, profileId, customExercises);
+    });
+  }
+
+  async deleteWorkoutAndRecomputePRs(
+    profileId: string,
+    workoutId: string,
+    customExercises: readonly ExerciseDefinition[] = []
+  ): Promise<WorkoutRecord[]> {
+    return this.db.withTransaction(async (tx) => {
+      await tx.run('DELETE FROM workouts WHERE id = ?', [workoutId]);
+      return this.recomputePRsInTx(tx, profileId, customExercises);
+    });
+  }
+
+  /**
+   * Atomically persists any new custom exercises BEFORE inserting imported workouts
+   * (API Contract §5.4), then deterministically recomputes PR badges inside the same transaction.
+   */
+  async commitImportedWorkoutsTransaction(params: {
+    readonly profileId: string;
+    readonly workouts: readonly WorkoutRecord[];
+    readonly newCustomExercises?: readonly ExerciseDefinition[];
+    readonly existingCustomExercises?: readonly ExerciseDefinition[];
+  }): Promise<WorkoutRecord[]> {
+    const newCustoms = params.newCustomExercises ?? [];
+    const existingCustoms = params.existingCustomExercises ?? [];
+    const allCustoms = [...existingCustoms, ...newCustoms];
+    return this.db.withTransaction(async (tx) => {
+      for (const custom of newCustoms) {
+        await tx.run(
+          `INSERT INTO custom_exercises (id, profile_id, definition_json)
+           VALUES (?, ?, ?)
+           ON CONFLICT(profile_id, id) DO UPDATE SET definition_json = excluded.definition_json`,
+          [custom.id, params.profileId, JSON.stringify(custom)]
+        );
+      }
+      for (const workout of params.workouts) {
+        await this.saveWorkoutWithDb(tx, params.profileId, workout);
+      }
+      return this.recomputePRsInTx(tx, params.profileId, allCustoms);
     });
   }
 
@@ -369,13 +634,20 @@ export class VaultRepository {
   }
 
   async getWorkoutsForProfile(profileId: string): Promise<WorkoutRecord[]> {
-    const workoutRows = await this.db.getAll<WorkoutRow>(
+    return this.getWorkoutsForProfileWithDb(this.db, profileId);
+  }
+
+  private async getWorkoutsForProfileWithDb(
+    dbPort: DatabasePort,
+    profileId: string
+  ): Promise<WorkoutRecord[]> {
+    const workoutRows = await dbPort.getAll<WorkoutRow>(
       'SELECT * FROM workouts WHERE profile_id = ? ORDER BY date_key DESC, end_time DESC',
       [profileId]
     );
     if (workoutRows.length === 0) return [];
 
-    const exRows = await this.db.getAll<WorkoutExerciseRow>(
+    const exRows = await dbPort.getAll<WorkoutExerciseRow>(
       `SELECT we.* FROM workout_exercises we
        INNER JOIN workouts w ON w.id = we.workout_id
        WHERE w.profile_id = ?
@@ -383,7 +655,7 @@ export class VaultRepository {
       [profileId]
     );
 
-    const setRows = await this.db.getAll<WorkoutSetRow>(
+    const setRows = await dbPort.getAll<WorkoutSetRow>(
       `SELECT ws.* FROM workout_sets ws
        INNER JOIN workout_exercises we ON we.id = ws.workout_exercise_id
        INNER JOIN workouts w ON w.id = we.workout_id
@@ -395,11 +667,14 @@ export class VaultRepository {
     const setsByEx = new Map<string, WorkoutSet[]>();
     for (const s of setRows) {
       const list = setsByEx.get(s.workout_exercise_id) ?? [];
+      const fallbackSetId = s.id.includes('__s_') ? s.id.split('__').slice(4).join('__') : s.id;
       list.push({
-        id: s.id.includes('__s_') ? s.id.split('__').slice(4).join('__') : s.id,
+        id: s.domain_id ?? fallbackSetId,
         setNumber: s.set_number,
         weightKg: s.weight_kg,
         reps: s.reps,
+        plannedWeightKg: s.planned_weight_kg ?? undefined,
+        plannedReps: s.planned_reps ?? undefined,
         setType:
           s.set_type === 'warmup' || s.set_type === 'drop' || s.set_type === 'failure'
             ? s.set_type
@@ -409,6 +684,14 @@ export class VaultRepository {
         effortSelected: s.effort_selected === 1,
         isPR: s.is_pr === 1,
         completedAtMs: s.completed_at_ms,
+        loadMode: parseLoadMode(s.load_mode),
+        bodyweightKgSnapshot:
+          typeof s.bodyweight_kg_snapshot === 'number' &&
+          Number.isFinite(s.bodyweight_kg_snapshot) &&
+          s.bodyweight_kg_snapshot > 0
+            ? s.bodyweight_kg_snapshot
+            : null,
+        contextTags: parseContextTags(s.context_tags),
       });
       setsByEx.set(s.workout_exercise_id, list);
     }
@@ -416,8 +699,9 @@ export class VaultRepository {
     const exByWorkout = new Map<string, WorkoutExercise[]>();
     for (const ex of exRows) {
       const list = exByWorkout.get(ex.workout_id) ?? [];
+      const fallbackExId = ex.id.includes('__ex_') ? ex.id.split('__').slice(2).join('__') : ex.id;
       list.push({
-        id: ex.id.includes('__ex_') ? ex.id.split('__').slice(2).join('__') : ex.id,
+        id: ex.domain_id ?? fallbackExId,
         exerciseId: ex.exercise_id,
         name: ex.name,
         primaryMuscle: (ex.primary_muscle ?? undefined) as WorkoutExercise['primaryMuscle'],
@@ -428,6 +712,7 @@ export class VaultRepository {
         targetReps: ex.target_reps ?? undefined,
         restSeconds: ex.rest_seconds ?? undefined,
         incrementKg: ex.increment_kg ?? undefined,
+        supersetGroupId: ex.superset_group_id ?? null,
         cue: ex.cue ?? undefined,
         notes: ex.notes ?? undefined,
         sets: setsByEx.get(ex.id) ?? [],
@@ -450,9 +735,6 @@ export class VaultRepository {
     }));
   }
 
-  /**
-   * Immediate write-through active session persistence (zero debounce).
-   */
   async saveActiveSession(session: ActiveSession, nowMs = Date.now()): Promise<void> {
     await this.db.run(
       `INSERT INTO active_session (
@@ -499,6 +781,8 @@ export class VaultRepository {
       'SELECT * FROM active_session WHERE singleton_id = 1'
     );
     if (!row) return null;
+    const exercises = safeJsonParse<WorkoutExercise[] | null>(row.exercises_json, null);
+    if (!exercises) return null;
     return {
       id: row.session_id,
       profileId: row.profile_id,
@@ -512,7 +796,7 @@ export class VaultRepository {
       pausedAtMs: row.paused_at_ms,
       accumulatedPausedMs: row.accumulated_paused_ms,
       notes: row.notes ?? undefined,
-      exercises: JSON.parse(row.exercises_json) as WorkoutExercise[],
+      exercises,
     };
   }
 
@@ -520,11 +804,12 @@ export class VaultRepository {
     await this.db.run('DELETE FROM active_session WHERE singleton_id = 1');
   }
 
-  /**
-   * Immediate write-through rest timer persistence (replaces legacy localStorage).
-   */
-  async saveRestTimerState(state: RestTimerState, nowMs = Date.now()): Promise<void> {
-    await this.db.run(
+  private async saveRestTimerStateWithDb(
+    dbPort: DatabasePort,
+    state: RestTimerState,
+    nowMs = Date.now()
+  ): Promise<void> {
+    await dbPort.run(
       `INSERT INTO rest_timer_state (
         singleton_id, ends_at_ms, total_seconds, started_at_ms, exercise_name, acknowledged, updated_at_ms
       ) VALUES (1, ?, ?, ?, ?, ?, ?)
@@ -546,6 +831,10 @@ export class VaultRepository {
     );
   }
 
+  async saveRestTimerState(state: RestTimerState, nowMs = Date.now()): Promise<void> {
+    await this.saveRestTimerStateWithDb(this.db, state, nowMs);
+  }
+
   async loadRestTimerState(): Promise<RestTimerState> {
     const row = await this.db.getFirst<RestTimerRow>(
       'SELECT * FROM rest_timer_state WHERE singleton_id = 1'
@@ -561,7 +850,15 @@ export class VaultRepository {
   }
 
   async saveWeightEntry(profileId: string, entry: WeightEntry): Promise<void> {
-    await this.db.run(
+    await this.saveWeightEntryWithDb(this.db, profileId, entry);
+  }
+
+  private async saveWeightEntryWithDb(
+    dbPort: DatabasePort,
+    profileId: string,
+    entry: WeightEntry
+  ): Promise<void> {
+    await dbPort.run(
       `INSERT INTO weight_entries (id, profile_id, date_key, weight_kg, note, created_at)
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
@@ -573,7 +870,15 @@ export class VaultRepository {
   }
 
   async saveMeasurementEntry(profileId: string, entry: MeasurementEntry): Promise<void> {
-    await this.db.run(
+    await this.saveMeasurementEntryWithDb(this.db, profileId, entry);
+  }
+
+  private async saveMeasurementEntryWithDb(
+    dbPort: DatabasePort,
+    profileId: string,
+    entry: MeasurementEntry
+  ): Promise<void> {
+    await dbPort.run(
       `INSERT INTO measurement_entries (
         id, profile_id, date_key, waist_cm, chest_cm, arms_cm, thighs_cm,
         shoulders_cm, neck_cm, calves_cm, body_fat_pct, note, created_at
@@ -620,67 +925,23 @@ export class VaultRepository {
     const theme = await this.getSetting<ThemeMode>('theme', 'dark');
     const activeProfileIdSetting = await this.getSetting<string>('activeProfileId', 'default');
 
+    const exportedSettings: Record<string, unknown> = {};
+    for (const key of EXPORTED_APP_SETTING_KEYS) {
+      const row = await this.db.getFirst<{ value_json: string }>(
+        'SELECT value_json FROM app_settings WHERE key = ?',
+        [key]
+      );
+      if (row) {
+        const parsed = safeJsonParse<unknown>(row.value_json, undefined);
+        if (parsed !== undefined) {
+          exportedSettings[key] = parsed;
+        }
+      }
+    }
+
     const profiles: UserProfile[] = [];
     for (const row of profileRows) {
-      const workouts = await this.getWorkoutsForProfile(row.id);
-      const weightRows = await this.db.getAll<WeightRow>(
-        'SELECT * FROM weight_entries WHERE profile_id = ? ORDER BY date_key DESC',
-        [row.id]
-      );
-      const measurementRows = await this.db.getAll<MeasurementRow>(
-        'SELECT * FROM measurement_entries WHERE profile_id = ? ORDER BY date_key DESC',
-        [row.id]
-      );
-      const customRows = await this.db.getAll<{ definition_json: string }>(
-        'SELECT definition_json FROM custom_exercises WHERE profile_id = ?',
-        [row.id]
-      );
-
-      profiles.push({
-        id: row.id,
-        name: row.name,
-        tagline: row.tagline ?? undefined,
-        unit: row.unit === 'lb' ? 'lb' : 'kg',
-        defaultRestSeconds: row.default_rest_seconds,
-        autoStartRest: row.auto_start_rest === 1,
-        hapticsEnabled: row.haptics_enabled === 1,
-        soundEnabled: row.sound_enabled === 1,
-        weightIncrementKg: row.weight_increment_kg,
-        weightIncrementLb: row.weight_increment_lb,
-        hasCompletedSetup: row.has_completed_setup === 1,
-        hasDismissedEffortTip: row.has_dismissed_effort_tip === 1,
-        lastBackupAt: row.last_backup_at,
-        createdAt: row.created_at,
-        schemaVersion: row.schema_version,
-        activeProgramId: row.active_program_id,
-        program: row.program_json ? (JSON.parse(row.program_json) as UserProfile['program']) : null,
-        split: row.split_json ? (JSON.parse(row.split_json) as UserProfile['split']) : null,
-        weightGoal: row.weight_goal_json ? (JSON.parse(row.weight_goal_json) as UserProfile['weightGoal']) : null,
-        muscleTargets: JSON.parse(row.muscle_targets_json || '{}') as UserProfile['muscleTargets'],
-        customExercises: customRows.map((c) => JSON.parse(c.definition_json) as ExerciseDefinition),
-        workouts,
-        weights: weightRows.map((w) => ({
-          id: w.id,
-          dateKey: w.date_key,
-          weightKg: w.weight_kg,
-          note: w.note ?? undefined,
-          createdAt: w.created_at ?? undefined,
-        })),
-        measurements: measurementRows.map((m) => ({
-          id: m.id,
-          dateKey: m.date_key,
-          waistCm: m.waist_cm,
-          chestCm: m.chest_cm,
-          armsCm: m.arms_cm,
-          thighsCm: m.thighs_cm,
-          shouldersCm: m.shoulders_cm,
-          neckCm: m.neck_cm,
-          calvesCm: m.calves_cm,
-          bodyFatPct: m.body_fat_pct ?? null,
-          note: m.note ?? undefined,
-          createdAt: m.created_at ?? undefined,
-        })),
-      });
+      profiles.push(await this.hydrateSingleProfile(row));
     }
 
     const activeProfileId = profiles.some((p) => p.id === activeProfileIdSetting)
@@ -695,6 +956,7 @@ export class VaultRepository {
       theme,
       activeProfileId,
       profiles,
+      ...(Object.keys(exportedSettings).length > 0 ? { settings: exportedSettings } : {}),
     };
   }
 
@@ -709,26 +971,22 @@ export class VaultRepository {
     });
   }
 
-  /**
-   * Step 1 of mandatory two-phase restore: parse/decrypt and produce a dry-run summary
-   * WITHOUT mutating any SQLite table. Defaults to `mode = 'merge'`.
-   */
   async previewRestore(params: {
     readonly rawInput: string | Record<string, unknown>;
     readonly passphrase?: string;
-    readonly mode?: RestoreMode;
     readonly cryptoPort?: CryptoPort;
+    readonly mode?: RestoreMode;
   }): Promise<{ readonly plan: RestorePlan; readonly summary: BackupDryRunSummary }> {
-    const mode: RestoreMode = params.mode ?? 'merge';
-    const header = inspectBackupHeader(params.rawInput);
-    if (!header.valid) {
-      throw new Error(header.error ?? 'Unsupported backup file.');
+    const mode = params.mode ?? 'merge';
+    const inspection = inspectBackupHeader(params.rawInput);
+    if (!inspection.valid) {
+      throw new Error(inspection.error ?? 'Invalid backup file.');
     }
 
     let payload: Record<string, unknown>;
-    if (header.isEncrypted) {
+    if (inspection.isEncrypted) {
       if (!params.cryptoPort) {
-        throw new Error('CryptoPort is required to decrypt a .haki backup.');
+        throw new Error('Crypto adapter is required to decrypt an encrypted .haki backup.');
       }
       payload = await decryptHakiVault(
         params.rawInput as string | HakiEncryptedContainer,
@@ -747,47 +1005,62 @@ export class VaultRepository {
     return { plan, summary: plan.summary };
   }
 
-  /**
-   * Step 2 of mandatory two-phase restore: atomically write the dry-run plan inside a single
-   * SQLite WAL transaction. Any error triggers full ROLLBACK leaving existing data untouched.
-   */
   async commitRestore(
     plan: RestorePlan,
     options: { readonly beforeCommitHook?: () => Promise<void> } = {}
   ): Promise<BackupDryRunSummary> {
     const bundle = plan.resultingBundle;
 
-    await this.db.withTransaction(async () => {
+    await this.db.withTransaction(async (tx) => {
       if (plan.mode === 'replace') {
-        await this.db.run('DELETE FROM profiles');
+        await tx.run('DELETE FROM profiles');
+        await tx.run('DELETE FROM active_session');
+        await tx.run('DELETE FROM rest_timer_state');
+        await tx.run('DELETE FROM app_settings');
       }
 
       for (const profile of bundle.profiles) {
-        await this.upsertProfileRow(profile);
+        await this.upsertProfileRowWithDb(tx, profile);
 
-        await this.db.run('DELETE FROM custom_exercises WHERE profile_id = ?', [profile.id]);
+        await tx.run('DELETE FROM custom_exercises WHERE profile_id = ?', [profile.id]);
         for (const custom of profile.customExercises) {
-          await this.db.run(
-            'INSERT INTO custom_exercises (id, profile_id, definition_json) VALUES (?, ?, ?)',
+          await tx.run(
+            `INSERT INTO custom_exercises (id, profile_id, definition_json)
+             VALUES (?, ?, ?)
+             ON CONFLICT(profile_id, id) DO UPDATE SET definition_json = excluded.definition_json`,
             [custom.id, profile.id, JSON.stringify(custom)]
           );
         }
 
-        for (const workout of profile.workouts) {
-          await this.saveWorkout(profile.id, workout);
+        const { workouts: healedWorkouts } = recomputePRsForWorkouts({
+          workouts: profile.workouts,
+          customExercises: profile.customExercises,
+        });
+
+        for (const workout of healedWorkouts) {
+          await this.saveWorkoutWithDb(tx, profile.id, workout);
         }
 
         for (const weight of profile.weights) {
-          await this.saveWeightEntry(profile.id, weight);
+          await this.saveWeightEntryWithDb(tx, profile.id, weight);
         }
 
         for (const meas of profile.measurements) {
-          await this.saveMeasurementEntry(profile.id, meas);
+          await this.saveMeasurementEntryWithDb(tx, profile.id, meas);
         }
       }
 
-      await this.setSetting('activeProfileId', bundle.activeProfileId);
-      await this.setSetting<ThemeMode>('theme', bundle.theme);
+      if (bundle.settings) {
+        const allowed = new Set<string>(EXPORTED_APP_SETTING_KEYS);
+        for (const [key, value] of Object.entries(bundle.settings)) {
+          if (allowed.has(key) && value !== undefined) {
+            await this.setSetting(key, value, tx);
+          }
+        }
+      }
+
+      await this.setSetting('activeProfileId', bundle.activeProfileId, tx);
+      await this.setSetting<ThemeMode>('theme', bundle.theme, tx);
 
       if (options.beforeCommitHook) {
         await options.beforeCommitHook();

@@ -15,6 +15,7 @@ import {
   formatSetSummary,
   formatTonnage,
   kgToUnit,
+  parseDateKeyParts,
   unitToKg,
 } from '../../src/domain/formatters';
 
@@ -75,5 +76,14 @@ describe('Precision Policy & Canonical Formatters', () => {
     expect(formatDuration(0)).toBe('—');
     expect(formatDuration(52)).toBe('52 min');
     expect(formatDuration(75)).toBe('1h 15m');
+  });
+
+  it('rejects impossible calendar dates in parseDateKeyParts while accepting leap days', () => {
+    expect(parseDateKeyParts('2026-02-30')).toBeNull();
+    expect(parseDateKeyParts('2025-02-29')).toBeNull();
+    expect(parseDateKeyParts('2026-04-31')).toBeNull();
+    expect(parseDateKeyParts('2026-13-01')).toBeNull();
+    expect(parseDateKeyParts('2024-02-29')).toEqual({ year: 2024, month: 2, day: 29 });
+    expect(parseDateKeyParts('2026-12-05')).toEqual({ year: 2026, month: 12, day: 5 });
   });
 });

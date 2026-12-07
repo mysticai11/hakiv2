@@ -9,10 +9,6 @@ import {
   getInitialCollapsedExerciseIds,
 } from '../../src/domain/workout/loggerTransitions';
 import type { WorkoutExercise } from '../../src/domain/types';
-import {
-  applyKeypadCopyPrev,
-  createKeypadDraft,
-} from '../../src/ui/keypad/keypadLogic';
 
 function makeExercise(
   id: string,
@@ -150,14 +146,14 @@ describe('Active Workout Logger Auto-Advance & Collapse Transitions', () => {
     });
   });
 
-  it('collapses final completed exercise and dismisses keypad when all sets are done', () => {
+  it('collapses final completed exercise and clears focus when all sets are done', () => {
     const exercises = [
       makeExercise('ex1', [{ id: 's1', isCompleted: true }]),
       makeExercise('ex2', [{ id: 's2', isCompleted: true }]),
     ];
 
     expect(findNextAutoAdvanceTarget(exercises, 1, 0)).toEqual({
-      action: 'dismiss_keypad',
+      action: 'clear_focus',
       collapsedExerciseId: 'ex2',
     });
   });
@@ -171,21 +167,5 @@ describe('Active Workout Logger Auto-Advance & Collapse Transitions', () => {
       ]),
     ];
     expect(getInitialCollapsedExerciseIds(exercises)).toEqual({ ex1: true });
-  });
-
-  it('Copy Prev populates weight and reps into keypad draft without losing precision', () => {
-    const draft = createKeypadDraft({
-      exerciseIndex: 0,
-      setIndex: 1,
-      field: 'reps',
-      weightKg: null,
-      reps: 0,
-      isBodyweight: false,
-      unit: 'kg',
-      rir: null,
-    });
-    const copied = applyKeypadCopyPrev(draft, 61.25, 9, 'kg');
-    expect(copied.weightText).toBe('61.25');
-    expect(copied.repsText).toBe('9');
   });
 });

@@ -3,8 +3,13 @@
  * Warmup ramps, duration snapping, session creation, set duplication, and finalization.
  */
 
-import { computeE1RM, getExerciseHistorySeries, isWorkingSet } from '../analytics';
-import { getExerciseById } from '../exercises/catalog';
+import {
+  computeE1RM,
+  getExerciseHistorySeries,
+  isWorkingSet,
+  matchesExerciseKey,
+} from '../analytics';
+import { getExerciseById, normalizeExerciseName } from '../exercises/catalog';
 import { computeSessionDurationMinutes } from '../timers';
 import type {
   ActiveSession,
@@ -387,4 +392,122 @@ export function computePostSetAutoJump(params: {
   }
 
   return { kind: 'none' };
+}
+
+function workoutChronologicalCompare(a: WorkoutRecord, b: WorkoutRecord): number {
+  const dateCmp = a.dateKey.localeCompare(b.dateKey);
+  if (dateCmp !== 0) return dateCmp;
+  const timeA = a.endTime ?? a.startTime ?? '';
+  const timeB = b.endTime ?? b.startTime ?? '';
+  const timeCmp = timeA.localeCompare(timeB);
+  if (timeCmp !== 0) return timeCmp;
+  return a.id.localeCompare(b.id);
+}
+
+export function resolveCanonicalExerciseKey(
+  ex: Pick<WorkoutExercise, 'exerciseId' | 'name'>,
+  customExercises: readonly ExerciseDefinition[] = []
+): string {
+  const cat = getExerciseById(ex.exerciseId || ex.name, customExercises);
+  if (cat) return `cat:${cat.id}`;
+  if (ex.exerciseId) return `id:${ex.exerciseId}`;
+  return `name:${normalizeExerciseName(ex.name)}`;
+}
+
+/**
+ * D2 (LOCKED): Returns true when an exercise has NO prior weighted <=10-rep e1RM history
+ * (either first-ever session on this lift OR only unweighted bodyweight sets logged so far),
+ * meaning today's first qualifying weighted set establishes the user's Baseline rather than a PR.
+ */
+export function isBaselineExerciseForSession(
+  priorWorkouts: readonly WorkoutRecord[],
+  exerciseIdOrName: string,
+  customExercises: readonly ExerciseDefinition[] = []
+): boolean {
+  for (const w of priorWorkouts) {
+    for (const ex of w.exercises) {
+      if (!matchesExerciseKey(ex, exerciseIdOrName, customExercises)) continue;
+      for (const s of ex.sets) {
+        if (!isWorkingSet(s)) continue;
+        if (computeE1RM(s.weightKg, s.reps) !== null) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Recomputes `isPR` flags deterministically for a single exercise (or across all exercises
+ * when `exerciseIdOrName` is omitted) in chronological workout order (`1.5`).
+ *
+ * Returns workouts sorted newest-first (`dateKey DESC, endTime DESC`) plus the list of
+ * workout IDs whose `isPR` flags changed so persistence can update only affected workouts.
+ */
+export function recomputePRsForWorkouts(params: {
+  readonly workouts: readonly WorkoutRecord[];
+  readonly customExercises?: readonly ExerciseDefinition[];
+  readonly exerciseIdOrName?: string;
+}): {
+  readonly workouts: WorkoutRecord[];
+  readonly changedWorkoutIds: readonly string[];
+} {
+  const custom = params.customExercises ?? [];
+  const chronological = [...params.workouts].sort(workoutChronologicalCompare);
+  const bestByKey = new Map<string, number>();
+  const changedIds = new Set<string>();
+
+  const recomputedChrono = chronological.map((workout) => {
+    let workoutChanged = false;
+    const nextExercises = workout.exercises.map((ex) => {
+      if (
+        params.exerciseIdOrName &&
+        !matchesExerciseKey(ex, params.exerciseIdOrName, custom)
+      ) {
+        return ex;
+      }
+
+      const key = resolveCanonicalExerciseKey(ex, custom);
+      let priorBestE1rm = bestByKey.get(key) ?? 0;
+      let exChanged = false;
+
+      const nextSets = ex.sets.map((s) => {
+        let nextIsPR = false;
+        if (isWorkingSet(s)) {
+          const e1rm = computeE1RM(s.weightKg, s.reps);
+          if (e1rm !== null) {
+            if (priorBestE1rm > 0 && e1rm > priorBestE1rm) {
+              nextIsPR = true;
+              priorBestE1rm = e1rm;
+            } else if (priorBestE1rm === 0) {
+              // First qualifying weighted <=10r set sets the Baseline (not a PR)
+              priorBestE1rm = e1rm;
+            }
+          }
+        }
+        if (Boolean(s.isPR) !== nextIsPR) {
+          exChanged = true;
+          workoutChanged = true;
+          return { ...s, isPR: nextIsPR };
+        }
+        return s;
+      });
+
+      bestByKey.set(key, priorBestE1rm);
+      return exChanged ? { ...ex, sets: nextSets } : ex;
+    });
+
+    if (workoutChanged) {
+      changedIds.add(workout.id);
+      return { ...workout, exercises: nextExercises };
+    }
+    return workout;
+  });
+
+  const sortedNewestFirst = recomputedChrono.sort((a, b) => workoutChronologicalCompare(b, a));
+  return {
+    workouts: sortedNewestFirst,
+    changedWorkoutIds: Array.from(changedIds),
+  };
 }

@@ -1,7 +1,7 @@
 /**
  * HAKIV2 `.haki` v1 Encrypted Vault Codec — 100% Pure TypeScript
  *
- * Preserves exact byte-level compatibility with legacy-reference/src/data/backupCrypto.js:
+ * Preserves exact byte-level compatibility with tests/parity/backend-fixtures/backupCrypto.js:
  * - format: 'HAKI_ENCRYPTED_VAULT', version: 1
  * - PBKDF2-HMAC-SHA-256, 100000 iterations, 16-byte salt, 256-bit key
  * - AES-256-GCM, 12-byte IV, 128-bit (16-byte) tag appended to ciphertext
@@ -21,7 +21,7 @@ export const HAKI_SALT_BYTES = 16;
 export const HAKI_IV_BYTES = 12;
 export const HAKI_KEY_LENGTH_BITS = 256;
 export const HAKI_TAG_LENGTH_BITS = 128;
-export const HAKI_MIN_PASSPHRASE_LENGTH = 6;
+export const HAKI_MIN_PASSPHRASE_LENGTH = 8;
 
 export interface HakiEncryptedContainer {
   readonly format: typeof HAKI_ENCRYPTED_FORMAT_ID;
@@ -49,7 +49,7 @@ const textDecoder = new TextDecoder();
 
 /**
  * CRITICAL COMPATIBILITY CONTRACT:
- * Key order MUST stay byte-identical to legacy-reference/src/data/backupCrypto.js:73-87.
+ * Key order MUST stay byte-identical to tests/parity/backend-fixtures/backupCrypto.js:73-87.
  */
 export function buildV1AadString(header: {
   readonly format: string;
@@ -154,7 +154,7 @@ export async function encryptHakiVault(
   }
 
   const jsonBytes = textEncoder.encode(JSON.stringify(payload));
-  let payloadBytes = jsonBytes;
+  let payloadBytes: Uint8Array = jsonBytes;
   let compressed = false;
 
   if (options.compress !== false && cryptoPort.gzip) {

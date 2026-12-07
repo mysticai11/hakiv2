@@ -1,18 +1,18 @@
 /**
  * Real SQLite WAL Adapter backed by Node 22 built-in `node:sqlite` (`DatabaseSync`).
- * Used by Vitest so Stage 2 persistence tests execute against a genuine SQLite engine
- * with WAL journal mode, foreign-key cascades, and real transactional rollbacks.
+ * Used by Vitest so persistence tests execute against a genuine SQLite engine
+ * with WAL journal mode, foreign-key cascades, mutex transactions, and SAVEPOINT nesting.
  */
 
 import { DatabaseSync } from 'node:sqlite';
 import type { DatabasePort, DatabaseRunResult, SqlValue } from './databasePort';
 import { runMigrations } from './migrations';
+import { createSafeSqlitePort } from './sqliteTransactionHelper';
 
 export async function openNodeSqliteDatabase(filename = ':memory:'): Promise<DatabasePort> {
   const db = new DatabaseSync(filename);
-  let txDepth = 0;
 
-  const adapter: DatabasePort = {
+  const adapter = createSafeSqlitePort({
     async exec(sql: string): Promise<void> {
       db.exec(sql);
     },
@@ -43,32 +43,10 @@ export async function openNodeSqliteDatabase(filename = ':memory:'): Promise<Dat
       return row ?? null;
     },
 
-    async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
-      txDepth += 1;
-      const isRoot = txDepth === 1;
-      if (isRoot) {
-        db.exec('BEGIN IMMEDIATE');
-      }
-      try {
-        const result = await fn();
-        if (isRoot) {
-          db.exec('COMMIT');
-        }
-        return result;
-      } catch (err) {
-        if (isRoot) {
-          db.exec('ROLLBACK');
-        }
-        throw err;
-      } finally {
-        txDepth -= 1;
-      }
-    },
-
     async close(): Promise<void> {
       db.close();
     },
-  };
+  });
 
   await runMigrations(adapter);
   return adapter;

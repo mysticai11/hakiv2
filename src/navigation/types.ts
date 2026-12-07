@@ -1,32 +1,26 @@
-import type { NavigatorScreenParams } from '@react-navigation/native';
-import type { CanonicalMuscleId } from '../domain/types';
-
-export type HistorySubTab = 'workouts' | 'calendar' | 'stats';
-export type BodySubTab = 'weight' | 'measure';
-
 export type MainTabParamList = {
-  Today: undefined;
   Train: undefined;
-  History:
-    | {
-        initialTab?: HistorySubTab;
-        focusMuscles?: boolean;
-        focusMuscle?: CanonicalMuscleId;
-        initialAtlasMode?: 'volume' | 'recovery';
-      }
-    | undefined;
+  Programs: undefined;
+  History: undefined;
 };
 
 export type RootStackParamList = {
-  MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
-  WorkoutLogger: { id: string };
-  WorkoutDetail: { workoutId: string };
-  Body: { initialTab?: BodySubTab } | undefined;
-  Profile: undefined;
-  Onboarding: { isReplay?: boolean } | undefined;
-  Settings: undefined;
-  SplitManager: undefined;
+  Onboarding: undefined;
+  MainTabs: undefined;
+  ActiveWorkoutModal: undefined;
+  SplitSimulator: undefined;
+  MesocyclePlanner: undefined;
   ExerciseLibrary: undefined;
-  PRsList: undefined;
-  ComponentGallery: undefined;
+  LiftDossier: { readonly exerciseId: string };
+  WorkoutDetail: { readonly workoutId: string };
+  PosterStudio: {
+    readonly scope: 'day' | 'week' | 'month';
+    readonly workoutId?: string;
+    readonly anchorDateKey?: string;
+    readonly monthKey?: string;
+  };
+  BodyTrend: undefined;
+  IronPassport: undefined;
+  SettingsVault: undefined;
+  DevGallery: undefined;
 };

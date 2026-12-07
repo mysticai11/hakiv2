@@ -21,7 +21,6 @@ import {
 import type { ActiveSession, WorkoutExercise, WorkoutRecord } from '../../src/domain/types';
 import { computePostSetAutoJump } from '../../src/domain/workout';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
-import { getThemeTokens } from '../../src/theme/tokens';
 
 function makeExercise(
   id: string,
@@ -50,8 +49,8 @@ function makeExercise(
 }
 
 describe('Multi-Split Preset Catalog & Full Split Studio CRUD', () => {
-  it('verifies all 6 split presets reference valid catalog exercises and valid schedules', () => {
-    expect(SPLIT_PRESETS).toHaveLength(6);
+  it('verifies all 7 split presets reference valid catalog exercises and valid schedules', () => {
+    expect(SPLIT_PRESETS).toHaveLength(7);
 
     for (const preset of SPLIT_PRESETS) {
       const program = createProgramFromPreset(preset.id, '2026-04-01');
@@ -228,7 +227,7 @@ describe('Share Poster Overhaul & Selfie Dark/Light Tokens', () => {
     ],
   };
 
-  it('builds 4:5 summary model with setsRepsSummary, lifts count, and 6-row cap + overflow', () => {
+  it('builds 4:5 summary model with setsRepsSummary, lifts count, and all 7 exercises visible without overflow', () => {
     const model = buildWorkoutPosterModel({
       workout: sampleWorkout,
       unit: 'kg',
@@ -237,13 +236,13 @@ describe('Share Poster Overhaul & Selfie Dark/Light Tokens', () => {
     });
 
     expect(model.totalLiftsCount).toBe(7);
-    expect(model.rows).toHaveLength(6);
-    expect(model.overflowCount).toBe(1);
-    expect(model.overflowLabel).toBe('+1 more lift');
+    expect(model.rows).toHaveLength(7);
+    expect(model.overflowCount).toBe(0);
+    expect(model.overflowLabel).toBeNull();
     expect(model.rows[0]?.setsRepsSummary).toBe('3×8 · 80 kg');
   });
 
-  it('caps 9:16 selfie model to top 3 lifts and exposes Dark & Light posterSelfie tokens', () => {
+  it('shows up to 7 exercises cleanly in 9:16 selfie model without UI theme coupling', () => {
     const model = buildWorkoutPosterModel({
       workout: sampleWorkout,
       unit: 'kg',
@@ -252,14 +251,9 @@ describe('Share Poster Overhaul & Selfie Dark/Light Tokens', () => {
       hasBackgroundPhoto: true,
     });
 
-    expect(model.rows).toHaveLength(3);
-    expect(model.overflowCount).toBe(4);
-    expect(model.overflowLabel).toBe('+4 more lifts');
-
-    const darkSelfie = getThemeTokens('dark').color.posterSelfie;
-    const lightSelfie = getThemeTokens('light').color.posterSelfie;
-    expect(darkSelfie.cardBg).not.toBe(lightSelfie.cardBg);
-    expect(darkSelfie.inkPrimary).not.toBe(lightSelfie.inkPrimary);
+    expect(model.rows).toHaveLength(7);
+    expect(model.overflowCount).toBe(0);
+    expect(model.overflowLabel).toBeNull();
     expect(model.compactDurationLabel).toBe('54m');
     expect(model.stats[2]).toEqual({ label: 'TIME', value: '54m' });
   });

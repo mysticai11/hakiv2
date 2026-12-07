@@ -1,0 +1,56 @@
+appId: app.haki.strength
+name: Effortless Auto-Jump Logger, Set Types, Lift Menu, Minimize & Finish
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "train-start-workout-btn"
+    timeout: 6000
+- tapOn:
+    id: "train-start-workout-btn"
+- assertVisible:
+    id: "log-active-set-btn"
+- tapOn:
+    id: "log-active-set-btn"
+- assertVisible:
+    id: "undo-log-btn"
+- tapOn:
+    id: "undo-log-btn"
+- tapOn:
+    id: "log-active-set-btn"
+- tapOn:
+    id: "workout-pause-toggle-btn"
+- tapOn:
+    id: "workout-pause-toggle-btn"
+- tapOn:
+    id: "logger-lift-menu-btn"
+- assertVisible:
+    id: "lift-menu-sheet"
+- assertVisible:
+    id: "lift-set-type-track"
+- tapOn:
+    id: "set-type-drop"
+- tapOn:
+    id: "lift-tab-plates"
+- assertVisible:
+    id: "plates-calc-summary"
+- tapOn:
+    id: "lift-menu-done-btn"
+- tapOn:
+    id: "workout-minimize-btn"
+- assertVisible:
+    id: "resume-workout-strip"
+- tapOn:
+    id: "resume-workout-strip"
+- tapOn:
+    id: "workout-finish-btn"
+- assertVisible:
+    id: "finish-workout-chain-sheet"
+- tapOn:
+    id: "finish-confirm-save-btn"
+- assertVisible:
+    id: "finish-done-btn"
+- tapOn:
+    id: "finish-done-btn"
+- assertVisible:
+    id: "train-start-workout-btn"

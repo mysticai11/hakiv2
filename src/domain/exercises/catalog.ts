@@ -3,6 +3,7 @@
  */
 
 import type { CanonicalMuscleId, ExerciseDefinition, MuscleId, WorkoutExercise } from '../types';
+import { EXTENDED_EXERCISE_PACK } from './extendedPack';
 
 export const CANONICAL_MUSCLE_ORDER: readonly CanonicalMuscleId[] = [
   'chest',
@@ -115,6 +116,9 @@ export const EXERCISE_CATALOG: readonly ExerciseDefinition[] = [
   { id: 'hanging_leg_raise', legacyIds: [], name: 'Hanging Leg Raise', primaryMuscle: 'core', movementPattern: 'isolation', equipment: 'bodyweight', swapGroup: 'core_flexion', sets: 3, reps: '10-15', rest: 60, cue: 'Curl pelvis up, control descent', bodyweight: true },
   { id: 'ab_wheel', legacyIds: [], name: 'Ab Wheel Rollout', primaryMuscle: 'core', movementPattern: 'carry', equipment: 'bodyweight', swapGroup: 'core_anti_extension', sets: 3, reps: '8-12', rest: 60, cue: 'Keep core braced, avoid lower back sag', bodyweight: true },
   { id: 'plank', legacyIds: [], name: 'Plank', primaryMuscle: 'core', movementPattern: 'carry', equipment: 'bodyweight', swapGroup: 'core_anti_extension', sets: 3, reps: '45-60s', rest: 60, cue: 'Squeeze glutes and abs', bodyweight: true },
+
+  // v3 additive pack (Dumbbells-Only + Hotel/Bodyweight profiles)
+  ...EXTENDED_EXERCISE_PACK,
 ] as const;
 
 export function normalizeExerciseName(value: string | null | undefined): string {

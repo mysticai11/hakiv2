@@ -1,0 +1,42 @@
+appId: app.haki.strength
+name: History Timeline, Consistency Stats, Repeat Workout & High-DPI Poster Studio
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "main-tab-history"
+    timeout: 6000
+- tapOn:
+    id: "main-tab-history"
+- assertVisible:
+    id: "history-tab-stats"
+- tapOn:
+    id: "history-tab-stats"
+- assertVisible:
+    id: "stats-consistency-pct"
+- assertVisible:
+    id: "stats-daily-activity-card"
+- tapOn:
+    id: "stats-window-7"
+- tapOn:
+    id: "history-tab-timeline"
+- tapOn:
+    id: "history-share-month-btn"
+- assertVisible:
+    id: "poster-preview-stage"
+- tapOn:
+    id: "poster-theme-light"
+- tapOn:
+    id: "poster-aspect-916"
+- assertVisible:
+    id: "poster-export-btn"
+- tapOn:
+    id: "poster-back-btn"
+- tapOn:
+    id: "history-body-trend-btn"
+- assertVisible:
+    id: "tape-unit-track"
+- tapOn:
+    id: "tape-unit-in"
+- tapOn:
+    id: "body-trend-back-btn"

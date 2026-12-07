@@ -7,6 +7,7 @@
  * - Handles legacy v1/v2/v3 `.json`, legacy `app: 'regain'`, and multi-profile backups safely.
  */
 
+import { LOAD_MODES, SET_CONTEXT_TAGS, type LoadMode, type SetContextTag } from '../core/types';
 import { createFullBody3DayProgram, deriveProgramTargets, programToSplitShape } from '../program';
 import type {
   BackupDryRunSummary,
@@ -53,6 +54,27 @@ function normalizeSet(raw: Record<string, unknown>, index: number, workoutId: st
     effortSelected: Boolean(raw.effortSelected),
     isPR: Boolean(raw.isPR),
     completedAtMs: typeof raw.completedAtMs === 'number' ? raw.completedAtMs : null,
+    // v3 optional fields: absent in older backups, preserved & deduplicated when present.
+    loadMode:
+      typeof raw.loadMode === 'string' && (LOAD_MODES as readonly string[]).includes(raw.loadMode)
+        ? (raw.loadMode as LoadMode)
+        : null,
+    bodyweightKgSnapshot:
+      typeof raw.bodyweightKgSnapshot === 'number' &&
+      Number.isFinite(raw.bodyweightKgSnapshot) &&
+      raw.bodyweightKgSnapshot > 0
+        ? raw.bodyweightKgSnapshot
+        : null,
+    contextTags: Array.isArray(raw.contextTags)
+      ? Array.from(
+          new Set(
+            raw.contextTags.filter(
+              (t): t is SetContextTag =>
+                typeof t === 'string' && (SET_CONTEXT_TAGS as readonly string[]).includes(t)
+            )
+          )
+        )
+      : undefined,
   };
 }
 
@@ -251,6 +273,11 @@ export function normalizeIncomingVaultPayload(raw: Record<string, unknown>): {
       ? asString(raw.activeProfileId)
       : profiles[0]!.id;
 
+  const rawSettings =
+    raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)
+      ? (raw.settings as Record<string, unknown>)
+      : undefined;
+
   return {
     sourceApp,
     bundle: {
@@ -261,12 +288,17 @@ export function normalizeIncomingVaultPayload(raw: Record<string, unknown>): {
       theme: raw.theme === 'light' ? 'light' : 'dark',
       activeProfileId,
       profiles,
+      ...(rawSettings ? { settings: rawSettings } : {}),
     },
   };
 }
 
-function workoutTimestampKey(w: WorkoutRecord): string {
-  return w.endTime || w.startTime || `${w.dateKey}T00:00:00.000Z`;
+function workoutTimestampMs(w: WorkoutRecord): number {
+  const iso = w.endTime || w.startTime || `${w.dateKey}T00:00:00.000Z`;
+  const ms = Date.parse(iso);
+  if (Number.isFinite(ms)) return ms;
+  const fallback = Date.parse(`${w.dateKey}T00:00:00.000Z`);
+  return Number.isFinite(fallback) ? fallback : 0;
 }
 
 function countSets(workouts: readonly WorkoutRecord[]): number {
@@ -355,7 +387,7 @@ export function planVaultRestore(
         workoutMap.set(incW.id, incW);
         workoutsAdded += 1;
         setsAdded += countSets([incW]);
-      } else if (workoutTimestampKey(incW) > workoutTimestampKey(prev)) {
+      } else if (workoutTimestampMs(incW) > workoutTimestampMs(prev)) {
         workoutMap.set(incW.id, incW);
         workoutsUpdated += 1;
       } else {
@@ -396,11 +428,20 @@ export function planVaultRestore(
     });
   }
 
+  const mergedSettings =
+    existingBundle.settings || incoming.settings
+      ? {
+          ...(existingBundle.settings ?? {}),
+          ...(incoming.settings ?? {}),
+        }
+      : undefined;
+
   return {
     mode: 'merge',
     resultingBundle: {
       ...existingBundle,
       profiles: Array.from(existingProfileMap.values()),
+      ...(mergedSettings ? { settings: mergedSettings } : {}),
     },
     summary: {
       mode: 'merge',
