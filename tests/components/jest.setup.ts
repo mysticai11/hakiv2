@@ -64,7 +64,18 @@ jest.mock('react-native-reanimated', () => {
       };
       return box;
     },
+    makeMutable: <T,>(initial: T) => {
+      const box = {
+        value: initial,
+        get: () => box.value,
+        set: (next: T) => {
+          box.value = next;
+        },
+      };
+      return box;
+    },
     useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
+    useAnimatedProps: (updater: () => Record<string, unknown>) => updater(),
     useAnimatedReaction: () => undefined,
     useDerivedValue: <T,>(updater: () => T) => ({ value: updater(), get: updater }),
     useReducedMotion: () => false,

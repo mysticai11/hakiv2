@@ -97,7 +97,10 @@ export interface ActiveSessionStoreState {
   readonly lastDeletedMeasurement: MeasurementEntry | null;
   readonly lastCompletedSummary: CompletedWorkoutSummary | null;
   readonly exerciseStickyNotes: Readonly<Record<string, string>>;
+  readonly focusedExerciseIndex: number;
+  readonly focusedSetIndex: number;
 
+  setActiveFocusCursor: (exerciseIndex: number, setIndex: number) => void;
   bindRepository: (repo: VaultRepository) => void;
   getRepository: () => VaultRepository | null;
   hydrate: () => Promise<void>;
@@ -364,6 +367,14 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
   lastDeletedMeasurement: null,
   lastCompletedSummary: null,
   exerciseStickyNotes: {},
+  focusedExerciseIndex: 0,
+  focusedSetIndex: 0,
+
+  setActiveFocusCursor: (exerciseIndex, setIndex) =>
+    set({
+      focusedExerciseIndex: Math.max(0, exerciseIndex),
+      focusedSetIndex: Math.max(0, setIndex),
+    }),
 
   bindRepository: (repo) => {
     clearPendingDebounceTimer();
@@ -447,12 +458,25 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         onboardingCompleted: resolvedOnboardingCompleted,
       });
 
+      let initialExIdx = 0;
+      let initialSetIdx = 0;
+      if (activeSession) {
+        const foundEx = activeSession.exercises.findIndex((ex) => ex.sets.some((s) => !s.isCompleted));
+        if (foundEx >= 0) {
+          initialExIdx = foundEx;
+          const foundSet = activeSession.exercises[foundEx]?.sets.findIndex((s) => !s.isCompleted) ?? 0;
+          initialSetIdx = Math.max(0, foundSet);
+        }
+      }
+
       set({
         status: 'ready',
         errorMessage: null,
         profile,
         activeSession,
         restTimer,
+        focusedExerciseIndex: initialExIdx,
+        focusedSetIndex: initialSetIdx,
         exerciseStickyNotes:
           exerciseStickyNotes && typeof exerciseStickyNotes === 'object' ? exerciseStickyNotes : {},
       });
@@ -477,7 +501,13 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       customExercises: profile?.customExercises ?? [],
       isExtra,
     });
-    set({ activeSession: session, lastDeletedSet: null, lastCompletedSummary: null });
+    set({
+      activeSession: session,
+      focusedExerciseIndex: 0,
+      focusedSetIndex: 0,
+      lastDeletedSet: null,
+      lastCompletedSummary: null,
+    });
     await persistSessionWriteThrough(session, nowMs);
     return session;
   },
@@ -499,7 +529,13 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       nowMs,
       name,
     });
-    set({ activeSession: session, lastDeletedSet: null, lastCompletedSummary: null });
+    set({
+      activeSession: session,
+      focusedExerciseIndex: 0,
+      focusedSetIndex: 0,
+      lastDeletedSet: null,
+      lastCompletedSummary: null,
+    });
     await persistSessionWriteThrough(session, nowMs);
     return session;
   },
@@ -535,7 +571,13 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       accumulatedPausedMs: 0,
       exercises,
     };
-    set({ activeSession: session, lastDeletedSet: null, lastCompletedSummary: null });
+    set({
+      activeSession: session,
+      focusedExerciseIndex: 0,
+      focusedSetIndex: 0,
+      lastDeletedSet: null,
+      lastCompletedSummary: null,
+    });
     await persistSessionWriteThrough(session, nowMs);
     return session;
   },
@@ -1211,6 +1253,8 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
       set({
         profile: updatedProfile,
         activeSession: null,
+        focusedExerciseIndex: 0,
+        focusedSetIndex: 0,
         restTimer: createIdleRestTimerState(),
         lastDeletedSet: null,
         lastCompletedSummary: summary,
@@ -1252,6 +1296,8 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
     await restTimerService.stop();
     set({
       activeSession: null,
+      focusedExerciseIndex: 0,
+      focusedSetIndex: 0,
       restTimer: createIdleRestTimerState(),
       lastDeletedSet: null,
     });

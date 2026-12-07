@@ -1,8 +1,93 @@
-import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import Animated, { Easing, FadeIn, useReducedMotion } from 'react-native-reanimated';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Polygon, Stop, Text as SvgText } from 'react-native-svg';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { StyleSheet, Text, View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  Easing,
+  FadeIn,
+  useDerivedValue,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import Svg, {
+  Circle,
+  Defs,
+  Line,
+  LinearGradient,
+  Path,
+  Polygon,
+  Stop,
+  Text as SvgText,
+} from 'react-native-svg';
+import { isSkiaGpuAvailable } from '../graphics/skiaGuard';
+import { triggerWorkletHaptic } from '../native/haptics';
 import { useTheme } from '../theme';
+
+interface SkiaChartModule {
+  readonly Canvas: React.ComponentType<{
+    style?: ViewStyle;
+    pointerEvents?: 'none';
+    children?: React.ReactNode;
+  }>;
+  readonly Path: React.ComponentType<{
+    path: unknown;
+    color?: string;
+    style?: 'stroke' | 'fill';
+    strokeWidth?: number;
+    start?: number;
+    end?: number;
+    strokeCap?: 'round' | 'butt' | 'square';
+    strokeJoin?: 'round' | 'miter' | 'bevel';
+    opacity?: number;
+  }>;
+  readonly Circle: React.ComponentType<{
+    cx: number;
+    cy: number;
+    r: number;
+    color?: string;
+  }>;
+  readonly Line: React.ComponentType<{
+    p1: { readonly x: number; readonly y: number };
+    p2: { readonly x: number; readonly y: number };
+    color?: string;
+    strokeWidth?: number;
+  }>;
+  readonly Skia: {
+    readonly Path: {
+      readonly MakeFromSVGString: (d: string) => unknown;
+    };
+  };
+  readonly interpolatePaths: (value: number, input: number[], output: unknown[]) => unknown;
+}
+
+let cachedSkiaCharts: SkiaChartModule | null | undefined;
+function getSkiaChartDeps(): SkiaChartModule | null {
+  if (cachedSkiaCharts !== undefined) return cachedSkiaCharts;
+  if (!isSkiaGpuAvailable()) {
+    cachedSkiaCharts = null;
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('react-native-skia') as Partial<SkiaChartModule>;
+    if (
+      mod.Canvas &&
+      mod.Path &&
+      mod.Circle &&
+      mod.Line &&
+      mod.Skia?.Path?.MakeFromSVGString &&
+      mod.interpolatePaths
+    ) {
+      cachedSkiaCharts = mod as SkiaChartModule;
+      return cachedSkiaCharts;
+    }
+  } catch {
+    cachedSkiaCharts = null;
+  }
+  cachedSkiaCharts = null;
+  return null;
+}
 
 export interface ChartPoint {
   readonly label: string;
@@ -38,7 +123,7 @@ export function ChartLowDataState({
         {
           backgroundColor: palette.surface,
           borderColor: palette.hairline,
-          borderTopColor: palette.specularRim,
+          borderTopColor: palette.bevelTop,
           borderRadius: radii.lg,
           padding: spacing.lg,
         },
@@ -89,9 +174,70 @@ export interface LineCurveChartProps {
   readonly accessibilitySummary: string;
 }
 
+function SkiaLineLayer({
+  deps,
+  width,
+  height,
+  lineD,
+  areaD,
+  lineColor,
+  areaColor,
+  revealDurationMs,
+  reducedMotion,
+}: {
+  readonly deps: SkiaChartModule;
+  readonly width: number;
+  readonly height: number;
+  readonly lineD: string;
+  readonly areaD: string;
+  readonly lineColor: string;
+  readonly areaColor: string;
+  readonly revealDurationMs: number;
+  readonly reducedMotion: boolean;
+}): React.JSX.Element | null {
+  const reveal = useSharedValue(reducedMotion ? 1 : 0);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      reveal.value = 1;
+      return;
+    }
+    reveal.value = 0;
+    reveal.value = withTiming(1, {
+      duration: revealDurationMs,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [lineD, reducedMotion, reveal, revealDurationMs]);
+
+  const skLine = useMemo(() => deps.Skia.Path.MakeFromSVGString(lineD), [deps, lineD]);
+  const skArea = useMemo(
+    () => (areaD ? deps.Skia.Path.MakeFromSVGString(areaD) : null),
+    [deps, areaD]
+  );
+
+  if (!skLine) return null;
+  const { Canvas, Path: SkPathNode } = deps;
+
+  return (
+    <Canvas style={{ position: 'absolute', top: 0, start: 0, width, height }} pointerEvents="none">
+      {skArea ? <SkPathNode path={skArea} color={areaColor} style="fill" opacity={0.45} /> : null}
+      <SkPathNode
+        path={skLine}
+        color={lineColor}
+        style="stroke"
+        strokeWidth={2.5}
+        strokeCap="round"
+        strokeJoin="round"
+        start={0}
+        end={reveal as unknown as number}
+      />
+    </Canvas>
+  );
+}
+
 /**
- * Annotated line + shaded area chart with dashed baseline reference, start/peak value labels,
- * month/date markers, and zero ungrounded axes (`SKILL.md` High-Clarity Chart Standard).
+ * Interactive annotated line + shaded area chart with Reanimated draw reveal, touch scrub crosshair,
+ * live `triggerWorkletHaptic('selection')`, dashed baseline reference, and fixed-height scrub strip.
  */
 export function LineCurveChart({
   headline,
@@ -102,8 +248,10 @@ export function LineCurveChart({
   accessibilitySummary,
 }: LineCurveChartProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, motion, elevation } = useTheme();
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = Boolean(useReducedMotion());
   const [chartWidth, setChartWidth] = useState(296);
+  const [scrubIndex, setScrubIndex] = useState<number | null>(null);
+  const lastScrubShared = useSharedValue(-1);
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
@@ -144,8 +292,37 @@ export function LineCurveChart({
         ? padTop + (1 - (referenceValue - minVal) / span) * innerH
         : null;
 
-    return { coords, lineD, areaD, refY };
+    return { coords, lineD, areaD, refY, innerW };
   }, [points, referenceValue, chartWidth]);
+
+  const updateScrubFromWorklet = useCallback((idx: number | null) => {
+    setScrubIndex(idx);
+  }, []);
+
+  const panGesture = useMemo(() => {
+    const count = points.length;
+    const innerW = Math.max(40, chartWidth - padX * 2);
+    return Gesture.Pan()
+      .enabled(count >= 2)
+      .activeOffsetX([-6, 6])
+      .onUpdate((e) => {
+        const t = Math.max(0, Math.min(1, (e.x - padX) / innerW));
+        const nearest = Math.round(t * (count - 1));
+        if (nearest !== lastScrubShared.value) {
+          lastScrubShared.value = nearest;
+          triggerWorkletHaptic('selection');
+          scheduleOnRN(updateScrubFromWorklet, nearest);
+        }
+      })
+      .onFinalize(() => {
+        lastScrubShared.value = -1;
+        scheduleOnRN(updateScrubFromWorklet, null);
+      });
+  }, [points.length, chartWidth, lastScrubShared, updateScrubFromWorklet]);
+
+  const skiaDeps = getSkiaChartDeps();
+  const scrubbedCoord =
+    scrubIndex !== null && geometry ? geometry.coords[scrubIndex] ?? null : null;
 
   return (
     <Animated.View
@@ -160,130 +337,178 @@ export function LineCurveChart({
         {
           backgroundColor: palette.surface,
           borderColor: palette.hairline,
-          borderTopColor: palette.specularRim,
+          borderTopColor: palette.bevelTop,
           borderRadius: radii.lg,
           padding: spacing.lg,
         },
       ]}
     >
-      <Text
-        style={{
-          color: palette.sage,
-          fontFamily: fonts.sansMedium,
-          fontSize: typeScale.meta.fontSize,
-          marginBottom: spacing.xs,
-        }}
-      >
-        {headline}
-      </Text>
+      <View style={styles.headlineRow}>
+        <Text
+          numberOfLines={1}
+          style={{
+            flex: 1,
+            color: palette.sage,
+            fontFamily: fonts.sansMedium,
+            fontSize: typeScale.meta.fontSize,
+          }}
+        >
+          {headline}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.tabnum,
+            {
+              color: scrubbedCoord ? palette.accent : palette.inkTertiary,
+              fontFamily: fonts.monoMedium,
+              fontSize: typeScale.monoMicro.fontSize,
+              minHeight: 18,
+            },
+          ]}
+        >
+          {scrubbedCoord ? `${scrubbedCoord.pt.label}  ${scrubbedCoord.pt.displayValue} ${unitLabel}` : ''}
+        </Text>
+      </View>
 
-      <View onLayout={handleLayout}>
-        {geometry ? (
-          <Svg width={chartWidth} height={plotHeight}>
-            <Defs>
-              <LinearGradient id="lineCurveArea" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor={palette.accent} stopOpacity="0.22" />
-                <Stop offset="1" stopColor={palette.accent} stopOpacity="0" />
-              </LinearGradient>
-            </Defs>
-            <Line
-              x1={padX}
-              y1={plotHeight - padBot}
-              x2={chartWidth - padX}
-              y2={plotHeight - padBot}
-              stroke={palette.hairline}
-              strokeWidth={1}
-            />
-            {geometry.refY !== null ? (
-              <>
+      <GestureDetector gesture={panGesture}>
+        <View onLayout={handleLayout} style={{ marginTop: spacing.xs, position: 'relative' }}>
+          {geometry ? (
+            <>
+              <Svg width={chartWidth} height={plotHeight}>
+                <Defs>
+                  <LinearGradient id="lineCurveArea" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0" stopColor={palette.accent} stopOpacity="0.22" />
+                    <Stop offset="1" stopColor={palette.accent} stopOpacity="0" />
+                  </LinearGradient>
+                </Defs>
                 <Line
                   x1={padX}
-                  y1={geometry.refY}
+                  y1={plotHeight - padBot}
                   x2={chartWidth - padX}
-                  y2={geometry.refY}
-                  stroke={palette.hairlineStrong}
-                  strokeDasharray="5 4"
+                  y2={plotHeight - padBot}
+                  stroke={palette.hairline}
                   strokeWidth={1}
                 />
-                {referenceLabel ? (
+                {geometry.refY !== null ? (
+                  <>
+                    <Line
+                      x1={padX}
+                      y1={geometry.refY}
+                      x2={chartWidth - padX}
+                      y2={geometry.refY}
+                      stroke={palette.hairlineStrong}
+                      strokeDasharray="5 4"
+                      strokeWidth={1}
+                    />
+                    {referenceLabel ? (
+                      <SvgText
+                        x={padX + 2}
+                        y={Math.max(12, geometry.refY - 6)}
+                        fill={palette.inkTertiary}
+                        fontSize={10}
+                        fontFamily={fonts.monoRegular}
+                      >
+                        {referenceLabel}
+                      </SvgText>
+                    ) : null}
+                  </>
+                ) : null}
+                {!skiaDeps && geometry.areaD ? (
+                  <Path d={geometry.areaD} fill="url(#lineCurveArea)" />
+                ) : null}
+                {!skiaDeps && geometry.coords.length >= 2 ? (
+                  <Path d={geometry.lineD} stroke={palette.accent} strokeWidth={2.5} fill="none" />
+                ) : null}
+                {scrubbedCoord ? (
+                  <Line
+                    x1={scrubbedCoord.x}
+                    y1={padTop - 4}
+                    x2={scrubbedCoord.x}
+                    y2={plotHeight - padBot}
+                    stroke={palette.accent}
+                    strokeDasharray="3 3"
+                    strokeWidth={1.2}
+                  />
+                ) : null}
+                {geometry.coords.map((c, idx) => {
+                  const isLast = idx === geometry.coords.length - 1;
+                  const isActive = idx === scrubIndex;
+                  return (
+                    <Circle
+                      key={`${c.pt.label}-${idx}`}
+                      cx={c.x}
+                      cy={c.y}
+                      r={isActive ? 6 : isLast ? 5 : 3.5}
+                      fill={isLast ? palette.sage : palette.accent}
+                    />
+                  );
+                })}
+                {geometry.coords.length >= 1 ? (
                   <SvgText
-                    x={padX + 2}
-                    y={Math.max(12, geometry.refY - 6)}
+                    x={geometry.coords[0]!.x}
+                    y={Math.max(12, geometry.coords[0]!.y - 10)}
+                    fill={palette.inkSecondary}
+                    fontSize={10}
+                    textAnchor="middle"
+                    fontFamily={fonts.monoMedium}
+                  >
+                    {geometry.coords[0]!.pt.displayValue}
+                  </SvgText>
+                ) : null}
+                {geometry.coords.length >= 2 ? (
+                  <SvgText
+                    x={geometry.coords[geometry.coords.length - 1]!.x - 6}
+                    y={Math.max(12, geometry.coords[geometry.coords.length - 1]!.y - 10)}
+                    fill={palette.sage}
+                    fontSize={11}
+                    textAnchor="end"
+                    fontFamily={fonts.monoMedium}
+                  >
+                    {`${geometry.coords[geometry.coords.length - 1]!.pt.displayValue} ${unitLabel}`}
+                  </SvgText>
+                ) : null}
+                {geometry.coords.length >= 1 ? (
+                  <SvgText
+                    x={padX}
+                    y={plotHeight - 6}
                     fill={palette.inkTertiary}
                     fontSize={10}
                     fontFamily={fonts.monoRegular}
                   >
-                    {referenceLabel}
+                    {geometry.coords[0]!.pt.label}
                   </SvgText>
                 ) : null}
-              </>
-            ) : null}
-            {geometry.areaD ? <Path d={geometry.areaD} fill="url(#lineCurveArea)" /> : null}
-            {geometry.coords.length >= 2 ? (
-              <Path d={geometry.lineD} stroke={palette.accent} strokeWidth={2.5} fill="none" />
-            ) : null}
-            {geometry.coords.map((c, idx) => {
-              const isLast = idx === geometry.coords.length - 1;
-              return (
-                <Circle
-                  key={`${c.pt.label}-${idx}`}
-                  cx={c.x}
-                  cy={c.y}
-                  r={isLast ? 5 : 3.5}
-                  fill={isLast ? palette.sage : palette.accent}
+                {geometry.coords.length >= 2 ? (
+                  <SvgText
+                    x={chartWidth - padX}
+                    y={plotHeight - 6}
+                    fill={palette.inkTertiary}
+                    fontSize={10}
+                    textAnchor="end"
+                    fontFamily={fonts.monoRegular}
+                  >
+                    {geometry.coords[geometry.coords.length - 1]!.pt.label}
+                  </SvgText>
+                ) : null}
+              </Svg>
+              {skiaDeps && geometry.coords.length >= 2 ? (
+                <SkiaLineLayer
+                  deps={skiaDeps}
+                  width={chartWidth}
+                  height={plotHeight}
+                  lineD={geometry.lineD}
+                  areaD={geometry.areaD}
+                  lineColor={palette.accent}
+                  areaColor={palette.accentSoft}
+                  revealDurationMs={motion.durationMs.chartReveal}
+                  reducedMotion={reducedMotion}
                 />
-              );
-            })}
-            {geometry.coords.length >= 1 ? (
-              <SvgText
-                x={geometry.coords[0]!.x}
-                y={Math.max(12, geometry.coords[0]!.y - 10)}
-                fill={palette.inkSecondary}
-                fontSize={10}
-                textAnchor="middle"
-                fontFamily={fonts.monoMedium}
-              >
-                {geometry.coords[0]!.pt.displayValue}
-              </SvgText>
-            ) : null}
-            {geometry.coords.length >= 2 ? (
-              <SvgText
-                x={geometry.coords[geometry.coords.length - 1]!.x - 6}
-                y={Math.max(12, geometry.coords[geometry.coords.length - 1]!.y - 10)}
-                fill={palette.sage}
-                fontSize={11}
-                textAnchor="end"
-                fontFamily={fonts.monoMedium}
-              >
-                {`${geometry.coords[geometry.coords.length - 1]!.pt.displayValue} ${unitLabel}`}
-              </SvgText>
-            ) : null}
-            {geometry.coords.length >= 1 ? (
-              <SvgText
-                x={padX}
-                y={plotHeight - 6}
-                fill={palette.inkTertiary}
-                fontSize={10}
-                fontFamily={fonts.monoRegular}
-              >
-                {geometry.coords[0]!.pt.label}
-              </SvgText>
-            ) : null}
-            {geometry.coords.length >= 2 ? (
-              <SvgText
-                x={chartWidth - padX}
-                y={plotHeight - 6}
-                fill={palette.inkTertiary}
-                fontSize={10}
-                textAnchor="end"
-                fontFamily={fonts.monoRegular}
-              >
-                {geometry.coords[geometry.coords.length - 1]!.pt.label}
-              </SvgText>
-            ) : null}
-          </Svg>
-        ) : null}
-      </View>
+              ) : null}
+            </>
+          ) : null}
+        </View>
+      </GestureDetector>
     </Animated.View>
   );
 }
@@ -300,14 +525,77 @@ export interface SplitRadarChartProps {
   readonly accessibilitySummary: string;
 }
 
+function SkiaRadarMorphLayer({
+  deps,
+  size,
+  pathD,
+  strokeColor,
+  fillColor,
+  morphDurationMs,
+  reducedMotion,
+}: {
+  readonly deps: SkiaChartModule;
+  readonly size: number;
+  readonly pathD: string;
+  readonly strokeColor: string;
+  readonly fillColor: string;
+  readonly morphDurationMs: number;
+  readonly reducedMotion: boolean;
+}): React.JSX.Element | null {
+  const [morphPair, setMorphPair] = useState<{ readonly prev: string; readonly next: string }>(() => ({
+    prev: pathD,
+    next: pathD,
+  }));
+  const morphProgress = useSharedValue(1);
+
+  useEffect(() => {
+    setMorphPair((curr) => (curr.next === pathD ? curr : { prev: curr.next, next: pathD }));
+    if (reducedMotion) {
+      morphProgress.value = 1;
+      return;
+    }
+    morphProgress.value = 0;
+    morphProgress.value = withTiming(1, {
+      duration: morphDurationMs,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [pathD, morphDurationMs, morphProgress, reducedMotion]);
+
+  const prevSkPath = useMemo(() => deps.Skia.Path.MakeFromSVGString(morphPair.prev), [deps, morphPair.prev]);
+  const nextSkPath = useMemo(() => deps.Skia.Path.MakeFromSVGString(morphPair.next), [deps, morphPair.next]);
+
+  const morphedPath = useDerivedValue(() => {
+    if (!prevSkPath || !nextSkPath) return nextSkPath;
+    return deps.interpolatePaths(morphProgress.value, [0, 1], [prevSkPath, nextSkPath]);
+  }, [deps, prevSkPath, nextSkPath, morphProgress]);
+
+  if (!nextSkPath) return null;
+  const { Canvas, Path: SkPathNode } = deps;
+
+  return (
+    <Canvas style={{ position: 'absolute', top: 0, start: 0, width: size, height: size }} pointerEvents="none">
+      <SkPathNode path={morphedPath} color={fillColor} style="fill" opacity={0.5} />
+      <SkPathNode
+        path={morphedPath}
+        color={strokeColor}
+        style="stroke"
+        strokeWidth={2}
+        strokeJoin="round"
+      />
+    </Canvas>
+  );
+}
+
 /**
- * 12-axis Weekly Balance Radar with dashed balanced-target ring and accessible legend.
+ * 12-axis Weekly Balance Radar with smooth Skia `interpolatePaths` morphing,
+ * dashed balanced-target ring, and accessible legend.
  */
 export function SplitRadarChart({
   axes,
   accessibilitySummary,
 }: SplitRadarChartProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, motion, elevation } = useTheme();
+  const reducedMotion = Boolean(useReducedMotion());
   const size = 276;
   const cx = size / 2;
   const cy = size / 2;
@@ -328,9 +616,14 @@ export function SplitRadarChart({
   }, [axes, cx, cy]);
 
   const shapePointsAttr = polygonPoints.map((p) => `${p.px},${p.py}`).join(' ');
+  const shapePathD =
+    polygonPoints.length >= 3
+      ? `${polygonPoints.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.px} ${p.py}`).join(' ')} Z`
+      : '';
   const targetPointsAttr = polygonPoints
     .map((p) => `${cx + Math.cos(p.ang) * maxR * targetRatio},${cy + Math.sin(p.ang) * maxR * targetRatio}`)
     .join(' ');
+  const skiaDeps = getSkiaChartDeps();
 
   return (
     <View
@@ -342,72 +635,87 @@ export function SplitRadarChart({
         {
           backgroundColor: palette.surface,
           borderColor: palette.hairline,
-          borderTopColor: palette.specularRim,
+          borderTopColor: palette.bevelTop,
           borderRadius: radii.lg,
           padding: spacing.lg,
           alignItems: 'center',
         },
       ]}
     >
-      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        {[0.33, 0.66, 1].map((ring) => (
+      <View style={{ width: size, height: size, position: 'relative' }}>
+        <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+          {[0.33, 0.66, 1].map((ring) => (
+            <Polygon
+              key={ring}
+              points={polygonPoints
+                .map((p) => `${cx + Math.cos(p.ang) * maxR * ring},${cy + Math.sin(p.ang) * maxR * ring}`)
+                .join(' ')}
+              stroke={ring === 1 ? palette.hairlineStrong : palette.hairline}
+              strokeWidth={1}
+              fill="none"
+            />
+          ))}
           <Polygon
-            key={ring}
-            points={polygonPoints
-              .map((p) => `${cx + Math.cos(p.ang) * maxR * ring},${cy + Math.sin(p.ang) * maxR * ring}`)
-              .join(' ')}
-            stroke={ring === 1 ? palette.hairlineStrong : palette.hairline}
-            strokeWidth={1}
+            points={targetPointsAttr}
+            stroke={palette.inkTertiary}
+            strokeDasharray="4 4"
+            strokeWidth={1.2}
             fill="none"
           />
-        ))}
-        <Polygon
-          points={targetPointsAttr}
-          stroke={palette.inkTertiary}
-          strokeDasharray="4 4"
-          strokeWidth={1.2}
-          fill="none"
-        />
-        {polygonPoints.map((p) => (
-          <Line
-            key={`spoke-${p.axis.label}`}
-            x1={cx}
-            y1={cy}
-            x2={cx + Math.cos(p.ang) * maxR}
-            y2={cy + Math.sin(p.ang) * maxR}
-            stroke={palette.hairline}
-            strokeWidth={1}
+          {polygonPoints.map((p) => (
+            <Line
+              key={`spoke-${p.axis.label}`}
+              x1={cx}
+              y1={cy}
+              x2={cx + Math.cos(p.ang) * maxR}
+              y2={cy + Math.sin(p.ang) * maxR}
+              stroke={palette.hairline}
+              strokeWidth={1}
+            />
+          ))}
+          {!skiaDeps && shapePointsAttr ? (
+            <Polygon
+              points={shapePointsAttr}
+              fill={palette.accentSoft}
+              stroke={palette.accent}
+              strokeWidth={2}
+            />
+          ) : null}
+          {polygonPoints.map((p) => (
+            <Circle
+              key={`node-${p.axis.label}`}
+              cx={p.px}
+              cy={p.py}
+              r={3.2}
+              fill={p.axis.isLow ? palette.accent : palette.sage}
+            />
+          ))}
+          {polygonPoints.map((p) => (
+            <SvgText
+              key={`lbl-${p.axis.label}`}
+              x={p.tx}
+              y={p.ty + 3}
+              fontSize={9.5}
+              textAnchor="middle"
+              fill={p.axis.isLow ? palette.accent : palette.inkSecondary}
+              fontFamily={p.axis.isLow ? fonts.sansSemiBold : fonts.sansRegular}
+            >
+              {p.axis.label}
+            </SvgText>
+          ))}
+        </Svg>
+        {skiaDeps && shapePathD ? (
+          <SkiaRadarMorphLayer
+            deps={skiaDeps}
+            size={size}
+            pathD={shapePathD}
+            strokeColor={palette.accent}
+            fillColor={palette.accentSoft}
+            morphDurationMs={motion.durationMs.radarMorph}
+            reducedMotion={reducedMotion}
           />
-        ))}
-        <Polygon
-          points={shapePointsAttr}
-          fill={palette.accentSoft}
-          stroke={palette.accent}
-          strokeWidth={2}
-        />
-        {polygonPoints.map((p) => (
-          <Circle
-            key={`node-${p.axis.label}`}
-            cx={p.px}
-            cy={p.py}
-            r={3.2}
-            fill={p.axis.isLow ? palette.accent : palette.sage}
-          />
-        ))}
-        {polygonPoints.map((p) => (
-          <SvgText
-            key={`lbl-${p.axis.label}`}
-            x={p.tx}
-            y={p.ty + 3}
-            fontSize={9.5}
-            textAnchor="middle"
-            fill={p.axis.isLow ? palette.accent : palette.inkSecondary}
-            fontFamily={p.axis.isLow ? fonts.sansSemiBold : fonts.sansRegular}
-          >
-            {p.axis.label}
-          </SvgText>
-        ))}
-      </Svg>
+        ) : null}
+      </View>
 
       <View
         style={[
@@ -438,9 +746,299 @@ export function SplitRadarChart({
   );
 }
 
+export interface WeightConeSample {
+  readonly label: string;
+  readonly rawValue: number;
+  readonly trendValue: number;
+  readonly coneLow: number;
+  readonly coneHigh: number;
+  readonly displayTrend: string;
+}
+
+export interface WeightConeChartProps {
+  readonly headline: string;
+  readonly samples: readonly WeightConeSample[];
+  readonly goalValue?: number | null;
+  readonly goalLabel?: string;
+  readonly unitLabel: string;
+  readonly accessibilitySummary: string;
+}
+
+/**
+ * 12-week bodyweight smoothed EWMA trend + uncertainty wedge cone + goal hairline.
+ */
+export function WeightConeChart({
+  headline,
+  samples,
+  goalValue,
+  goalLabel,
+  unitLabel,
+  accessibilitySummary,
+}: WeightConeChartProps): React.JSX.Element {
+  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const [chartWidth, setChartWidth] = useState(296);
+
+  if (samples.length < 3) {
+    return (
+      <ChartLowDataState
+        title="Smoothed Weight Trend"
+        message="Log at least 3 weigh-ins to reveal your smoothed trend and outlook cone."
+        currentCount={samples.length}
+        requiredCount={3}
+      />
+    );
+  }
+
+  const plotHeight = 156;
+  const padX = 22;
+  const padTop = 24;
+  const padBot = 26;
+
+  const allVals = samples.flatMap((s) => [s.rawValue, s.trendValue, s.coneLow, s.coneHigh]);
+  if (goalValue !== null && goalValue !== undefined && Number.isFinite(goalValue)) {
+    allVals.push(goalValue);
+  }
+  const minVal = Math.min(...allVals);
+  const maxVal = Math.max(...allVals);
+  const span = Math.max(0.5, maxVal - minVal);
+  const innerW = Math.max(40, chartWidth - padX * 2);
+  const innerH = plotHeight - padTop - padBot;
+
+  const toX = (i: number) => padX + (i / Math.max(1, samples.length - 1)) * innerW;
+  const toY = (v: number) => padTop + (1 - (v - minVal) / span) * innerH;
+
+  const trendD = samples
+    .map((s, i) => `${i === 0 ? 'M' : 'L'} ${toX(i)} ${toY(s.trendValue)}`)
+    .join(' ');
+
+  const upperCone = samples.map((s, i) => `${toX(i)},${toY(s.coneHigh)}`);
+  const lowerCone = [...samples]
+    .reverse()
+    .map((s, i) => `${toX(samples.length - 1 - i)},${toY(s.coneLow)}`);
+  const conePointsAttr = [...upperCone, ...lowerCone].join(' ');
+
+  const goalY =
+    goalValue !== null && goalValue !== undefined && Number.isFinite(goalValue)
+      ? toY(goalValue)
+      : null;
+
+  const last = samples[samples.length - 1]!;
+
+  return (
+    <View
+      onLayout={(e) => {
+        if (e.nativeEvent.layout.width > 120) setChartWidth(e.nativeEvent.layout.width);
+      }}
+      accessible
+      accessibilityLabel={accessibilitySummary}
+      style={[
+        styles.card,
+        elevation.surface,
+        {
+          backgroundColor: palette.surface,
+          borderColor: palette.hairline,
+          borderTopColor: palette.bevelTop,
+          borderRadius: radii.lg,
+          padding: spacing.lg,
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: palette.sage,
+          fontFamily: fonts.sansMedium,
+          fontSize: typeScale.meta.fontSize,
+          marginBottom: spacing.xs,
+        }}
+      >
+        {headline}
+      </Text>
+
+      <Svg width={chartWidth} height={plotHeight}>
+        <Polygon points={conePointsAttr} fill={palette.accentSoft} />
+        {goalY !== null ? (
+          <>
+            <Line
+              x1={padX}
+              y1={goalY}
+              x2={chartWidth - padX}
+              y2={goalY}
+              stroke={palette.sage}
+              strokeDasharray="5 4"
+              strokeWidth={1.2}
+            />
+            {goalLabel ? (
+              <SvgText
+                x={padX + 2}
+                y={Math.max(12, goalY - 6)}
+                fill={palette.sage}
+                fontSize={10}
+                fontFamily={fonts.monoRegular}
+              >
+                {goalLabel}
+              </SvgText>
+            ) : null}
+          </>
+        ) : null}
+        <Path d={trendD} stroke={palette.accent} strokeWidth={2.5} fill="none" />
+        {samples.map((s, idx) => (
+          <Circle
+            key={`wt-${s.label}-${idx}`}
+            cx={toX(idx)}
+            cy={toY(s.rawValue)}
+            r={2.8}
+            fill={palette.inkTertiary}
+          />
+        ))}
+        <Circle
+          cx={toX(samples.length - 1)}
+          cy={toY(last.trendValue)}
+          r={4.8}
+          fill={palette.sage}
+        />
+        <SvgText
+          x={chartWidth - padX}
+          y={Math.max(12, toY(last.trendValue) - 10)}
+          fill={palette.sage}
+          fontSize={11}
+          textAnchor="end"
+          fontFamily={fonts.monoMedium}
+        >
+          {`${last.displayTrend} ${unitLabel}`}
+        </SvgText>
+        <SvgText
+          x={padX}
+          y={plotHeight - 6}
+          fill={palette.inkTertiary}
+          fontSize={10}
+          fontFamily={fonts.monoRegular}
+        >
+          {samples[0]!.label}
+        </SvgText>
+        <SvgText
+          x={chartWidth - padX}
+          y={plotHeight - 6}
+          fill={palette.inkTertiary}
+          fontSize={10}
+          textAnchor="end"
+          fontFamily={fonts.monoRegular}
+        >
+          {last.label}
+        </SvgText>
+      </Svg>
+    </View>
+  );
+}
+
+export interface RestIntervalBar {
+  readonly label: string;
+  readonly restSeconds: number;
+  readonly isExtended?: boolean;
+}
+
+export interface RestPacingStripProps {
+  readonly title: string;
+  readonly intervals: readonly RestIntervalBar[];
+}
+
+/**
+ * Compact 3-plane recessed rest-interval pacing bar strip for Workout Review & Finish summaries.
+ */
+export function RestPacingStrip({ title, intervals }: RestPacingStripProps): React.JSX.Element {
+  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const maxSec = Math.max(60, ...intervals.map((i) => i.restSeconds));
+
+  return (
+    <View
+      style={[
+        styles.card,
+        elevation.surface,
+        {
+          backgroundColor: palette.surface,
+          borderColor: palette.hairline,
+          borderTopColor: palette.bevelTop,
+          borderRadius: radii.lg,
+          padding: spacing.md,
+          gap: spacing.xs,
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: palette.inkSecondary,
+          fontFamily: fonts.sansMedium,
+          fontSize: typeScale.meta.fontSize,
+        }}
+      >
+        {title}
+      </Text>
+      <View
+        style={[
+          styles.pacingWell,
+          {
+            backgroundColor: palette.well,
+            borderColor: palette.wellBorder,
+            borderRadius: radii.sm,
+            padding: spacing.xs,
+            gap: 6,
+          },
+        ]}
+      >
+        {intervals.length === 0 ? (
+          <Text
+            style={{
+              color: palette.inkTertiary,
+              fontFamily: fonts.monoRegular,
+              fontSize: typeScale.monoMicro.fontSize,
+            }}
+          >
+            No timed rest intervals recorded yet
+          </Text>
+        ) : (
+          intervals.map((item, idx) => {
+            const pct = Math.max(12, Math.min(100, Math.round((item.restSeconds / maxSec) * 100)));
+            return (
+              <View key={`rest-${idx}`} style={styles.pacingCol}>
+                <View style={styles.pacingTrack}>
+                  <View
+                    style={{
+                      width: `${pct}%`,
+                      height: 8,
+                      borderRadius: radii.pill,
+                      backgroundColor: item.isExtended ? palette.accent : palette.sage,
+                    }}
+                  />
+                </View>
+                <Text
+                  style={[
+                    styles.tabnum,
+                    {
+                      color: palette.inkTertiary,
+                      fontFamily: fonts.monoRegular,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    },
+                  ]}
+                >
+                  {`${item.label} ${item.restSeconds}s`}
+                </Text>
+              </View>
+            );
+          })
+        )}
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
+  },
+  headlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   legendRow: {
     width: '100%',
@@ -462,6 +1060,19 @@ const styles = StyleSheet.create({
     width: 14,
     borderTopWidth: 1.5,
     borderStyle: 'dashed',
+  },
+  pacingWell: {
+    borderWidth: 1,
+    gap: 6,
+  },
+  pacingCol: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  pacingTrack: {
+    flex: 1,
   },
   tabnum: {
     fontVariant: ['tabular-nums'],

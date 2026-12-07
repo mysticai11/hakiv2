@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { buildExerciseSummaryIndex, getExerciseHistorySeries } from '../../src/domain/analytics';
@@ -7,7 +8,12 @@ import { EXERCISE_CATALOG } from '../../src/domain/exercises/catalog';
 import { computeAnatomy14Recovery, type FatigueRegionId } from '../../src/domain/fatigue';
 import { formatSetCount } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
-import type { AnatomyRegionSpec, AnatomySide } from '../../src/graphics/anatomy/anatomyVectors';
+import {
+  BACK_ANATOMY_REGIONS,
+  FRONT_ANATOMY_REGIONS,
+  type AnatomyRegionSpec,
+  type AnatomySide,
+} from '../../src/graphics/anatomy/anatomyVectors';
 import { scheduler } from '../../src/domain';
 import {
   BrandMark,
@@ -33,18 +39,22 @@ export interface TrainScreenProps {
   readonly onStartWorkout: () => void;
   readonly onOpenSettings: () => void;
   readonly onOpenFreshGuide: () => void;
+  readonly onOpenLiftDossier?: (exerciseId: string) => void;
+  readonly onOpenHistory?: () => void;
 }
 
 /**
- * Primary Flagship Train Atlas (`AGENTS.md` §6, Phase 3A/3B):
- * - Header-docked Front|Back switch & Settings away from callouts
- * - Complete head-to-toe SculptedAnatomyStage (zero cropped feet)
+ * Primary Flagship Train Atlas (`AGENTS.md` §6, Brick 0 Hardened):
+ * - Header-clean layout paired with interactive 3D turntable anatomy (zero static header pills)
+ * - Complete head-to-toe SculptedAnatomyStage (zero cropped feet) + live back-flip telemetry sync
  * - Anti-accidental-touch >= 12dp separation across Start, Quick Fresh, Energy & Tabs
  */
 export function TrainScreen({
   onStartWorkout,
   onOpenSettings,
   onOpenFreshGuide,
+  onOpenLiftDossier,
+  onOpenHistory,
 }: TrainScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
   const insets = useSafeAreaInsets();
@@ -62,9 +72,16 @@ export function TrainScreen({
   const [selectedRegionId, setSelectedRegionId] = useState<string>('chest');
   const [inspectRegion, setInspectRegion] = useState<AnatomyRegionSpec | null>(null);
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useFocusEffect(
+    useCallback(() => {
+      setNowMs(Date.now());
+    }, [])
+  );
+
   const workouts = useMemo(() => profile?.workouts ?? [], [profile?.workouts]);
   const customExercises = useMemo(() => profile?.customExercises ?? [], [profile?.customExercises]);
-  const todayKey = useMemo(() => getLocalDateKey(Date.now()), []);
+  const todayKey = useMemo(() => getLocalDateKey(nowMs), [nowMs]);
 
   const plannedDay = useMemo(() => {
     const program = profile?.program;
@@ -76,8 +93,8 @@ export function TrainScreen({
   }, [profile?.program, rollingCycle, scheduleOverrides, todayKey]);
 
   const recoveryByRegion = useMemo(
-    () => computeAnatomy14Recovery({ workouts, nowMs: Date.now(), customExercises }),
-    [workouts, customExercises]
+    () => computeAnatomy14Recovery({ workouts, nowMs, customExercises }),
+    [workouts, customExercises, nowMs]
   );
 
   const summaryIndex = useMemo(
@@ -100,7 +117,7 @@ export function TrainScreen({
     const pool = [...EXERCISE_CATALOG, ...customExercises];
     return pool
       .filter((ex) => ex.primaryMuscle === inspectRegion.canonicalMuscle)
-      .slice(0, 3)
+      .slice(0, 4)
       .map((ex) => ({
         id: ex.id,
         name: ex.name,
@@ -113,18 +130,45 @@ export function TrainScreen({
       return { bestE1rmKg: null, lastWeightKg: null, lastReps: 0 };
     }
     const pool = [...EXERCISE_CATALOG, ...customExercises];
-    const primaryMatch = pool.find((ex) => ex.primaryMuscle === inspectRegion.canonicalMuscle);
-    const summary = primaryMatch ? summaryIndex.get(primaryMatch.id) : undefined;
-    const latestSession = primaryMatch
-      ? getExerciseHistorySeries(workouts, primaryMatch.id, customExercises).slice(-1)[0]
-      : undefined;
-    const lastSet = latestSession?.sets[latestSession.sets.length - 1];
+    const muscleExercises = pool.filter((ex) => ex.primaryMuscle === inspectRegion.canonicalMuscle);
+    let bestE1rmKg: number | null = null;
+    let bestDateKey = '';
+    let lastWeightKg: number | null = null;
+    let lastReps = 0;
+
+    for (const ex of muscleExercises) {
+      const summary = summaryIndex.get(ex.id);
+      if (summary?.bestE1rmKg !== null && summary?.bestE1rmKg !== undefined) {
+        if (bestE1rmKg === null || summary.bestE1rmKg > bestE1rmKg) {
+          bestE1rmKg = summary.bestE1rmKg;
+        }
+      }
+      const latestSession = getExerciseHistorySeries(workouts, ex.id, customExercises).slice(-1)[0];
+      if (latestSession && latestSession.dateKey >= bestDateKey) {
+        const lastSet = latestSession.sets[latestSession.sets.length - 1];
+        if (lastSet) {
+          bestDateKey = latestSession.dateKey;
+          lastWeightKg = lastSet.weightKg ?? null;
+          lastReps = lastSet.reps ?? 0;
+        }
+      }
+    }
+
     return {
-      bestE1rmKg: summary?.bestE1rmKg ?? null,
-      lastWeightKg: lastSet?.weightKg ?? null,
-      lastReps: lastSet?.reps ?? 0,
+      bestE1rmKg,
+      lastWeightKg,
+      lastReps,
     };
   }, [inspectRegion, customExercises, summaryIndex, workouts]);
+
+  const handleSideChange = useCallback((nextSide: AnatomySide) => {
+    setSide(nextSide);
+    const regions = nextSide === 'front' ? FRONT_ANATOMY_REGIONS : BACK_ANATOMY_REGIONS;
+    setSelectedRegionId((prev) => {
+      if (regions.some((r) => r.id === prev)) return prev;
+      return nextSide === 'front' ? 'chest' : 'lats';
+    });
+  }, []);
 
   const handlePrimaryLaunch = async () => {
     if (activeSession) {
@@ -237,7 +281,7 @@ export function TrainScreen({
         <SculptedAnatomyStage
           hideSubHeader
           side={side}
-          onChangeSide={setSide}
+          onChangeSide={handleSideChange}
           selectedRegionId={selectedRegionId}
           focusSetsSummary={selectedRegionSummary.setsSummary}
           focusRestSummary={selectedRegionSummary.restSummary}
@@ -292,13 +336,34 @@ export function TrainScreen({
         exercises={diveExercises}
         onDismiss={() => setInspectRegion(null)}
         onStartMuscle={() => {
+          const region = inspectRegion;
           setInspectRegion(null);
+          if (region && !activeSession && profile?.program?.days.length) {
+            const pool = [...EXERCISE_CATALOG, ...customExercises];
+            const matchingIds = new Set(
+              pool.filter((ex) => ex.primaryMuscle === region.canonicalMuscle).map((ex) => ex.id)
+            );
+            const matchingDay = profile.program.days.find((d) =>
+              d.lifts.some((l) => matchingIds.has(l.exerciseId))
+            );
+            if (matchingDay) {
+              void startProgramDaySession(matchingDay, todayKey, Date.now(), false).then(onStartWorkout);
+              return;
+            }
+          }
           void handlePrimaryLaunch();
         }}
-        onOpenHistory={() => setInspectRegion(null)}
-        onSelectExercise={() => {
+        onOpenHistory={() => {
           setInspectRegion(null);
-          void handlePrimaryLaunch();
+          onOpenHistory?.();
+        }}
+        onSelectExercise={(exerciseId) => {
+          setInspectRegion(null);
+          if (onOpenLiftDossier) {
+            onOpenLiftDossier(exerciseId);
+          } else {
+            void handlePrimaryLaunch();
+          }
         }}
       />
     </View>

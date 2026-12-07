@@ -25,8 +25,9 @@ describe('Editorial Theme Tokens & SkSL Shader Laws (Phase 2)', () => {
     }
   });
 
-  it('harmonizes Dark obsidian surfaces warmly (R >= B, zero cool/olive cast) without violet', () => {
+  it('harmonizes Dark obsidian surfaces warmly (R >= B, zero cool/olive cast) and defines 3-plane depth tokens', () => {
     for (const hex of [
+      DARK_PALETTE.well,
       DARK_PALETTE.ground,
       DARK_PALETTE.surface,
       DARK_PALETTE.surfaceElevated,
@@ -37,15 +38,21 @@ describe('Editorial Theme Tokens & SkSL Shader Laws (Phase 2)', () => {
       const b = parseInt(hex.slice(5, 7), 16);
       expect(r).toBeGreaterThanOrEqual(b);
     }
+    expect(DARK_PALETTE.bevelTop).toBeTruthy();
+    expect(LIGHT_PALETTE.castShadow).toBeTruthy();
+    expect(DARK_PALETTE.shader.paperStrength).toBe(0);
+    expect(LIGHT_PALETTE.shader.paperStrength).toBe(1);
     expect(getThemeTokens('dark').palette.mode).toBe('dark');
     expect(getThemeTokens('light').palette.mode).toBe('light');
   });
 
-  it('ships premultiplied alpha + triangular dithering in EDITORIAL_SURFACE_SKSL', () => {
+  it('ships premultiplied alpha, paper switch, ripple pulse, and triangular dithering in EDITORIAL_SURFACE_SKSL', () => {
     expect(EDITORIAL_SURFACE_SKSL).toContain('half4(');
     expect(EDITORIAL_SURFACE_SKSL).toContain('* alpha');
     expect(EDITORIAL_SURFACE_SKSL).toContain('triNoise');
     expect(EDITORIAL_SURFACE_SKSL).toContain('u_grainAmp');
+    expect(EDITORIAL_SURFACE_SKSL).toContain('u_paperStrength');
+    expect(EDITORIAL_SURFACE_SKSL).toContain('u_ripple');
   });
 
   it('enforces critically-damped springs (no bounce overshoot), elevation tokens, and >= 8dp target spacing', () => {

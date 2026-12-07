@@ -51,7 +51,7 @@
 - `expo-glass-effect`: iOS-only (degrades to plain `View` on Android).
 - `react-native-shine` / `react-native-wgpu` / `react-native-filament`: Bloat (`react-native-wgpu` deprecated, `filament` pulls conflicting `worklets-core`). Author bespoke 20-line SkSL shaders instead.
 - `victory-native` / `react-native-fast-confetti` / `@shopify/react-native-skia` v2 wrappers: Peer-locked below or onto scoped Skia v2, incompatible with `react-native-skia@3.14.0`.
-- `react-native-theme-switch-animation`: Unmaintained (`0.8.0`), non-Skia; replace with custom Skia `makeImageFromView` circular clip reveal.
+- `react-native-theme-switch-animation`: Unmaintained (`0.8.0`), non-Skia; replace with GPU-only `scale`/`opacity` or custom Skia v3 SkSL iris reveal (`makeImageFromView` is not present in `react-native-skia@3.14.0`).
 - `react-native-tickle` / `@renegades/react-native-tickle` / `@camchis/react-native-tickle`: 404/Nitro/iOS-AHAP focus.
 - `native-springs-shaders` / `@native-springs/shaders`: 404 name / separate OpenGL ES pipeline.
 - `react-native-number-flow`: Minimal View-only alpha; build bespoke tabular odometer roller wired to `src/domain/formatters/`.

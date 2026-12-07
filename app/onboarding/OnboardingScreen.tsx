@@ -10,6 +10,7 @@ import {
 import Animated, {
   Easing,
   FadeIn,
+  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -19,11 +20,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { programStudio } from '../../src/domain';
 import { formatLoadNumber } from '../../src/domain/formatters';
-import { BrandMark, EarnedVfxBurst, EditorialSurface, TactileButton } from '../../src/kit';
+import { BrandMark, EarnedVfxBurst, EditorialSurface, SlidingTrackSelector, TactileButton } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme';
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 type OnboardingStep = 1 | 2 | 3;
 
@@ -66,9 +69,10 @@ export function OnboardingScreen({
   const insets = useSafeAreaInsets();
 
   const unit = usePreferencesStore((s) => s.unit);
-  const setUnit = usePreferencesStore((s) => s.setUnit);
-  const setTheme = usePreferencesStore((s) => s.setTheme);
-  const setOnboardingCompleted = usePreferencesStore((s) => s.setOnboardingCompleted);
+  const setUnitLocal = usePreferencesStore((s) => s.setUnit);
+  const setOnboardingLocal = usePreferencesStore((s) => s.setOnboardingCompleted);
+  const updateProfile = useActiveSessionStore((s) => s.updateProfile);
+  const setOnboardingPersisted = useActiveSessionStore((s) => s.setOnboardingCompleted);
   const updateProgram = useActiveSessionStore((s) => s.updateProgram);
 
   const [step, setStep] = useState<OnboardingStep>(1);
@@ -91,7 +95,12 @@ export function OnboardingScreen({
     if (mode === nextMode) return;
     haptics.lightTick();
     toggleThemeWithWipe(event?.nativeEvent?.pageX ?? 180, event?.nativeEvent?.pageY ?? 220);
-    void setTheme(nextMode);
+  };
+
+  const handleSelectUnit = (nextUnit: 'kg' | 'lb') => {
+    haptics.lightTick();
+    setUnitLocal(nextUnit);
+    void updateProfile({ unit: nextUnit });
   };
 
   const handleFinishCalibration = async () => {
@@ -106,12 +115,14 @@ export function OnboardingScreen({
 
     if (reducedMotion) {
       ringProgress.value = 1;
-      await setOnboardingCompleted(true);
+      setOnboardingLocal(true);
+      await setOnboardingPersisted(true);
+      await updateProfile({ unit, hasCompletedSetup: true });
       onComplete();
       return;
     }
 
-    ringProgress.value = 0.2;
+    ringProgress.value = 0.08;
     ringProgress.value = withTiming(1, {
       duration: motion.durationMs.wipe * 3,
       easing: Easing.out(Easing.cubic),
@@ -124,7 +135,9 @@ export function OnboardingScreen({
       haptics.prPulse();
     }, motion.durationMs.wipe * 2);
     const t3 = setTimeout(() => {
-      setOnboardingCompleted(true);
+      setOnboardingLocal(true);
+      void setOnboardingPersisted(true);
+      void updateProfile({ unit, hasCompletedSetup: true });
       onComplete();
     }, motion.durationMs.wipe * 3 + motion.durationMs.fast);
 
@@ -133,6 +146,10 @@ export function OnboardingScreen({
 
   const ringFadeStyle = useAnimatedStyle(() => ({
     opacity: 0.4 + ringProgress.value * 0.6,
+  }));
+
+  const animatedRingProps = useAnimatedProps(() => ({
+    strokeDashoffset: ringCircumference * (1 - ringProgress.value),
   }));
 
   const kgStepLabel = `${formatLoadNumber(1.25, 'kg')} / ${formatLoadNumber(2.5, 'kg')} steps`;
@@ -319,92 +336,48 @@ export function OnboardingScreen({
                 >
                   HOW YOU MEASURE WEIGHT
                 </Text>
-                <View style={[styles.twoUp, { gap: spacing.sm }]}>
-                  <Pressable
-                    testID="onboarding-unit-kg"
-                    accessibilityRole="radio"
-                    accessibilityLabel="Kilograms unit"
-                    accessibilityState={{ selected: unit === 'kg' }}
-                    onPress={() => {
-                      haptics.lightTick();
-                      setUnit('kg');
+                <SlidingTrackSelector
+                  testID="onboarding-unit-track"
+                  variant="accent"
+                  selectedValue={unit}
+                  onChange={(val) => handleSelectUnit(val === 'lb' ? 'lb' : 'kg')}
+                  options={[
+                    {
+                      value: 'kg',
+                      label: 'Kilograms (kg)',
+                      accessibilityLabel: 'Kilograms unit',
+                      testID: 'onboarding-unit-kg',
+                    },
+                    {
+                      value: 'lb',
+                      label: 'Pounds (lb)',
+                      accessibilityLabel: 'Pounds unit',
+                      testID: 'onboarding-unit-lb',
+                    },
+                  ]}
+                />
+                <View style={[styles.twoUp, { gap: spacing.sm, paddingHorizontal: spacing.xs }]}>
+                  <Text
+                    style={{
+                      flex: 1,
+                      color: unit === 'kg' ? palette.inkPrimary : palette.inkTertiary,
+                      fontFamily: fonts.monoRegular,
+                      fontSize: typeScale.monoMeta.fontSize,
                     }}
-                    style={[
-                      styles.choiceCard,
-                      elevation.surface,
-                      {
-                        minHeight: targets.primary * 1.6,
-                        backgroundColor: palette.surface,
-                        borderColor: unit === 'kg' ? palette.accent : palette.hairline,
-                        borderWidth: unit === 'kg' ? 1.5 : 1,
-                        borderRadius: radii.lg,
-                        padding: spacing.md,
-                      },
-                    ]}
                   >
-                    <Text
-                      style={{
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.sansSemiBold,
-                        fontSize: typeScale.rowTitle.fontSize,
-                      }}
-                    >
-                      Kilograms (kg)
-                    </Text>
-                    <Text
-                      style={{
-                        color: unit === 'kg' ? palette.accent : palette.inkTertiary,
-                        fontFamily: fonts.monoRegular,
-                        fontSize: typeScale.monoMeta.fontSize,
-                        marginTop: spacing.xxs,
-                      }}
-                    >
-                      {kgStepLabel}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    testID="onboarding-unit-lb"
-                    accessibilityRole="radio"
-                    accessibilityLabel="Pounds unit"
-                    accessibilityState={{ selected: unit === 'lb' }}
-                    onPress={() => {
-                      haptics.lightTick();
-                      setUnit('lb');
+                    {kgStepLabel}
+                  </Text>
+                  <Text
+                    style={{
+                      flex: 1,
+                      textAlign: 'right',
+                      color: unit === 'lb' ? palette.inkPrimary : palette.inkTertiary,
+                      fontFamily: fonts.monoRegular,
+                      fontSize: typeScale.monoMeta.fontSize,
                     }}
-                    style={[
-                      styles.choiceCard,
-                      elevation.surface,
-                      {
-                        minHeight: targets.primary * 1.6,
-                        backgroundColor: palette.surface,
-                        borderColor: unit === 'lb' ? palette.accent : palette.hairline,
-                        borderWidth: unit === 'lb' ? 1.5 : 1,
-                        borderRadius: radii.lg,
-                        padding: spacing.md,
-                      },
-                    ]}
                   >
-                    <Text
-                      style={{
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.sansSemiBold,
-                        fontSize: typeScale.rowTitle.fontSize,
-                      }}
-                    >
-                      Pounds (lb)
-                    </Text>
-                    <Text
-                      style={{
-                        color: unit === 'lb' ? palette.accent : palette.inkTertiary,
-                        fontFamily: fonts.monoRegular,
-                        fontSize: typeScale.monoMeta.fontSize,
-                        marginTop: spacing.xxs,
-                      }}
-                    >
-                      {lbStepLabel}
-                    </Text>
-                  </Pressable>
+                    {lbStepLabel}
+                  </Text>
                 </View>
               </View>
             </ScrollView>
@@ -621,14 +594,14 @@ export function OnboardingScreen({
                     strokeWidth="2"
                     fill="none"
                   />
-                  <Circle
+                  <AnimatedCircle
                     cx="64"
                     cy="64"
                     r="52"
                     stroke={palette.accent}
                     strokeWidth="3.2"
                     strokeDasharray={`${ringCircumference} ${ringCircumference}`}
-                    strokeDashoffset={ringCircumference * (revealStage === 1 ? 0.65 : revealStage === 2 ? 0.25 : 0)}
+                    animatedProps={animatedRingProps}
                     strokeLinecap="round"
                     fill="none"
                     transform="rotate(-90 64 64)"

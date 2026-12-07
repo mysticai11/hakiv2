@@ -1,32 +1,85 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BLANK_SLATE_SURFACE } from '../src/theme/blankSlatePalette';
+import { useTheme } from '../src/theme';
 
 export interface BlankSlateRootProps {
   readonly mode: 'dark' | 'light';
   readonly vaultStatus: 'loading' | 'ready' | 'error';
   readonly errorMessage: string | null;
+  readonly onRetry?: () => void;
 }
 
 /**
- * Intentionally barren structural blank slate after permanently removing all old UI
- * layouts, buttons, cards, tables, forms, and visual chrome (`AGENTS.md` §0).
+ * Calm vault bootstrap & error recovery gate (`AGENTS.md` §6).
+ * Displays clean loading status while SQLite hydrates and an explicit `>= 48 dp`
+ * Retry control on storage failures.
  */
 export function BlankSlateRoot({
   mode,
   vaultStatus,
   errorMessage,
+  onRetry,
 }: BlankSlateRootProps): React.JSX.Element {
-  const palette = mode === 'dark' ? BLANK_SLATE_SURFACE.dark : BLANK_SLATE_SURFACE.light;
+  const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
+  const base = mode === 'dark' ? BLANK_SLATE_SURFACE.dark : BLANK_SLATE_SURFACE.light;
 
   return (
-    <View style={[styles.container, { backgroundColor: palette.ground }]}>
-      <Text style={[styles.title, { color: palette.ink }]}>HAKI</Text>
-      <Text style={[styles.subtitle, { color: palette.muted }]}>
-        {vaultStatus === 'error'
-          ? errorMessage ?? 'Local storage error'
-          : 'Clean slate — old UI removed. Offline vault core ready.'}
+    <View style={[styles.container, { backgroundColor: base.ground, paddingHorizontal: spacing.xl }]}>
+      <Text
+        style={[
+          styles.title,
+          {
+            color: palette.inkPrimary,
+            fontFamily: fonts.sansSemiBold,
+          },
+        ]}
+      >
+        HAKI
       </Text>
+      <Text
+        style={[
+          styles.subtitle,
+          {
+            color: vaultStatus === 'error' ? palette.danger : palette.inkSecondary,
+            fontFamily: fonts.sansRegular,
+            fontSize: typeScale.body.fontSize,
+          },
+        ]}
+      >
+        {vaultStatus === 'error'
+          ? errorMessage ?? 'Unable to open your local training log.'
+          : 'Opening your offline training log…'}
+      </Text>
+
+      {vaultStatus === 'error' && onRetry ? (
+        <Pressable
+          testID="vault-retry-btn"
+          accessibilityRole="button"
+          accessibilityLabel="Retry loading your training log"
+          onPress={onRetry}
+          style={[
+            styles.retryBtn,
+            {
+              minHeight: targets.stepper,
+              paddingHorizontal: spacing.xl,
+              borderRadius: radii.pill,
+              backgroundColor: palette.ctaFill,
+              marginTop: spacing.md,
+            },
+          ]}
+        >
+          <Text
+            style={{
+              color: palette.ctaInk,
+              fontFamily: fonts.sansSemiBold,
+              fontSize: typeScale.ctaLabel.fontSize,
+            }}
+          >
+            Try Again
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -36,16 +89,17 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 32,
-    gap: 10,
+    gap: 12,
   },
   title: {
-    fontSize: 24,
-    fontWeight: '600',
-    letterSpacing: 2,
+    fontSize: 22,
+    letterSpacing: 2.2,
   },
   subtitle: {
-    fontSize: 14,
     textAlign: 'center',
+  },
+  retryBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

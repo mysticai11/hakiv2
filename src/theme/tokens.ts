@@ -16,6 +16,7 @@ export interface ShaderSurfaceTokens {
   readonly spotRgb: readonly [number, number, number];
   readonly spotGain: number;
   readonly grainAmp: number;
+  readonly paperStrength: number;
 }
 
 export interface ElevationStyle {
@@ -30,6 +31,8 @@ export type ElevationLevel = 'surface' | 'raised' | 'cta' | 'floating';
 
 export interface EditorialPalette {
   readonly mode: ThemeMode;
+  readonly well: string;
+  readonly wellBorder: string;
   readonly ground: string;
   readonly surface: string;
   readonly surfaceElevated: string;
@@ -37,6 +40,10 @@ export interface EditorialPalette {
   readonly surfaceGradient: readonly [string, string];
   readonly elevatedGradient: readonly [string, string];
   readonly specularRim: string;
+  readonly bevelTop: string;
+  readonly castShadow: string;
+  readonly contactShadow: string;
+  readonly foilSheen: string;
   readonly hairline: string;
   readonly hairlineStrong: string;
   readonly inkPrimary: string;
@@ -61,73 +68,87 @@ export interface EditorialPalette {
 
 export const DARK_PALETTE: EditorialPalette = {
   mode: 'dark',
-  ground: '#0A0A0A',
-  surface: '#141414',
-  surfaceElevated: '#1F1F1F',
-  surfaceSubtle: 'rgba(244, 242, 236, 0.065)',
-  surfaceGradient: ['#191919', '#111111'],
-  elevatedGradient: ['#262626', '#1A1A1A'],
-  specularRim: 'rgba(244, 242, 236, 0.09)',
-  hairline: 'rgba(244, 242, 236, 0.14)',
-  hairlineStrong: 'rgba(244, 242, 236, 0.26)',
+  well: '#060606',
+  wellBorder: 'rgba(244, 242, 236, 0.08)',
+  ground: '#0B0B0B',
+  surface: '#171717',
+  surfaceElevated: '#262625',
+  surfaceSubtle: 'rgba(244, 242, 236, 0.075)',
+  surfaceGradient: ['#1E1E1D', '#141414'],
+  elevatedGradient: ['#2F2F2D', '#212120'],
+  specularRim: 'rgba(244, 242, 236, 0.11)',
+  bevelTop: 'rgba(240, 243, 248, 0.16)',
+  castShadow: '#000000',
+  contactShadow: 'rgba(0, 0, 0, 0.72)',
+  foilSheen: 'rgba(240, 244, 252, 0.28)',
+  hairline: 'rgba(244, 242, 236, 0.15)',
+  hairlineStrong: 'rgba(244, 242, 236, 0.28)',
   inkPrimary: '#F4F2EC',
-  inkSecondary: '#C2C0B8',
-  inkTertiary: '#918F88',
+  inkSecondary: '#C8C6BE',
+  inkTertiary: '#999790',
   ctaFill: '#F4F2EC',
   ctaInk: '#0A0A0A',
   accent: '#F0F3F8',
   accentSoft: 'rgba(240, 243, 248, 0.12)',
-  accentBorder: 'rgba(240, 243, 248, 0.42)',
+  accentBorder: 'rgba(240, 243, 248, 0.44)',
   sage: '#79B490',
   sageSoft: 'rgba(121, 180, 144, 0.16)',
   danger: '#DC6E76',
-  tabBarBg: 'rgba(10, 10, 10, 0.94)',
-  scrim: 'rgba(10, 10, 10, 0.74)',
-  blurScrim: 'rgba(18, 18, 18, 0.88)',
+  tabBarBg: 'rgba(11, 11, 11, 0.95)',
+  scrim: 'rgba(6, 6, 6, 0.76)',
+  blurScrim: 'rgba(20, 20, 20, 0.90)',
   shadowColor: '#000000',
   toggleOffTrack: 'rgba(244, 242, 236, 0.16)',
   toggleThumb: '#F4F2EC',
   shader: {
-    baseRgb: [10 / 255, 10 / 255, 10 / 255],
-    spotRgb: [238 / 255, 242 / 255, 250 / 255],
-    spotGain: 0.055,
+    baseRgb: [11 / 255, 11 / 255, 11 / 255],
+    spotRgb: [238 / 255, 243 / 255, 250 / 255],
+    spotGain: 0.068,
     grainAmp: 0.014,
+    paperStrength: 0.0,
   },
 };
 
 export const LIGHT_PALETTE: EditorialPalette = {
   mode: 'light',
-  ground: '#F1EDE2',
-  surface: '#FAF7EF',
-  surfaceElevated: '#E7E1D3',
-  surfaceSubtle: 'rgba(24, 26, 31, 0.05)',
-  surfaceGradient: ['#FCF9F2', '#F0ECE0'],
-  elevatedGradient: ['#EDE8DA', '#E1DBCB'],
-  specularRim: 'rgba(255, 253, 248, 0.94)',
-  hairline: 'rgba(24, 26, 31, 0.12)',
-  hairlineStrong: 'rgba(24, 26, 31, 0.24)',
+  well: '#DCD5C4',
+  wellBorder: 'rgba(24, 26, 31, 0.14)',
+  ground: '#EBE5D7',
+  surface: '#FCFBF7',
+  surfaceElevated: '#F2ECE0',
+  surfaceSubtle: 'rgba(24, 26, 31, 0.055)',
+  surfaceGradient: ['#FFFFFF', '#F6F2E9'],
+  elevatedGradient: ['#F7F3E9', '#E9E2D2'],
+  specularRim: 'rgba(255, 255, 255, 0.96)',
+  bevelTop: 'rgba(255, 255, 255, 0.98)',
+  castShadow: '#BDB4A0',
+  contactShadow: 'rgba(24, 26, 31, 0.16)',
+  foilSheen: 'rgba(255, 255, 255, 0.75)',
+  hairline: 'rgba(24, 26, 31, 0.13)',
+  hairlineStrong: 'rgba(24, 26, 31, 0.25)',
   inkPrimary: '#111215',
-  inkSecondary: '#474642',
-  inkTertiary: '#5E5C56',
+  inkSecondary: '#3E3D39',
+  inkTertiary: '#585650',
   ctaFill: '#121316',
   ctaInk: '#F6F3EB',
   accent: '#181A1F',
   accentSoft: 'rgba(24, 26, 31, 0.09)',
   accentBorder: 'rgba(24, 26, 31, 0.38)',
-  sage: '#2C6243',
-  sageSoft: 'rgba(44, 98, 67, 0.12)',
+  sage: '#265A3C',
+  sageSoft: 'rgba(38, 90, 60, 0.12)',
   danger: '#8C2D2D',
-  tabBarBg: 'rgba(241, 237, 226, 0.96)',
+  tabBarBg: 'rgba(235, 229, 215, 0.96)',
   scrim: 'rgba(18, 19, 22, 0.44)',
-  blurScrim: 'rgba(250, 247, 239, 0.90)',
-  shadowColor: '#121316',
-  toggleOffTrack: 'rgba(24, 26, 31, 0.16)',
-  toggleThumb: '#FAF7EF',
+  blurScrim: 'rgba(252, 251, 247, 0.92)',
+  shadowColor: '#8B826E',
+  toggleOffTrack: 'rgba(24, 26, 31, 0.17)',
+  toggleThumb: '#FCFBF7',
   shader: {
-    baseRgb: [241 / 255, 237 / 255, 226 / 255],
-    spotRgb: [255 / 255, 253 / 255, 246 / 255],
-    spotGain: 0.045,
-    grainAmp: 0.026,
+    baseRgb: [235 / 255, 229 / 255, 215 / 255],
+    spotRgb: [255 / 255, 253 / 255, 248 / 255],
+    spotGain: 0.055,
+    grainAmp: 0.032,
+    paperStrength: 1.0,
   },
 };
 
@@ -191,13 +212,22 @@ export const TOUCH_TARGETS = {
  */
 export const MOTION = {
   durationMs: {
+    hitStop: 40,
     press: 100,
     fast: 140,
     digit: 160,
     switch: 180,
     normal: 200,
     sheet: 260,
+    radarMorph: 260,
+    vfxTier1: 280,
     wipe: 340,
+    chartReveal: 420,
+    vfxTier2: 480,
+    ripple: 520,
+    vfxTier3: 550,
+    calibrationSweep: 620,
+    foilSweep: 900,
     vfxFrame: 105,
     breath: 2400,
   },
@@ -206,6 +236,10 @@ export const MOTION = {
     switch: { damping: 30, stiffness: 340, mass: 0.75 },
     settle: { damping: 34, stiffness: 300, mass: 0.85 },
     sheet: { damping: 34, stiffness: 280, mass: 0.9 },
+    glide: { damping: 32, stiffness: 320, mass: 0.85 },
+    magnetic: { damping: 34, stiffness: 380, mass: 0.8 },
+    detent: { damping: 36, stiffness: 420, mass: 0.75 },
+    recoil: { damping: 30, stiffness: 360, mass: 0.7 },
   },
 } as const;
 
@@ -216,34 +250,34 @@ export function getElevationStyle(mode: ThemeMode, level: ElevationLevel): Eleva
     case 'surface':
       return {
         shadowColor,
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: isDark ? 0.28 : 0.06,
-        shadowRadius: isDark ? 6 : 8,
-        elevation: isDark ? 2 : 2,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: isDark ? 0.42 : 0.14,
+        shadowRadius: isDark ? 8 : 9,
+        elevation: isDark ? 3 : 2,
       };
     case 'raised':
       return {
         shadowColor,
-        shadowOffset: { width: 0, height: 5 },
-        shadowOpacity: isDark ? 0.36 : 0.09,
-        shadowRadius: isDark ? 12 : 14,
-        elevation: isDark ? 5 : 4,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: isDark ? 0.52 : 0.18,
+        shadowRadius: isDark ? 14 : 14,
+        elevation: isDark ? 6 : 4,
       };
     case 'cta':
       return {
         shadowColor,
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: isDark ? 0.32 : 0.14,
-        shadowRadius: isDark ? 10 : 12,
-        elevation: isDark ? 4 : 5,
+        shadowOffset: { width: 0, height: 5 },
+        shadowOpacity: isDark ? 0.44 : 0.22,
+        shadowRadius: isDark ? 12 : 12,
+        elevation: isDark ? 5 : 5,
       };
     case 'floating':
       return {
         shadowColor,
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: isDark ? 0.44 : 0.12,
-        shadowRadius: 18,
-        elevation: 8,
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: isDark ? 0.6 : 0.2,
+        shadowRadius: 20,
+        elevation: 9,
       };
   }
 }

@@ -1,12 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { TrueSheet } from '@lodev09/react-native-true-sheet';
 import Svg, { Path } from 'react-native-svg';
 import { formatLoadWithUnit } from '../domain/formatters';
 import type { WeightUnit } from '../domain/types';
 import { haptics } from '../native/haptics';
-import { registerOpenSheet, unregisterOpenSheet } from '../navigation/sheetRegistry';
 import { useTheme } from '../theme';
+import { EditorialSheet } from './EditorialSheet';
 import { TactileButton } from './TactileButton';
 
 export interface MuscleDiveExerciseSummary {
@@ -47,23 +46,7 @@ export function MuscleDiveSheet({
   onOpenHistory,
   onSelectExercise,
 }: MuscleDiveSheetProps): React.JSX.Element {
-  const sheetRef = useRef<TrueSheet>(null);
-  const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
-
-  useEffect(() => {
-    if (visible) {
-      registerOpenSheet(SHEET_ID, () => {
-        void sheetRef.current?.dismiss();
-      });
-      void sheetRef.current?.present();
-    } else {
-      unregisterOpenSheet(SHEET_ID);
-      void sheetRef.current?.dismiss();
-    }
-    return () => {
-      unregisterOpenSheet(SHEET_ID);
-    };
-  }, [visible]);
+  const { palette, fonts, typeScale, spacing, targets } = useTheme();
 
   const e1rmText = formatLoadWithUnit(bestE1rmKg, unit);
   const lastText =
@@ -72,29 +55,8 @@ export function MuscleDiveSheet({
       : '—';
 
   return (
-    <TrueSheet
-      ref={sheetRef}
-      name={SHEET_ID}
-      detents={['auto', 0.72]}
-      cornerRadius={radii.sheet}
-      backgroundColor={palette.surface}
-      grabber
-      dimmed
-      onDidDismiss={() => {
-        unregisterOpenSheet(SHEET_ID);
-        onDismiss();
-      }}
-    >
-      <View
-        style={[
-          styles.content,
-          {
-            paddingHorizontal: spacing.xl,
-            paddingTop: spacing.md,
-            paddingBottom: spacing.xl,
-          },
-        ]}
-      >
+    <EditorialSheet sheetId={SHEET_ID} visible={visible} onDismiss={onDismiss} detents={['auto', 0.72]}>
+      <View style={styles.content}>
         <Text
           style={{
             color: palette.inkPrimary,
@@ -125,7 +87,7 @@ export function MuscleDiveSheet({
               fontSize: typeScale.meta.fontSize,
             }}
           >
-            Best E1RM{' '}
+            Estimated 1-Rep Max{' '}
             <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.sansSemiBold }]}>
               {e1rmText}
             </Text>
@@ -207,23 +169,17 @@ export function MuscleDiveSheet({
             label={`Start ${muscleTitle.split(' ')[0] ?? muscleTitle}`}
             variant="primary"
             style={styles.primaryCol}
-            onPress={() => {
-              void sheetRef.current?.dismiss();
-              onStartMuscle();
-            }}
+            onPress={onStartMuscle}
           />
           <TactileButton
             label="History"
             variant="secondary"
             style={styles.secondaryCol}
-            onPress={() => {
-              void sheetRef.current?.dismiss();
-              onOpenHistory();
-            }}
+            onPress={onOpenHistory}
           />
         </View>
       </View>
-    </TrueSheet>
+    </EditorialSheet>
   );
 }
 

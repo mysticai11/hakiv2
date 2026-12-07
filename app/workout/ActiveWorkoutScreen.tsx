@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { formatElapsedClock, unitToKg } from '../../src/domain/formatters';
 import { computeRestTimerSnapshot, computeSessionElapsedSeconds } from '../../src/domain/timers';
-import { formatElapsedClock } from '../../src/domain/formatters';
+import { findNextAutoAdvanceTarget } from '../../src/domain/workout/loggerTransitions';
 import {
+  AmbientSurfaceProvider,
   EditorialSurface,
   EffortlessLoggerStage,
   type LoggerExerciseDraft,
@@ -19,9 +21,9 @@ export interface ActiveWorkoutScreenProps {
 }
 
 /**
- * Full-Screen Active Workout Modal (`AGENTS.md` §6, Phase 3A):
- * Bridges `useActiveSessionStore` & `computeRestTimerSnapshot` into `EffortlessLoggerStage`
- * with calm minimize + finish controls.
+ * Full-Screen Active Workout Modal (`AGENTS.md` §6, Brick 0 Hardened):
+ * - Restores persisted focus cursor across Minimize <-> Resume.
+ * - Enforces `>= 48 dp` `Minimize` & `Finish` controls and clean nullable/unit-exact stepping.
  */
 export function ActiveWorkoutScreen({
   onMinimize,
@@ -31,9 +33,15 @@ export function ActiveWorkoutScreen({
   const insets = useSafeAreaInsets();
 
   const unit = usePreferencesStore((s) => s.unit);
+  const weightIncrementKg = usePreferencesStore((s) => s.weightIncrementKg);
+  const weightIncrementLb = usePreferencesStore((s) => s.weightIncrementLb);
   const autoStartRest = usePreferencesStore((s) => s.autoStartRest);
+
   const activeSession = useActiveSessionStore((s) => s.activeSession);
   const restTimer = useActiveSessionStore((s) => s.restTimer);
+  const focusedExerciseIndex = useActiveSessionStore((s) => s.focusedExerciseIndex);
+  const focusedSetIndex = useActiveSessionStore((s) => s.focusedSetIndex);
+  const setActiveFocusCursor = useActiveSessionStore((s) => s.setActiveFocusCursor);
   const logSet = useActiveSessionStore((s) => s.logSet);
   const updateSetValues = useActiveSessionStore((s) => s.updateSetValues);
   const addSetToExercise = useActiveSessionStore((s) => s.addSetToExercise);
@@ -44,8 +52,6 @@ export function ActiveWorkoutScreen({
   const lastDeletedSet = useActiveSessionStore((s) => s.lastDeletedSet);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [activeExerciseIndex, setActiveExerciseIndex] = useState(0);
-  const [activeSetIndex, setActiveSetIndex] = useState(0);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
@@ -62,6 +68,11 @@ export function ActiveWorkoutScreen({
     [activeSession, nowMs]
   );
 
+  const weightStepKg = useMemo(
+    () => (unit === 'lb' ? unitToKg(weightIncrementLb, 'lb') : weightIncrementKg),
+    [unit, weightIncrementLb, weightIncrementKg]
+  );
+
   const draftExercises: readonly LoggerExerciseDraft[] = useMemo(() => {
     if (!activeSession) return [];
     return activeSession.exercises.map((ex) => ({
@@ -69,14 +80,14 @@ export function ActiveWorkoutScreen({
       exerciseId: ex.exerciseId,
       name: ex.name,
       muscleGroup: ex.primaryMuscle ?? 'chest',
-      lastWeightKg: ex.sets[0]?.plannedWeightKg ?? ex.sets[0]?.weightKg ?? 0,
+      lastWeightKg: ex.sets[0]?.plannedWeightKg ?? ex.sets[0]?.weightKg ?? null,
       lastReps: ex.sets[0]?.plannedReps ?? ex.sets[0]?.reps ?? 8,
-      targetWeightKg: ex.sets[0]?.plannedWeightKg ?? ex.sets[0]?.weightKg ?? 0,
+      targetWeightKg: ex.sets[0]?.plannedWeightKg ?? ex.sets[0]?.weightKg ?? null,
       targetReps: ex.sets[0]?.plannedReps ?? ex.sets[0]?.reps ?? 8,
       defaultRestSec: ex.restSeconds ?? 90,
       sets: ex.sets.map((s) => ({
         id: s.id,
-        weightKg: s.weightKg ?? 0,
+        weightKg: s.weightKg ?? s.plannedWeightKg ?? null,
         reps: s.reps,
         rir: s.rir ?? 2,
         setType: s.setType === 'warmup' ? 'warmup' : 'working',
@@ -85,9 +96,22 @@ export function ActiveWorkoutScreen({
     }));
   }, [activeSession]);
 
+  const clampedExIdx = Math.min(
+    focusedExerciseIndex,
+    Math.max(0, draftExercises.length - 1)
+  );
+  const clampedSetIdx = Math.min(
+    focusedSetIndex,
+    Math.max(0, (draftExercises[clampedExIdx]?.sets.length ?? 1) - 1)
+  );
+
   const handleFinish = async () => {
-    haptics.prPulse();
-    await finishWorkout({ nowMs: Date.now() });
+    const summary = await finishWorkout({ nowMs: Date.now() });
+    if (summary && summary.prCount > 0) {
+      haptics.prPulse();
+    } else {
+      haptics.workoutSaved();
+    }
     onWorkoutFinished();
   };
 
@@ -144,124 +168,130 @@ export function ActiveWorkoutScreen({
   }
 
   return (
-    <EditorialSurface spotX={0.5} spotY={0.28}>
-      <View
-        style={[
-          styles.flex,
-          { paddingTop: Math.max(insets.top, spacing.sm), paddingBottom: Math.max(insets.bottom, spacing.xs) },
-        ]}
-      >
-        {/* Top Modal Header: Minimize + Elapsed Clock + Finish */}
+    <AmbientSurfaceProvider initialSpotX={0.5} initialSpotY={0.28}>
+      <EditorialSurface spotX={0.5} spotY={0.28}>
         <View
           style={[
-            styles.modalBar,
-            {
-              paddingHorizontal: spacing.xl,
-              paddingBottom: spacing.xs,
-              gap: spacing.sm,
-            },
+            styles.flex,
+            { paddingTop: Math.max(insets.top, spacing.sm), paddingBottom: Math.max(insets.bottom, spacing.xs) },
           ]}
         >
-          <Pressable
-            testID="workout-minimize-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Minimize active workout"
-            hitSlop={6}
-            onPress={() => {
-              haptics.lightTick();
-              onMinimize();
+          {/* Top Modal Header: >= 48dp Minimize + Elapsed Clock + >= 48dp Finish */}
+          <View
+            style={[
+              styles.modalBar,
+              {
+                paddingHorizontal: spacing.xl,
+                paddingBottom: spacing.xs,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <Pressable
+              testID="workout-minimize-btn"
+              accessibilityRole="button"
+              accessibilityLabel="Minimize active workout"
+              hitSlop={6}
+              onPress={() => {
+                haptics.lightTick();
+                onMinimize();
+              }}
+              style={[styles.modalActionBtn, { minHeight: targets.stepper }]}
+            >
+              <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
+                ‹ Minimize
+              </Text>
+            </Pressable>
+
+            <Text
+              style={[
+                styles.tabnum,
+                {
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.monoMedium,
+                  fontSize: typeScale.monoMeta.fontSize,
+                },
+              ]}
+            >
+              {formatElapsedClock(elapsedSec)}
+            </Text>
+
+            <Pressable
+              testID="workout-finish-btn"
+              accessibilityRole="button"
+              accessibilityLabel="Finish and save workout"
+              onPress={() => void handleFinish()}
+              style={[
+                styles.finishChip,
+                {
+                  minHeight: targets.stepper,
+                  backgroundColor: palette.surfaceElevated,
+                  borderColor: palette.hairlineStrong,
+                  borderTopColor: palette.bevelTop,
+                  borderRadius: radii.pill,
+                  paddingHorizontal: spacing.lg,
+                },
+              ]}
+            >
+              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
+                Finish
+              </Text>
+            </Pressable>
+          </View>
+
+          <EffortlessLoggerStage
+            sessionTitle={activeSession.name}
+            unit={unit}
+            weightStepKg={weightStepKg}
+            exercises={draftExercises}
+            activeExerciseIndex={clampedExIdx}
+            activeSetIndex={clampedSetIdx}
+            restRemainingSec={restSnapshot.isActive ? restSnapshot.remainingSeconds : 0}
+            restTotalSec={restSnapshot.totalSeconds}
+            canUndoLastLog={lastDeletedSet !== null}
+            onSelectSet={(exIdx, sIdx) => setActiveFocusCursor(exIdx, sIdx)}
+            onAddSet={(exIdx) => void addSetToExercise(exIdx)}
+            onChangeWeightKg={(exIdx, sIdx, nextKg) =>
+              void updateSetValues(exIdx, sIdx, { weightKg: nextKg })
+            }
+            onChangeReps={(exIdx, sIdx, nextReps) =>
+              void updateSetValues(exIdx, sIdx, { reps: nextReps })
+            }
+            onChangeRir={(exIdx, sIdx, nextRir) =>
+              void updateSetValues(exIdx, sIdx, { rir: nextRir })
+            }
+            onLogActiveSet={() => {
+              const ex = activeSession.exercises[clampedExIdx];
+              const setRow = ex?.sets[clampedSetIdx];
+              if (!ex || !setRow) return;
+              const resolvedWeight = setRow.weightKg ?? setRow.plannedWeightKg ?? null;
+              void logSet({
+                exerciseIndex: clampedExIdx,
+                setIndex: clampedSetIdx,
+                weightKg: resolvedWeight,
+                reps: setRow.reps,
+                rir: setRow.rir ?? 2,
+                autoStartRest,
+              }).then(() => {
+                const updatedSession = useActiveSessionStore.getState().activeSession;
+                if (!updatedSession) return;
+                const nextTarget = findNextAutoAdvanceTarget(
+                  updatedSession.exercises,
+                  clampedExIdx,
+                  clampedSetIdx
+                );
+                if (nextTarget.action === 'focus_set') {
+                  setActiveFocusCursor(nextTarget.exerciseIndex, nextTarget.setIndex);
+                }
+              });
             }}
-            style={[styles.modalActionBtn, { minHeight: targets.min }]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-              ‹ Minimize
-            </Text>
-          </Pressable>
-
-          <Text
-            style={[
-              styles.tabnum,
-              {
-                color: palette.inkSecondary,
-                fontFamily: fonts.monoMedium,
-                fontSize: typeScale.monoMeta.fontSize,
-              },
-            ]}
-          >
-            {formatElapsedClock(elapsedSec)}
-          </Text>
-
-          <Pressable
-            testID="workout-finish-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Finish and save workout"
-            onPress={() => void handleFinish()}
-            style={[
-              styles.finishChip,
-              {
-                minHeight: targets.min - 4,
-                backgroundColor: palette.surfaceElevated,
-                borderColor: palette.hairlineStrong,
-                borderRadius: radii.pill,
-                paddingHorizontal: spacing.md,
-              },
-            ]}
-          >
-            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
-              Finish
-            </Text>
-          </Pressable>
+            onUndoLastLog={() => void undoDeleteSet()}
+            onAddRestSeconds={(delta) => void adjustRest(delta)}
+            onSkipRest={() => void dismissRest()}
+          />
         </View>
-
-        <EffortlessLoggerStage
-          sessionTitle={activeSession.name}
-          unit={unit}
-          exercises={draftExercises}
-          activeExerciseIndex={Math.min(activeExerciseIndex, Math.max(0, draftExercises.length - 1))}
-          activeSetIndex={activeSetIndex}
-          restRemainingSec={restSnapshot.isActive ? restSnapshot.remainingSeconds : 0}
-          restTotalSec={restSnapshot.totalSeconds}
-          canUndoLastLog={lastDeletedSet !== null}
-          onSelectSet={(exIdx, sIdx) => {
-            setActiveExerciseIndex(exIdx);
-            setActiveSetIndex(sIdx);
-          }}
-          onAddSet={(exIdx) => void addSetToExercise(exIdx)}
-          onChangeWeightKg={(exIdx, sIdx, nextKg) =>
-            void updateSetValues(exIdx, sIdx, { weightKg: nextKg })
-          }
-          onChangeReps={(exIdx, sIdx, nextReps) =>
-            void updateSetValues(exIdx, sIdx, { reps: nextReps })
-          }
-          onChangeRir={(exIdx, sIdx, nextRir) =>
-            void updateSetValues(exIdx, sIdx, { rir: nextRir })
-          }
-          onLogActiveSet={() => {
-            const ex = activeSession.exercises[activeExerciseIndex];
-            const setRow = ex?.sets[activeSetIndex];
-            if (!ex || !setRow) return;
-            void logSet({
-              exerciseIndex: activeExerciseIndex,
-              setIndex: activeSetIndex,
-              weightKg: setRow.weightKg,
-              reps: setRow.reps,
-              rir: setRow.rir ?? 2,
-              autoStartRest,
-            }).then(() => {
-              if (activeSetIndex + 1 < ex.sets.length) {
-                setActiveSetIndex(activeSetIndex + 1);
-              } else if (activeExerciseIndex + 1 < activeSession.exercises.length) {
-                setActiveExerciseIndex(activeExerciseIndex + 1);
-                setActiveSetIndex(0);
-              }
-            });
-          }}
-          onUndoLastLog={() => void undoDeleteSet()}
-          onAddRestSeconds={(delta) => void adjustRest(delta)}
-          onSkipRest={() => void dismissRest()}
-        />
-      </View>
-    </EditorialSurface>
+      </EditorialSurface>
+    </AmbientSurfaceProvider>
   );
 }
 

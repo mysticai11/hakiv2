@@ -22,7 +22,7 @@ export default function App(): React.JSX.Element {
   const storeStatus = useActiveSessionStore((s) => s.status);
   const errorMessage = useActiveSessionStore((s) => s.errorMessage);
   const theme = usePreferencesStore((s) => s.theme);
-  const setTheme = usePreferencesStore((s) => s.setTheme);
+  const setThemeMode = useActiveSessionStore((s) => s.setThemeMode);
 
   const initAndHydrate = useCallback(async () => {
     useActiveSessionStore.setState({ status: 'loading', errorMessage: null });
@@ -81,10 +81,15 @@ export default function App(): React.JSX.Element {
     <GestureHandlerRootView style={styles.root}>
       <KeyboardProvider>
         <SafeAreaProvider>
-          <ThemeProvider mode={theme} onModeChange={(next) => void setTheme(next)}>
+          <ThemeProvider mode={theme} onModeChange={(next) => void setThemeMode(next)}>
             <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
             {storeStatus === 'error' || storeStatus === 'loading' ? (
-              <BlankSlateRoot mode={theme} vaultStatus={storeStatus} errorMessage={errorMessage} />
+              <BlankSlateRoot
+                mode={theme}
+                vaultStatus={storeStatus}
+                errorMessage={errorMessage}
+                onRetry={() => void initAndHydrate()}
+              />
             ) : (
               <AppNavigator />
             )}

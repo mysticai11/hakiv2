@@ -16,6 +16,7 @@ export default defineConfig({
       'expo-audio': path.resolve(__dirname, 'tests/shims/expoAudio.ts'),
       'expo-haptics': path.resolve(__dirname, 'tests/shims/expoHaptics.ts'),
       'react-native-turbo-haptics': path.resolve(__dirname, 'tests/shims/turboHaptics.ts'),
+      'react-native-worklets': path.resolve(__dirname, 'tests/shims/reactNativeWorklets.ts'),
     },
   },
   test: {

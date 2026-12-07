@@ -300,7 +300,7 @@ export function HistoryScreen({
                   },
                 ]}
               >
-                {`${formatDateShort(item.dateKey)}  /  ${formatTonnage(tonnageKg, unit)}  /  ${formatDuration(item.durationMinutes)}`}
+                {`${formatDateShort(item.dateKey)}  /  ${formatTonnage(tonnageKg, unit).compact}  /  ${formatDuration(item.durationMinutes)}`}
               </Text>
             </View>
             <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">

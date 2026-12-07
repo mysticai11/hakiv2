@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { getLocalDateKey } from '../../src/domain/program';
@@ -32,7 +33,12 @@ export function ProgramsScreen({
   const mesocycles = useV3EnginesStore((s) => s.mesocycles);
   const rollingCycle = useV3EnginesStore((s) => s.rollingCycle);
 
-  const todayKey = useMemo(() => getLocalDateKey(Date.now()), []);
+  const [todayKey, setTodayKey] = useState(() => getLocalDateKey(Date.now()));
+  useFocusEffect(
+    useCallback(() => {
+      setTodayKey(getLocalDateKey(Date.now()));
+    }, [])
+  );
   const activeBlockProgress = useMemo(() => {
     const active = mesocycles[mesocycles.length - 1];
     return active ? programStudio.getMesocycleProgress(active, todayKey) : null;
@@ -118,7 +124,7 @@ export function ProgramsScreen({
             }}
           >
             {activeBlockProgress?.week
-              ? `${activeBlockProgress.week.label}  /  ${activeBlockProgress.week.targetRir} reps in reserve target`
+              ? `${activeBlockProgress.week.label}  /  ${activeBlockProgress.week.targetRir} target reps left in tank`
               : `${daysPerWeek} planned workouts per cycle`}
           </Text>
         </View>

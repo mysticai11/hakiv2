@@ -11,8 +11,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { getThemeTokens, useTheme } from '../theme';
 
 /**
- * Crisp circular wave iris reveal when toggling Dark <-> Museum Paper (`AGENTS.md` §3).
- * Sweeps an expanding crimson-rimmed circular iris across the screen; instant under `useReducedMotion()`.
+ * GPU-only circular iris reveal when toggling Carbon Dark <-> Embossed Cotton Paper (`AGENTS.md` §6).
+ * Animates strictly compositor-safe `transform` (`translate` + `scale`) and `opacity` — zero layout
+ * `width`/`height` thrashing; instant under `useReducedMotion()`.
  */
 export function ThemeWipeOverlay(): React.JSX.Element | null {
   const { wipeState, clearWipe, motion } = useTheme();
@@ -47,19 +48,19 @@ export function ThemeWipeOverlay(): React.JSX.Element | null {
     );
   }, [wipeState, reducedMotion, motion.durationMs.wipe, progress, opacity, clearWipe]);
 
-  const maxRadius = Math.hypot(width, height) * 1.15;
+  const diameter = Math.ceil(Math.hypot(width, height) * 2.2);
 
   const circleStyle = useAnimatedStyle(() => {
     const ox = wipeState?.originX ?? width * 0.5;
     const oy = wipeState?.originY ?? 64;
-    const size = Math.max(28, progress.value * maxRadius * 2);
+    const half = diameter * 0.5;
     return {
-      width: size,
-      height: size,
-      borderRadius: size * 0.5,
-      borderWidth: Math.max(2, 24 * (1 - progress.value)),
       opacity: opacity.value,
-      transform: [{ translateX: ox - size * 0.5 }, { translateY: oy - size * 0.5 }],
+      transform: [
+        { translateX: ox - half },
+        { translateY: oy - half },
+        { scale: Math.max(0.03, progress.value) },
+      ],
     };
   });
 
@@ -76,6 +77,9 @@ export function ThemeWipeOverlay(): React.JSX.Element | null {
         styles.overlay,
         circleStyle,
         {
+          width: diameter,
+          height: diameter,
+          borderRadius: diameter * 0.5,
           backgroundColor: targetPalette.surfaceSubtle,
           borderColor: targetPalette.accent,
         },
@@ -88,7 +92,8 @@ const styles = StyleSheet.create({
   overlay: {
     position: 'absolute',
     top: 0,
-    left: 0,
+    start: 0,
+    borderWidth: 3,
     zIndex: 99,
   },
 });

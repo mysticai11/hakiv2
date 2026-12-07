@@ -70,7 +70,7 @@ describe('Phase 2 Gate G2 PrototypeGallery', () => {
 
     // Trigger earned sakuga spark in Lab (decorative overlay intentionally hidden from TalkBack)
     await fireEvent.press(screen.getByTestId('lab-pr-pulse-btn'));
-    expect(screen.getByText('Fired: PR Dual Pulse + Spark')).toBeTruthy();
+    expect(screen.getByText('Fired: Tier 2 PR Parry')).toBeTruthy();
     expect(screen.getByTestId('lab-earned-vfx', { includeHiddenElements: true })).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('gallery-tab-log'));

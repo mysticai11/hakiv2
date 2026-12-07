@@ -23,6 +23,7 @@ import { findNextAutoAdvanceTarget } from '../../src/domain/workout/loggerTransi
 import type { AnatomyRegionSpec, AnatomySide } from '../../src/graphics/anatomy/anatomyVectors';
 import { isSkiaGpuAvailable } from '../../src/graphics/skiaGuard';
 import {
+  ArchivalPixelSeal,
   BrandMark,
   EarnedVfxBurst,
   EditorialSurface,
@@ -30,8 +31,10 @@ import {
   EffortlessLoggerStage,
   MuscleDiveSheet,
   SculptedAnatomyStage,
+  SlidingTrackSelector,
   TactileButton,
   type LoggerExerciseDraft,
+  type VfxTier,
 } from '../../src/kit';
 import { getHapticsEngineMode, haptics } from '../../src/native/haptics';
 import { useTheme } from '../../src/theme';
@@ -99,10 +102,10 @@ export interface PrototypeGalleryProps {
 }
 
 /**
- * Phase 2 Gate G2 Interactive Prototype Gallery (`app/dev/PrototypeGallery.tsx`).
- * Features Monochrome Alabaster & Surgical Crimson Dual-Theme parity, fluid 120Hz Reanimated
- * tab/screen choreography, sculpted 14-region anatomy dive, Effortless Auto-Jump Logger,
- * and cross-APK Android haptics validation.
+ * Phase 2/Brick 0 Interactive Prototype Gallery (`app/dev/PrototypeGallery.tsx`).
+ * Showcases 3-Plane Machined Carbon & Embossed Cotton Paper parity, fluid 120Hz Reanimated
+ * tab/screen choreography, 3-Tier Skia Atlas Sakuga, 16x16 Pixel-Foil Seals,
+ * Gliding Track Selectors, and Effortless Auto-Jump Logger validation.
  */
 export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.JSX.Element {
   const {
@@ -135,6 +138,8 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
   const [autoRestEnabled, setAutoRestEnabled] = useState(true);
   const [chimeEnabled, setChimeEnabled] = useState(true);
   const [labVfxCount, setLabVfxCount] = useState(0);
+  const [labVfxTier, setLabVfxTier] = useState<VfxTier>(2);
+  const [labTrackMode, setLabTrackMode] = useState('steady');
   const [lastHapticLabel, setLastHapticLabel] = useState<string>('Tap any cue to feel response');
 
   const tabIndexValue = useSharedValue(0);
@@ -329,14 +334,14 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
             testID="theme-wipe-toggle"
             accessibilityRole="button"
             accessibilityLabel={
-              mode === 'dark' ? 'Switch to Museum Paper light theme' : 'Switch to Carbon Obsidian dark theme'
+              mode === 'dark' ? 'Switch to Embossed Cotton Paper light theme' : 'Switch to Carbon Pitch dark theme'
             }
             hitSlop={6}
             onPress={handleToggleTheme}
             style={[
               styles.themeToggle,
               {
-                minHeight: targets.min - 8,
+                minHeight: targets.min,
                 borderRadius: radii.pill,
                 backgroundColor: palette.surfaceSubtle,
                 borderColor: palette.hairline,
@@ -600,16 +605,24 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                       </Text>
                     </View>
                     <View style={styles.labVfxSlot}>
-                      <EarnedVfxBurst testID="lab-earned-vfx" triggerCount={labVfxCount} size={44} />
+                      <EarnedVfxBurst
+                        testID="lab-earned-vfx"
+                        tier={labVfxTier}
+                        triggerCount={labVfxCount}
+                        size={48}
+                      />
                     </View>
                   </View>
 
                   <View style={[styles.hapticGrid, { rowGap: spacing.sm, columnGap: spacing.sm }]}>
                     <TactileButton
-                      label="Key Tap"
+                      label="Tier 1 Glint"
                       variant="secondary"
                       style={styles.hapticTile}
-                      onPress={() => triggerLabFeedback('Key Tap (10ms)', () => haptics.keyTap())}
+                      onPress={() => {
+                        setLabVfxTier(1);
+                        triggerLabFeedback('Tier 1 Block Glint', () => haptics.logSet(), true);
+                      }}
                     />
                     <TactileButton
                       label="Clock Tick"
@@ -618,20 +631,45 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                       onPress={() => triggerLabFeedback('Clock Tick (8ms)', () => haptics.clockTick())}
                     />
                     <TactileButton
-                      label="Log Set"
+                      testID="lab-pr-pulse-btn"
+                      label="Tier 2 PR"
                       variant="secondary"
                       style={styles.hapticTile}
-                      onPress={() => triggerLabFeedback('Log Set (24ms)', () => haptics.logSet())}
+                      onPress={() => {
+                        setLabVfxTier(2);
+                        triggerLabFeedback('Tier 2 PR Parry', () => haptics.prPulse(), true);
+                      }}
                     />
                     <TactileButton
-                      testID="lab-pr-pulse-btn"
-                      label="PR Pulse + FX"
+                      label="Tier 3 Lock"
                       variant="secondary"
                       style={styles.hapticTile}
-                      onPress={() =>
-                        triggerLabFeedback('PR Dual Pulse + Spark', () => haptics.prPulse(), true)
-                      }
+                      onPress={() => {
+                        setLabVfxTier(3);
+                        triggerLabFeedback('Tier 3 Lock Burst', () => haptics.workoutSaved(), true);
+                      }}
                     />
+                  </View>
+
+                  <SlidingTrackSelector
+                    testID="lab-gliding-selector"
+                    selectedValue={labTrackMode}
+                    onChange={(val) => {
+                      setLabTrackMode(val);
+                      setLastHapticLabel(`Glide: ${val}`);
+                    }}
+                    options={[
+                      { value: 'recover', label: 'Recover' },
+                      { value: 'steady', label: 'Steady' },
+                      { value: 'push', label: 'Push' },
+                    ]}
+                  />
+
+                  <View style={[styles.stampStrip, { gap: spacing.sm }]}>
+                    <ArchivalPixelSeal seal="pr" label="PR" />
+                    <ArchivalPixelSeal seal="plate" label="225 lb" />
+                    <ArchivalPixelSeal seal="club" label="1,000 lb" />
+                    <ArchivalPixelSeal seal="vault" label="Vault" />
                   </View>
                 </View>
 
@@ -678,11 +716,11 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                   <View style={[styles.rowDivider, { backgroundColor: palette.hairline }]} />
                   <EditorialToggleRow
                     testID="paper-canvas-toggle"
-                    title="Museum Paper light canvas"
-                    subtitle="Co-flagship daytime archival paper theme"
+                    title="Embossed Cotton Paper canvas"
+                    subtitle="Co-flagship daytime archival stationery theme"
                     value={mode === 'light'}
                     onValueChange={() => toggleThemeWithWipe(200, 320)}
-                    accessibilityLabel="Toggle Museum Paper light canvas"
+                    accessibilityLabel="Toggle Embossed Cotton Paper canvas"
                   />
                 </View>
               </ScrollView>
@@ -879,6 +917,11 @@ const styles = StyleSheet.create({
   hapticTile: {
     flexBasis: '47%',
     flexGrow: 1,
+  },
+  stampStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
   },
   tabFloor: {
     flexDirection: 'row',

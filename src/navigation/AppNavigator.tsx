@@ -7,7 +7,15 @@ import {
 } from '@react-navigation/native';
 import { createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  FadeInDown,
+  FadeOutDown,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { DeferredFeatureScreen } from '../../app/common/DeferredFeatureScreen';
@@ -17,7 +25,9 @@ import { OnboardingScreen } from '../../app/onboarding/OnboardingScreen';
 import { ProgramsScreen } from '../../app/programs/ProgramsScreen';
 import { TrainScreen } from '../../app/train/TrainScreen';
 import { ActiveWorkoutScreen } from '../../app/workout/ActiveWorkoutScreen';
-import { EditorialSurface } from '../kit';
+import { formatElapsedClock } from '../domain/formatters';
+import { computeSessionElapsedSeconds } from '../domain/timers';
+import { AmbientSurfaceProvider, EditorialSurface } from '../kit';
 import { haptics } from '../native/haptics';
 import { useActiveSessionStore } from '../state/activeSessionStore';
 import { usePreferencesStore } from '../state/preferencesStore';
@@ -69,15 +79,24 @@ export function getAndroidBackArbiterHandlers(): BackArbiterHandlers {
 }
 
 /**
- * Quiet 3-tab bottom rail (`Train | Programs | History`) with a non-colliding
- * cross-tab Resume Workout bar whenever `activeSession` is in progress.
+ * Quiet 3-plane gliding bottom rail (`Train | Programs | History`) with a non-colliding
+ * cross-tab live Resume Workout strip showing the focused lift and ticking elapsed duration.
  */
 function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
   const activeSession = useActiveSessionStore((s) => s.activeSession);
+  const focusedExerciseIndex = useActiveSessionStore((s) => s.focusedExerciseIndex);
   const [barWidth, setBarWidth] = useState(360);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!activeSession) return undefined;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [activeSession]);
 
   const tabIndexValue = useSharedValue(state.index);
   useEffect(() => {
@@ -85,27 +104,42 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
       tabIndexValue.value = state.index;
       return;
     }
-    tabIndexValue.value = withSpring(state.index, motion.springs.switch);
-  }, [state.index, reducedMotion, tabIndexValue, motion.springs.switch]);
+    tabIndexValue.value = withSpring(state.index, motion.springs.glide);
+  }, [state.index, reducedMotion, tabIndexValue, motion.springs.glide]);
 
-  const tabWidth = Math.max(80, barWidth / Math.max(1, state.routes.length));
-  const indicatorWidth = 34;
+  const horizontalPadding = 12;
+  const tabWidth = Math.max(80, (barWidth - horizontalPadding * 2) / Math.max(1, state.routes.length));
+  const pillInset = 4;
+  const thumbWidth = Math.max(64, tabWidth - pillInset * 2);
 
-  const indicatorStyle = useAnimatedStyle(() => ({
-    width: indicatorWidth,
+  const thumbStyle = useAnimatedStyle(() => ({
+    width: thumbWidth,
     transform: [
       {
-        translateX: tabIndexValue.value * tabWidth + (tabWidth - indicatorWidth) * 0.5,
+        translateX: horizontalPadding + tabIndexValue.value * tabWidth + pillInset,
       },
     ],
   }));
 
-  const currentExName = activeSession?.exercises[0]?.name ?? 'Active Session';
+  const focusedEx =
+    activeSession?.exercises[focusedExerciseIndex] ?? activeSession?.exercises[0];
+  const currentExName = focusedEx?.name ?? 'Active Session';
+  const elapsedSec = activeSession ? computeSessionElapsedSeconds(activeSession, nowMs) : 0;
 
   return (
     <View style={{ backgroundColor: palette.ground }}>
       {activeSession ? (
-        <View
+        <Animated.View
+          entering={
+            reducedMotion
+              ? undefined
+              : FadeInDown.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
+          }
+          exiting={
+            reducedMotion
+              ? undefined
+              : FadeOutDown.duration(motion.durationMs.fast).easing(Easing.out(Easing.cubic))
+          }
           style={{
             paddingHorizontal: spacing.xl,
             paddingBottom: spacing.xs,
@@ -115,18 +149,19 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
           <Pressable
             testID="resume-workout-strip"
             accessibilityRole="button"
-            accessibilityLabel={`Resume active workout ${activeSession.name}`}
+            accessibilityLabel={`Resume active workout ${activeSession.name}, ${currentExName}`}
             onPress={() => {
               haptics.keyTap();
               navigation.navigate('ActiveWorkoutModal');
             }}
             style={[
               styles.resumeBar,
-              elevation.surface,
+              elevation.raised,
               {
-                minHeight: targets.min,
+                minHeight: targets.stepper,
                 backgroundColor: palette.surface,
                 borderColor: palette.hairlineStrong,
+                borderTopColor: palette.bevelTop,
                 borderRadius: radii.md,
                 paddingHorizontal: spacing.md,
                 gap: spacing.sm,
@@ -134,19 +169,31 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
             ]}
           >
             <View style={[styles.liveDot, { backgroundColor: palette.accent }]} />
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.resumeTitle,
-                {
+            <View style={styles.resumeTitleWrap}>
+              <Text
+                numberOfLines={1}
+                style={{
                   color: palette.inkPrimary,
-                  fontFamily: fonts.sansMedium,
+                  fontFamily: fonts.sansSemiBold,
                   fontSize: typeScale.meta.fontSize,
-                },
-              ]}
-            >
-              {`${activeSession.name}  /  ${currentExName}`}
-            </Text>
+                }}
+              >
+                {currentExName}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.tabnum,
+                  {
+                    color: palette.inkTertiary,
+                    fontFamily: fonts.monoRegular,
+                    fontSize: typeScale.monoMicro.fontSize,
+                  },
+                ]}
+              >
+                {`${activeSession.name}  /  ${formatElapsedClock(elapsedSec)}`}
+              </Text>
+            </View>
             <Text
               style={{
                 color: palette.accent,
@@ -157,7 +204,7 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
               Resume ›
             </Text>
           </Pressable>
-        </View>
+        </Animated.View>
       ) : null}
 
       <View
@@ -169,6 +216,8 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
           {
             backgroundColor: palette.tabBarBg,
             borderTopColor: palette.hairline,
+            paddingHorizontal: horizontalPadding,
+            paddingTop: 6,
             paddingBottom: Math.max(insets.bottom, spacing.xs),
           },
         ]}
@@ -176,9 +225,15 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
         <Animated.View
           pointerEvents="none"
           style={[
-            styles.tabIndicator,
-            indicatorStyle,
-            { backgroundColor: palette.accent },
+            styles.tabCapsuleThumb,
+            elevation.surface,
+            thumbStyle,
+            {
+              backgroundColor: palette.surfaceElevated,
+              borderColor: palette.hairlineStrong,
+              borderTopColor: palette.bevelTop,
+              borderRadius: radii.md,
+            },
           ]}
         />
         {state.routes.map((route, idx) => {
@@ -211,7 +266,7 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
                     stroke={iconColor}
                     strokeWidth="1.55"
                   />
-                  <Circle cx="9" cy="9" r="2" fill={iconColor} />
+                  <Circle cx="9" cy="9" r="2" fill={focused ? palette.accent : iconColor} />
                 </Svg>
               ) : route.name === 'Programs' ? (
                 <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
@@ -262,57 +317,62 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
 
 function MainTabsNavigator(): React.JSX.Element {
   return (
-    <MainTab.Navigator
-      tabBar={(props) => <QuietTabBar {...props} />}
-      screenOptions={{ headerShown: false }}
-    >
-      <MainTab.Screen name="Train">
-        {({ navigation }) => (
-          <EditorialSurface spotX={0.5} spotY={0.4}>
-            <TrainScreen
-              onStartWorkout={() => navigation.getParent()?.navigate('ActiveWorkoutModal')}
-              onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
-              onOpenFreshGuide={() => navigation.getParent()?.navigate('SplitSimulator')}
-            />
-          </EditorialSurface>
-        )}
-      </MainTab.Screen>
+    <AmbientSurfaceProvider initialSpotX={0.5} initialSpotY={0.36}>
+      <EditorialSurface spotX={0.5} spotY={0.36}>
+        <MainTab.Navigator
+          tabBar={(props) => <QuietTabBar {...props} />}
+          screenOptions={{
+            headerShown: false,
+            sceneStyle: { backgroundColor: 'transparent' },
+          }}
+        >
+          <MainTab.Screen name="Train">
+            {({ navigation }) => (
+              <TrainScreen
+                onStartWorkout={() => navigation.getParent()?.navigate('ActiveWorkoutModal')}
+                onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
+                onOpenFreshGuide={() => navigation.getParent()?.navigate('SplitSimulator')}
+                onOpenLiftDossier={(exerciseId) =>
+                  navigation.getParent()?.navigate('LiftDossier', { exerciseId })
+                }
+                onOpenHistory={() => navigation.navigate('History')}
+              />
+            )}
+          </MainTab.Screen>
 
-      <MainTab.Screen name="Programs">
-        {({ navigation }) => (
-          <EditorialSurface spotX={0.5} spotY={0.25}>
-            <ProgramsScreen
-              onOpenSplitSimulator={() => navigation.getParent()?.navigate('SplitSimulator')}
-              onOpenMesocyclePlanner={() => navigation.getParent()?.navigate('MesocyclePlanner')}
-              onOpenExerciseLibrary={() => navigation.getParent()?.navigate('ExerciseLibrary')}
-            />
-          </EditorialSurface>
-        )}
-      </MainTab.Screen>
+          <MainTab.Screen name="Programs">
+            {({ navigation }) => (
+              <ProgramsScreen
+                onOpenSplitSimulator={() => navigation.getParent()?.navigate('SplitSimulator')}
+                onOpenMesocyclePlanner={() => navigation.getParent()?.navigate('MesocyclePlanner')}
+                onOpenExerciseLibrary={() => navigation.getParent()?.navigate('ExerciseLibrary')}
+              />
+            )}
+          </MainTab.Screen>
 
-      <MainTab.Screen name="History">
-        {({ navigation }) => (
-          <EditorialSurface spotX={0.5} spotY={0.25}>
-            <HistoryScreen
-              onOpenWorkoutDetail={(workoutId) =>
-                navigation.getParent()?.navigate('WorkoutDetail', { workoutId })
-              }
-              onOpenBodyTrend={() => navigation.getParent()?.navigate('BodyTrend')}
-              onOpenIronPassport={() => navigation.getParent()?.navigate('IronPassport')}
-              onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
-            />
-          </EditorialSurface>
-        )}
-      </MainTab.Screen>
-    </MainTab.Navigator>
+          <MainTab.Screen name="History">
+            {({ navigation }) => (
+              <HistoryScreen
+                onOpenWorkoutDetail={(workoutId) =>
+                  navigation.getParent()?.navigate('WorkoutDetail', { workoutId })
+                }
+                onOpenBodyTrend={() => navigation.getParent()?.navigate('BodyTrend')}
+                onOpenIronPassport={() => navigation.getParent()?.navigate('IronPassport')}
+                onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
+              />
+            )}
+          </MainTab.Screen>
+        </MainTab.Navigator>
+      </EditorialSurface>
+    </AmbientSurfaceProvider>
   );
 }
 
 /**
- * Clean-Slate Phase 3A Root Navigator:
- * - Boots straight into vast 3-step `Onboarding` until `onboardingCompleted === true`.
- * - Hosts the 3 quiet tabs (`Train`, `Programs`, `History`) + full-screen `ActiveWorkoutModal`
- *   + pushed analytical routes (`SplitSimulator`, `LiftDossier`, `BodyTrend`, `IronPassport`, etc.).
+ * Clean-Slate Phase 3A/3B Root Navigator:
+ * - Hosts ONE shared Vulkan lightfield canvas across the 3 quiet tabs (`Train`, `Programs`, `History`).
+ * - Role-based native transitions: `slide_from_bottom` full-screen modal for `ActiveWorkoutModal`,
+ *   `slide_from_right` for pushed analytical screens.
  */
 export function AppNavigator(): React.JSX.Element {
   const onboardingCompleted = usePreferencesStore((s) => s.onboardingCompleted);
@@ -324,12 +384,13 @@ export function AppNavigator(): React.JSX.Element {
         initialRouteName={onboardingCompleted ? 'MainTabs' : 'Onboarding'}
         screenOptions={{
           headerShown: false,
-          animation: 'fade_from_bottom',
+          animation: 'slide_from_right',
         }}
       >
         <RootStack.Screen name="Onboarding">
           {({ navigation }) => (
             <OnboardingScreen
+              onOpenImport={() => navigation.navigate('SettingsVault')}
               onComplete={() => {
                 navigation.reset({
                   index: 0,
@@ -344,7 +405,7 @@ export function AppNavigator(): React.JSX.Element {
 
         <RootStack.Screen
           name="ActiveWorkoutModal"
-          options={{ presentation: 'fullScreenModal' }}
+          options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}
         >
           {({ navigation }) => (
             <ActiveWorkoutScreen
@@ -392,7 +453,7 @@ export function AppNavigator(): React.JSX.Element {
             <DeferredFeatureScreen
               title="Exercise Progress"
               backLabel="Exercises"
-              summary="Annotated 1-rep max curve, rep predictions, and strength comparisons arrive in Step 4."
+              summary="Annotated 1-rep max curve, rep predictions, and strength comparisons arrive in Brick 3."
               onBack={() => navigation.goBack()}
             />
           )}
@@ -403,7 +464,7 @@ export function AppNavigator(): React.JSX.Element {
             <DeferredFeatureScreen
               title="Workout Review"
               backLabel="History"
-              summary="Session pacing, tags, and comparison against your previous run arrive in Step 4."
+              summary="Session pacing, tags, and comparison against your previous run arrive in Brick 3."
               onBack={() => navigation.goBack()}
             />
           )}
@@ -414,7 +475,7 @@ export function AppNavigator(): React.JSX.Element {
             <DeferredFeatureScreen
               title="Weight Trend"
               backLabel="History"
-              summary="Smoothed bodyweight trend, expected goal window, and measurements arrive in Step 4."
+              summary="Smoothed bodyweight trend, expected goal window, and measurements arrive in Brick 3."
               onBack={() => navigation.goBack()}
             />
           )}
@@ -425,7 +486,7 @@ export function AppNavigator(): React.JSX.Element {
             <DeferredFeatureScreen
               title="Strength Record"
               backLabel="History"
-              summary="Factual plate milestones, 1,000 lb / 500 kg club progress, and completed blocks arrive in Step 4."
+              summary="Factual plate milestones, 1,000 lb / 500 kg club progress, and completed blocks arrive in Brick 3."
               onBack={() => navigation.goBack()}
             />
           )}
@@ -436,7 +497,7 @@ export function AppNavigator(): React.JSX.Element {
             <DeferredFeatureScreen
               title="Preferences & Backup"
               backLabel="Back"
-              summary="Units, bar/plates, CSV transfer, and encrypted .haki vault backups arrive in Step 4."
+              summary="Units, bar/plates, CSV transfer, and encrypted .haki vault backups arrive in Brick 3."
               onBack={() => navigation.goBack()}
             />
           )}
@@ -461,24 +522,29 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 99,
   },
-  resumeTitle: {
+  resumeTitleWrap: {
     flex: 1,
     minWidth: 0,
+  },
+  tabnum: {
+    fontVariant: ['tabular-nums'],
   },
   tabRail: {
     flexDirection: 'row',
     borderTopWidth: 1,
     position: 'relative',
   },
+  tabCapsuleThumb: {
+    position: 'absolute',
+    top: 6,
+    bottom: 8,
+    start: 0,
+    borderWidth: 1,
+  },
   tabBtn: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  tabIndicator: {
-    position: 'absolute',
-    top: 0,
-    start: 0,
-    height: 2.5,
+    zIndex: 2,
   },
 });

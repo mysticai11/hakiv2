@@ -11,28 +11,37 @@ import Animated, {
   Easing,
   FadeInRight,
   LinearTransition,
+  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withSequence,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { snapToStepKg } from '../domain/core/load';
 import {
   formatElapsedClock,
   formatLoadNumber,
   formatLoadWithUnit,
   formatRest,
+  unitToKg,
 } from '../domain/formatters';
 import type { WeightUnit, WorkoutExercise } from '../domain/types';
 import { findNextAutoAdvanceTarget } from '../domain/workout/loggerTransitions';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
+import { useAmbientSurface } from './AmbientSurfaceContext';
 import { EarnedVfxBurst } from './EarnedVfxBurst';
+import { SlidingTrackSelector } from './SlidingTrackSelector';
 import { TactileButton } from './TactileButton';
+
+const AnimatedSvgCircle = Animated.createAnimatedComponent(Circle);
 
 export interface LoggerSetDraft {
   readonly id: string;
-  readonly weightKg: number;
+  readonly weightKg: number | null;
   readonly reps: number;
   readonly rir: number;
   readonly setType: 'working' | 'warmup';
@@ -44,9 +53,9 @@ export interface LoggerExerciseDraft {
   readonly exerciseId: string;
   readonly name: string;
   readonly muscleGroup: string;
-  readonly lastWeightKg: number;
+  readonly lastWeightKg: number | null;
   readonly lastReps: number;
-  readonly targetWeightKg: number;
+  readonly targetWeightKg: number | null;
   readonly targetReps: number;
   readonly defaultRestSec: number;
   readonly sets: readonly LoggerSetDraft[];
@@ -55,6 +64,7 @@ export interface LoggerExerciseDraft {
 export interface EffortlessLoggerStageProps {
   readonly sessionTitle: string;
   readonly unit: WeightUnit;
+  readonly weightStepKg?: number;
   readonly exercises: readonly LoggerExerciseDraft[];
   readonly activeExerciseIndex: number;
   readonly activeSetIndex: number;
@@ -76,7 +86,7 @@ const RIR_VALUES = [0, 1, 2, 3, 4] as const;
 
 const RIR_DESCRIPTIONS: Readonly<Record<number, string>> = {
   0: 'Max effort',
-  1: '1 left in reserve',
+  1: '1 left in tank',
   2: 'Solid control',
   3: 'Moderate effort',
   4: 'Warm / crisp speed',
@@ -85,12 +95,14 @@ const RIR_DESCRIPTIONS: Readonly<Record<number, string>> = {
 /**
  * Effortless Auto-Jump Logger (`AGENTS.md` §6):
  * - Zero rolling weight wheels, zero spreadsheet tables, zero truncated labels.
- * - Reserved top inline Rest Timer lane so timers never cover exercise titles or controls.
- * - Live Reanimated spring bounces on numeric steppers & auto-jumping lift transitions.
+ * - Reserved top inline Rest Timer lane (`>= 48 dp` controls, `>= 10 dp` deadzone, smooth arc).
+ * - SlidingTrackSelector for effort (`0..4`), `snapToStepKg` hold-to-step, directional odometer,
+ *   Tier-1 `<Atlas>` Sakuga + `40 ms` recoil + background ripple strictly on genuine completion.
  */
 export function EffortlessLoggerStage({
   sessionTitle,
   unit,
+  weightStepKg: propWeightStepKg,
   exercises,
   activeExerciseIndex,
   activeSetIndex,
@@ -109,17 +121,11 @@ export function EffortlessLoggerStage({
 }: EffortlessLoggerStageProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = useReducedMotion();
+  const ambient = useAmbientSurface();
   const repsInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const [editingWeight, setEditingWeight] = useState<string | null>(null);
   const [editingReps, setEditingReps] = useState<string | null>(null);
   const [earnedBurstCount, setEarnedBurstCount] = useState(0);
-
-  const weightMountRef = useRef(true);
-  const repsMountRef = useRef(true);
-  const weightShiftY = useSharedValue(0);
-  const weightOpacity = useSharedValue(1);
-  const repsShiftY = useSharedValue(0);
-  const repsOpacity = useSharedValue(1);
 
   const activeExercise = exercises[activeExerciseIndex] ?? exercises[0];
   const activeSet = activeExercise?.sets[activeSetIndex] ?? activeExercise?.sets[0];
@@ -127,13 +133,56 @@ export function EffortlessLoggerStage({
   const currentWeightKg = activeSet?.weightKg ?? 0;
   const currentReps = activeSet?.reps ?? 0;
 
+  const weightMountRef = useRef(true);
+  const repsMountRef = useRef(true);
+  const prevWeightRef = useRef(currentWeightKg);
+  const prevRepsRef = useRef(currentReps);
+  const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const weightShiftY = useSharedValue(0);
+  const weightOpacity = useSharedValue(1);
+  const repsShiftY = useSharedValue(0);
+  const repsOpacity = useSharedValue(1);
+  const recoilY = useSharedValue(0);
+
+  const ringCircumference = 2 * Math.PI * 6;
+  const restRatio =
+    restRemainingSec > 0 && restTotalSec > 0 ? Math.min(1, restRemainingSec / restTotalSec) : 0;
+  const restRatioShared = useSharedValue(restRatio);
+
   useEffect(() => {
+    setEditingWeight(null);
+    setEditingReps(null);
+  }, [activeExerciseIndex, activeSetIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (holdIntervalRef.current !== null) {
+        clearInterval(holdIntervalRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      restRatioShared.value = restRatio;
+      return;
+    }
+    restRatioShared.value = withTiming(restRatio, {
+      duration: motion.durationMs.normal,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [restRatio, reducedMotion, restRatioShared, motion.durationMs.normal]);
+
+  useEffect(() => {
+    const dir = currentWeightKg >= prevWeightRef.current ? 8 : -8;
+    prevWeightRef.current = currentWeightKg;
     if (weightMountRef.current) {
       weightMountRef.current = false;
       return;
     }
     if (reducedMotion) return;
-    weightShiftY.value = 6;
+    weightShiftY.value = dir;
     weightOpacity.value = 0.35;
     weightShiftY.value = withTiming(0, {
       duration: motion.durationMs.digit,
@@ -146,12 +195,14 @@ export function EffortlessLoggerStage({
   }, [currentWeightKg, reducedMotion, weightShiftY, weightOpacity, motion.durationMs.digit]);
 
   useEffect(() => {
+    const dir = currentReps >= prevRepsRef.current ? 8 : -8;
+    prevRepsRef.current = currentReps;
     if (repsMountRef.current) {
       repsMountRef.current = false;
       return;
     }
     if (reducedMotion) return;
-    repsShiftY.value = 6;
+    repsShiftY.value = dir;
     repsOpacity.value = 0.35;
     repsShiftY.value = withTiming(0, {
       duration: motion.durationMs.digit,
@@ -171,6 +222,14 @@ export function EffortlessLoggerStage({
   const repsAnimStyle = useAnimatedStyle(() => ({
     opacity: repsOpacity.value,
     transform: [{ translateY: repsShiftY.value }],
+  }));
+
+  const stageRecoilStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: recoilY.value }],
+  }));
+
+  const restRingProps = useAnimatedProps(() => ({
+    strokeDashoffset: ringCircumference * (1 - restRatioShared.value),
   }));
 
   const autoAdvancePreview = useMemo(() => {
@@ -215,25 +274,54 @@ export function EffortlessLoggerStage({
     );
   }
 
-  const weightStepKg = unit === 'lb' ? 2.268 : 2.5;
-  const formattedWeight = formatLoadNumber(activeSet.weightKg, unit);
+  const resolvedStepKg = propWeightStepKg ?? (unit === 'lb' ? unitToKg(5, 'lb') : 2.5);
+  const formattedWeight =
+    activeSet.weightKg === null ? '' : formatLoadNumber(activeSet.weightKg, unit);
   const formattedLast = `${formatLoadWithUnit(activeExercise.lastWeightKg, unit)} × ${activeExercise.lastReps}`;
   const formattedTarget = `${formatLoadWithUnit(activeExercise.targetWeightKg, unit)} × ${activeExercise.targetReps}`;
-  const deltaKg = activeExercise.targetWeightKg - activeExercise.lastWeightKg;
+  const deltaKg =
+    activeExercise.targetWeightKg !== null && activeExercise.lastWeightKg !== null
+      ? activeExercise.targetWeightKg - activeExercise.lastWeightKg
+      : 0;
   const deltaPrefix = deltaKg > 0 ? '+' : '';
   const deltaLabel =
     deltaKg !== 0 ? ` (${deltaPrefix}${formatLoadNumber(deltaKg, unit)})` : '';
 
   const restActive = restRemainingSec > 0;
-  const restRatio = restActive && restTotalSec > 0 ? Math.min(1, restRemainingSec / restTotalSec) : 0;
-  const ringCircumference = 2 * Math.PI * 6;
-  const ringDashOffset = ringCircumference * (1 - restRatio);
+
+  const stopHoldRepeat = () => {
+    if (holdIntervalRef.current !== null) {
+      clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+  };
+
+  const startHoldRepeat = (stepFn: () => void) => {
+    stopHoldRepeat();
+    holdIntervalRef.current = setInterval(() => {
+      haptics.clockTick();
+      stepFn();
+    }, motion.durationMs.press);
+  };
+
+  const stepWeightBy = (dir: -1 | 1) => {
+    setEditingWeight(null);
+    const baseKg = activeSet.weightKg ?? 0;
+    const rawNext = Math.max(0, baseKg + dir * resolvedStepKg);
+    const snapped = snapToStepKg(rawNext, resolvedStepKg, dir > 0 ? 'up' : 'down', unit);
+    onChangeWeightKg(activeExerciseIndex, activeSetIndex, snapped);
+  };
+
+  const stepRepsBy = (dir: -1 | 1) => {
+    setEditingReps(null);
+    onChangeReps(activeExerciseIndex, activeSetIndex, Math.max(0, activeSet.reps + dir));
+  };
 
   const commitWeightText = (raw: string) => {
     setEditingWeight(null);
     const parsed = Number.parseFloat(raw.replace(',', '.'));
     if (Number.isFinite(parsed) && parsed >= 0) {
-      const nextKg = unit === 'lb' ? Math.round((parsed / 2.20462262185) * 100) / 100 : parsed;
+      const nextKg = unitToKg(parsed, unit);
       onChangeWeightKg(activeExerciseIndex, activeSetIndex, nextKg);
     }
   };
@@ -247,13 +335,14 @@ export function EffortlessLoggerStage({
   };
 
   const primaryCtaLabel = `Log Set ${activeSetIndex + 1}`;
+  const displayWeightSummary = formattedWeight.length > 0 ? formattedWeight : 'BW';
   const primaryCtaMeta = canUndoLastLog
-    ? `${formattedWeight} × ${activeSet.reps}`
-    : `${formattedWeight} × ${activeSet.reps}  /  ${formatRest(activeExercise.defaultRestSec)}`;
+    ? `${displayWeightSummary} × ${activeSet.reps}`
+    : `${displayWeightSummary} × ${activeSet.reps}  /  ${formatRest(activeExercise.defaultRestSec)}`;
 
   return (
     <View style={styles.root}>
-      {/* LANE 1: Reserved Context + Non-Colliding Inline Rest Timer + Dedicated VFX Slot */}
+      {/* LANE 1: Reserved Context + Non-Colliding >= 48dp Inline Rest Timer + Tier-1 Atlas Slot */}
       <View
         style={[
           styles.lane1,
@@ -296,8 +385,9 @@ export function EffortlessLoggerStage({
         <View style={styles.lane1RightCluster}>
           <EarnedVfxBurst
             testID="logger-earned-vfx"
+            tier={1}
             triggerCount={earnedBurstCount}
-            size={40}
+            size={48}
             style={{ marginEnd: spacing.xxs }}
           />
           <View
@@ -308,11 +398,12 @@ export function EffortlessLoggerStage({
               {
                 backgroundColor: palette.surface,
                 borderColor: restActive ? palette.accentBorder : palette.hairlineStrong,
+                borderTopColor: palette.bevelTop,
                 borderRadius: radii.pill,
-                minHeight: targets.min - 2,
+                minHeight: targets.stepper,
                 paddingStart: spacing.sm,
                 paddingEnd: restActive ? spacing.xs : spacing.sm,
-                gap: spacing.xs,
+                gap: spacing.sm,
               },
             ]}
           >
@@ -325,14 +416,14 @@ export function EffortlessLoggerStage({
                 strokeWidth="1.8"
               />
               {restActive ? (
-                <Circle
+                <AnimatedSvgCircle
                   cx="8"
                   cy="8"
                   r="6"
                   stroke={palette.accent}
                   strokeWidth="1.8"
                   strokeDasharray={`${ringCircumference} ${ringCircumference}`}
-                  strokeDashoffset={ringDashOffset}
+                  animatedProps={restRingProps}
                   strokeLinecap="round"
                   transform="rotate(-90 8 8)"
                 />
@@ -352,11 +443,10 @@ export function EffortlessLoggerStage({
               {formatElapsedClock(restActive ? restRemainingSec : activeExercise.defaultRestSec)}
             </Text>
             {restActive ? (
-              <View style={[styles.restActionsRow, { gap: spacing.xs }]}>
+              <View style={[styles.restActionsRow, { gap: spacing.sm }]}>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Add 30 seconds rest"
-                  hitSlop={4}
                   onPress={() => {
                     haptics.keyTap();
                     onAddRestSeconds(30);
@@ -364,6 +454,8 @@ export function EffortlessLoggerStage({
                   style={[
                     styles.restActionChip,
                     {
+                      minHeight: targets.stepper,
+                      minWidth: targets.stepper,
                       backgroundColor: palette.surfaceElevated,
                       borderColor: palette.hairline,
                       borderWidth: 1,
@@ -385,7 +477,6 @@ export function EffortlessLoggerStage({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Skip active rest timer"
-                  hitSlop={4}
                   onPress={() => {
                     haptics.lightTick();
                     onSkipRest();
@@ -393,9 +484,12 @@ export function EffortlessLoggerStage({
                   style={[
                     styles.restActionChip,
                     {
-                      backgroundColor: palette.surfaceSubtle,
+                      minHeight: targets.stepper,
+                      minWidth: targets.stepper,
+                      backgroundColor: palette.well,
+                      borderColor: palette.wellBorder,
+                      borderWidth: 1,
                       borderRadius: radii.pill,
-                      minWidth: 36,
                     },
                   ]}
                 >
@@ -414,7 +508,7 @@ export function EffortlessLoggerStage({
         </View>
       </View>
 
-      {/* LANE 2: Calm Focus Stage with Crisp Auto-Jump Directional Entrance */}
+      {/* LANE 2: Calm 3-Plane Focus Stage with Directional Odometer & Magnetic RIR Track */}
       <ScrollView
         style={styles.scrollStage}
         contentContainerStyle={{
@@ -432,122 +526,136 @@ export function EffortlessLoggerStage({
               ? undefined
               : FadeInRight.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
           }
+          style={stageRecoilStyle}
         >
           <Text
             style={{
               color: palette.inkPrimary,
               fontFamily: fonts.displayMedium,
-              fontSize: typeScale.liftTitle.fontSize,
-              lineHeight: typeScale.liftTitle.lineHeight,
-              letterSpacing: typeScale.liftTitle.letterSpacing,
+              fontSize: typeScale.heroTitle.fontSize,
+              lineHeight: typeScale.heroTitle.lineHeight,
+              letterSpacing: typeScale.heroTitle.letterSpacing,
             }}
           >
             {activeExercise.name}
           </Text>
 
-          <View style={[styles.targetRow, { marginTop: spacing.xs, columnGap: spacing.md, rowGap: spacing.xxs }]}>
+          <View style={[styles.targetRow, { marginTop: spacing.xs, gap: spacing.xs }]}>
+            <Text
+              style={[
+                styles.tabnum,
+                {
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansRegular,
+                  fontSize: typeScale.meta.fontSize,
+                },
+              ]}
+            >
+              {`Last: ${formattedLast}`}
+            </Text>
             <Text
               style={{
-                color: palette.inkSecondary,
+                color: palette.inkTertiary,
                 fontFamily: fonts.sansRegular,
                 fontSize: typeScale.meta.fontSize,
               }}
             >
-              Last{' '}
-              <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.sansSemiBold }]}>
-                {formattedLast}
-              </Text>
+              /
             </Text>
             <Text
               style={[
                 styles.tabnum,
                 {
-                  color: palette.accent,
-                  fontFamily: fonts.sansSemiBold,
+                  color: palette.inkPrimary,
+                  fontFamily: fonts.sansMedium,
                   fontSize: typeScale.meta.fontSize,
                 },
               ]}
             >
-              {`Target ${formattedTarget}${deltaLabel}`}
+              {`Target: ${formattedTarget}`}
             </Text>
+            {deltaLabel ? (
+              <Text
+                style={[
+                  styles.tabnum,
+                  {
+                    color: palette.sage,
+                    fontFamily: fonts.monoMedium,
+                    fontSize: typeScale.monoMeta.fontSize,
+                  },
+                ]}
+              >
+                {deltaLabel}
+              </Text>
+            ) : null}
           </View>
 
-          {/* Horizontal Auto-Jump Set Rail */}
+          {/* Horizontal Set Pills (>= 44 dp touch height + Mineral Sage completion) */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: spacing.xs, paddingVertical: spacing.md }}
+            contentContainerStyle={{
+              paddingVertical: spacing.md,
+              gap: spacing.xs,
+            }}
           >
             {activeExercise.sets.map((s, idx) => {
-              const isSelected = idx === activeSetIndex;
+              const isCurrent = idx === activeSetIndex;
               return (
-                <Animated.View
+                <Pressable
                   key={s.id}
-                  layout={reducedMotion ? undefined : LinearTransition.duration(motion.durationMs.fast)}
+                  testID={`logger-set-pill-${idx}`}
+                  accessibilityRole="tab"
+                  accessibilityLabel={`Set ${idx + 1}${s.isCompleted ? ' completed' : ''}`}
+                  accessibilityState={{ selected: isCurrent }}
+                  onPress={() => {
+                    haptics.lightTick();
+                    onSelectSet(activeExerciseIndex, idx);
+                  }}
+                  style={[
+                    styles.setPill,
+                    {
+                      minHeight: targets.min,
+                      paddingHorizontal: spacing.md,
+                      borderRadius: radii.pill,
+                      borderWidth: 1,
+                      backgroundColor: s.isCompleted
+                        ? palette.sageSoft
+                        : isCurrent
+                          ? palette.accentSoft
+                          : palette.well,
+                      borderColor: isCurrent
+                        ? palette.accent
+                        : s.isCompleted
+                          ? palette.sage
+                          : palette.wellBorder,
+                    },
+                  ]}
                 >
-                  <Pressable
-                    testID={`logger-set-pill-${idx}`}
-                    accessibilityRole="tab"
-                    accessibilityLabel={`Set ${idx + 1}${s.isCompleted ? ' completed' : ''}`}
-                    accessibilityState={{ selected: isSelected }}
-                    onPress={() => {
-                      haptics.lightTick();
-                      setEditingWeight(null);
-                      setEditingReps(null);
-                      onSelectSet(activeExerciseIndex, idx);
-                    }}
+                  <Text
                     style={[
-                      styles.setPill,
+                      styles.tabnum,
                       {
-                        minHeight: targets.stepper,
-                        minWidth: 78,
-                        borderRadius: radii.sm,
-                        backgroundColor: isSelected
-                          ? palette.surface
-                          : s.isCompleted
-                            ? palette.sageSoft
-                            : palette.surfaceSubtle,
-                        borderColor: isSelected ? palette.accent : palette.hairline,
-                        borderWidth: isSelected ? 1.5 : 1,
-                        paddingHorizontal: spacing.sm,
+                        color: s.isCompleted
+                          ? palette.sage
+                          : isCurrent
+                            ? palette.accent
+                            : palette.inkSecondary,
+                        fontFamily: isCurrent ? fonts.monoBold : fonts.monoMedium,
+                        fontSize: typeScale.monoMeta.fontSize,
                       },
                     ]}
                   >
-                    <Text
-                      style={{
-                        color: isSelected
-                          ? palette.accent
-                          : s.isCompleted
-                            ? palette.sage
-                            : palette.inkSecondary,
-                        fontFamily: fonts.monoMedium,
-                        fontSize: typeScale.monoMicro.fontSize,
-                      }}
-                    >
-                      {s.isCompleted ? `SET ${idx + 1} ✓` : `SET ${idx + 1}`}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.tabnum,
-                        {
-                          color: isSelected ? palette.inkPrimary : palette.inkSecondary,
-                          fontFamily: fonts.monoRegular,
-                          fontSize: typeScale.monoMicro.fontSize,
-                          marginTop: 2,
-                        },
-                      ]}
-                    >
-                      {isSelected
-                        ? 'ACTIVE'
-                        : `${formatLoadNumber(s.weightKg, unit)}×${s.reps}`}
-                    </Text>
-                  </Pressable>
-                </Animated.View>
+                    {s.isCompleted ? `✓ Set ${idx + 1}` : `Set ${idx + 1}`}
+                  </Text>
+                </Pressable>
               );
             })}
+
             <Pressable
+              testID="logger-add-set-btn"
               accessibilityRole="button"
-              accessibilityLabel="Add extra set"
+              accessibilityLabel="Add one more set"
               onPress={() => {
                 haptics.keyTap();
                 onAddSet(activeExerciseIndex);
@@ -555,26 +663,35 @@ export function EffortlessLoggerStage({
               style={[
                 styles.addSetPill,
                 {
-                  minHeight: targets.stepper,
-                  width: targets.stepper,
-                  borderRadius: radii.sm,
+                  minHeight: targets.min,
+                  paddingHorizontal: spacing.md,
+                  borderRadius: radii.pill,
                   borderColor: palette.hairlineStrong,
+                  backgroundColor: palette.surface,
                 },
               ]}
             >
-              <Text style={{ color: palette.inkSecondary, fontSize: 18 }}>+</Text>
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansMedium,
+                  fontSize: typeScale.meta.fontSize,
+                }}
+              >
+                + Add set
+              </Text>
             </Pressable>
           </ScrollView>
 
-          {/* Weight Input Slab (48dp Steppers + Vertical Odometer Settle + Directional Surface Depth) */}
+          {/* Hero Weight Input Slab (48dp Hold-to-Step + Directional Odometer + 3-Plane Bevel) */}
           <View
             style={[
               styles.inputSlab,
-              elevation.surface,
+              elevation.raised,
               {
                 backgroundColor: palette.surface,
                 borderColor: palette.hairline,
-                borderTopColor: palette.specularRim,
+                borderTopColor: palette.bevelTop,
                 borderRadius: radii.lg,
                 padding: spacing.sm,
                 gap: spacing.sm,
@@ -584,8 +701,8 @@ export function EffortlessLoggerStage({
             <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
               <Defs>
                 <LinearGradient id="weightSlabGrad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.85" />
-                  <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.95" />
+                  <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.92" />
+                  <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.98" />
                 </LinearGradient>
               </Defs>
               <Rect width="100%" height="100%" rx={radii.lg} fill="url(#weightSlabGrad)" />
@@ -595,14 +712,9 @@ export function EffortlessLoggerStage({
               label="−"
               variant="stepper"
               accessibilityLabel="Decrease weight"
-              onPress={() => {
-                setEditingWeight(null);
-                onChangeWeightKg(
-                  activeExerciseIndex,
-                  activeSetIndex,
-                  Math.max(0, Math.round((activeSet.weightKg - weightStepKg) * 100) / 100)
-                );
-              }}
+              onPress={() => stepWeightBy(-1)}
+              onLongPress={() => startHoldRepeat(() => stepWeightBy(-1))}
+              onPressOut={stopHoldRepeat}
             />
             <Animated.View style={[styles.inputCenter, weightAnimStyle]}>
               <Text
@@ -619,6 +731,8 @@ export function EffortlessLoggerStage({
                 accessibilityLabel={`Weight in ${unit}`}
                 keyboardType="decimal-pad"
                 returnKeyType="next"
+                placeholder="BW"
+                placeholderTextColor={palette.inkTertiary}
                 value={editingWeight ?? formattedWeight}
                 onFocus={() => setEditingWeight(formattedWeight)}
                 onChangeText={setEditingWeight}
@@ -644,26 +758,21 @@ export function EffortlessLoggerStage({
               label="+"
               variant="stepper"
               accessibilityLabel="Increase weight"
-              onPress={() => {
-                setEditingWeight(null);
-                onChangeWeightKg(
-                  activeExerciseIndex,
-                  activeSetIndex,
-                  Math.round((activeSet.weightKg + weightStepKg) * 100) / 100
-                );
-              }}
+              onPress={() => stepWeightBy(1)}
+              onLongPress={() => startHoldRepeat(() => stepWeightBy(1))}
+              onPressOut={stopHoldRepeat}
             />
           </View>
 
-          {/* Reps Input Slab (48dp Steppers + Vertical Odometer Settle + Directional Surface Depth) */}
+          {/* Reps Input Slab */}
           <View
             style={[
               styles.inputSlab,
-              elevation.surface,
+              elevation.raised,
               {
                 backgroundColor: palette.surface,
                 borderColor: palette.hairline,
-                borderTopColor: palette.specularRim,
+                borderTopColor: palette.bevelTop,
                 borderRadius: radii.lg,
                 padding: spacing.sm,
                 gap: spacing.sm,
@@ -674,8 +783,8 @@ export function EffortlessLoggerStage({
             <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
               <Defs>
                 <LinearGradient id="repsSlabGrad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.85" />
-                  <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.95" />
+                  <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.92" />
+                  <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.98" />
                 </LinearGradient>
               </Defs>
               <Rect width="100%" height="100%" rx={radii.lg} fill="url(#repsSlabGrad)" />
@@ -685,10 +794,9 @@ export function EffortlessLoggerStage({
               label="−"
               variant="stepper"
               accessibilityLabel="Decrease reps"
-              onPress={() => {
-                setEditingReps(null);
-                onChangeReps(activeExerciseIndex, activeSetIndex, Math.max(0, activeSet.reps - 1));
-              }}
+              onPress={() => stepRepsBy(-1)}
+              onLongPress={() => startHoldRepeat(() => stepRepsBy(-1))}
+              onPressOut={stopHoldRepeat}
             />
             <Animated.View style={[styles.inputCenter, repsAnimStyle]}>
               <Text
@@ -730,15 +838,14 @@ export function EffortlessLoggerStage({
               label="+"
               variant="stepper"
               accessibilityLabel="Increase reps"
-              onPress={() => {
-                setEditingReps(null);
-                onChangeReps(activeExerciseIndex, activeSetIndex, activeSet.reps + 1);
-              }}
+              onPress={() => stepRepsBy(1)}
+              onLongPress={() => startHoldRepeat(() => stepRepsBy(1))}
+              onPressOut={stopHoldRepeat}
             />
           </View>
 
-          {/* RIR Strip */}
-          <View style={{ marginTop: spacing.md }}>
+          {/* Physics-Gliding Effort Track (`0..4` Reps left in tank) */}
+          <View style={{ marginTop: spacing.md, gap: spacing.xs }}>
             <View style={styles.rirHead}>
               <Text
                 style={{
@@ -747,7 +854,7 @@ export function EffortlessLoggerStage({
                   fontSize: typeScale.meta.fontSize,
                 }}
               >
-                Reps in reserve (RIR)
+                Reps left in tank
               </Text>
               <Text
                 style={{
@@ -756,63 +863,30 @@ export function EffortlessLoggerStage({
                   fontSize: typeScale.monoMeta.fontSize,
                 }}
               >
-                {RIR_DESCRIPTIONS[activeSet.rir] ?? 'Controlled'}
+                {RIR_DESCRIPTIONS[activeSet.rir] ?? 'Solid control'}
               </Text>
             </View>
 
-            <View
-              style={[
-                styles.rirRail,
-                {
-                  backgroundColor: palette.surfaceSubtle,
-                  borderColor: palette.hairline,
-                  borderRadius: radii.md,
-                  padding: spacing.xs,
-                  gap: spacing.xs,
-                  marginTop: spacing.xs,
-                },
-              ]}
-            >
-              {RIR_VALUES.map((val) => {
-                const selected = activeSet.rir === val;
-                return (
-                  <Pressable
-                    key={val}
-                    accessibilityRole="radio"
-                    accessibilityLabel={`RIR ${val}`}
-                    accessibilityState={{ selected }}
-                    onPress={() => {
-                      haptics.clockTick();
-                      onChangeRir(activeExerciseIndex, activeSetIndex, val);
-                    }}
-                    style={[
-                      styles.rirCell,
-                      {
-                        minHeight: targets.min,
-                        borderRadius: radii.sm,
-                        backgroundColor: selected ? palette.ctaFill : 'transparent',
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.tabnum,
-                        {
-                          color: selected ? palette.ctaInk : palette.inkSecondary,
-                          fontFamily: selected ? fonts.monoBold : fonts.monoMedium,
-                          fontSize: typeScale.body.fontSize,
-                        },
-                      ]}
-                    >
-                      {val}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <SlidingTrackSelector
+              testID="rir-track-selector"
+              variant="accent"
+              selectedValue={String(activeSet.rir)}
+              onChange={(val) => {
+                const parsed = Number.parseInt(val, 10);
+                if (Number.isFinite(parsed)) {
+                  onChangeRir(activeExerciseIndex, activeSetIndex, parsed);
+                }
+              }}
+              options={RIR_VALUES.map((val) => ({
+                value: String(val),
+                label: String(val),
+                accessibilityLabel: `Reps left in tank ${val}`,
+                testID: `rir-option-${val}`,
+              }))}
+            />
           </View>
 
-          {/* Wrappable Predictive Auto-Jump Summary (Zero Truncation) */}
+          {/* Wrappable Predictive Auto-Jump Summary */}
           <View
             style={[
               styles.autoJumpRow,
@@ -832,7 +906,7 @@ export function EffortlessLoggerStage({
                 fontSize: typeScale.monoMeta.fontSize,
               }}
             >
-              Auto-jump next
+              Up next
             </Text>
             <Text
               style={[
@@ -851,7 +925,7 @@ export function EffortlessLoggerStage({
         </Animated.View>
       </ScrollView>
 
-      {/* LANE 3: Grounded 1-Tap Matte Log Action + Anti-Accidental-Touch Undo Separation */}
+      {/* LANE 3: Grounded 1-Tap Matte Log Action + Single Crisp Haptic + Anti-Accidental Undo */}
       <View
         style={[
           styles.lane3,
@@ -873,13 +947,22 @@ export function EffortlessLoggerStage({
             label={primaryCtaLabel}
             secondaryMeta={primaryCtaMeta}
             variant="primary"
+            silentHaptic
             style={styles.logPrimaryBtn}
             onPress={() => {
+              const isFreshCompletion = !activeSet.isCompleted;
               const remainingOtherSets = activeExercise.sets.filter(
                 (s, idx) => !s.isCompleted && idx !== activeSetIndex
               ).length;
-              if (remainingOtherSets === 0) {
+              if (isFreshCompletion && remainingOtherSets === 0) {
                 setEarnedBurstCount((prev) => prev + 1);
+                ambient.triggerRipple();
+                if (!reducedMotion) {
+                  recoilY.value = withSequence(
+                    withTiming(3, { duration: motion.durationMs.hitStop }),
+                    withSpring(0, motion.springs.recoil)
+                  );
+                }
               }
               haptics.logSet();
               onLogActiveSet();
@@ -936,7 +1019,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   restActionChip: {
-    minHeight: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -981,15 +1063,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'baseline',
-  },
-  rirRail: {
-    flexDirection: 'row',
-    borderWidth: 1,
-  },
-  rirCell: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   autoJumpRow: {
     flexDirection: 'row',

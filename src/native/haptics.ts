@@ -10,8 +10,28 @@
 import * as Haptics from 'expo-haptics';
 import { NativeModules, Platform, TurboModuleRegistry, Vibration } from 'react-native';
 import type { HapticType } from 'react-native-turbo-haptics';
+import { scheduleOnRN } from 'react-native-worklets';
 
 let hapticsEnabled = true;
+
+interface WorkletBoolRef {
+  value: boolean;
+}
+
+const hapticsEnabledShared: WorkletBoolRef = (() => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const reanimated = require('react-native-reanimated') as {
+      makeMutable?: <T>(initial: T) => WorkletBoolRef;
+    };
+    if (typeof reanimated.makeMutable === 'function') {
+      return reanimated.makeMutable(true);
+    }
+  } catch {
+    // Vitest Node runtime without Reanimated plugin
+  }
+  return { value: true };
+})();
 
 type TurboTriggerFn = (type: HapticType) => void;
 let cachedTurboTrigger: TurboTriggerFn | null | undefined;
@@ -54,31 +74,43 @@ export function getHapticsEngineMode(): HapticsEngineMode {
   return 'expo_haptics';
 }
 
+const workletTurboTrigger: TurboTriggerFn | null = getTurboTrigger();
+
 export function setHapticsEnabled(enabled: boolean): void {
   hapticsEnabled = enabled;
+  hapticsEnabledShared.value = enabled;
 }
 
 export function isHapticsEnabled(): boolean {
   return hapticsEnabled;
 }
 
+function runFallbackWorkletHaptic(type: HapticType): void {
+  if (!hapticsEnabled) return;
+  if (type === 'impactMedium' || type === 'impactHeavy') {
+    haptics.confirm();
+  } else {
+    haptics.clockTick();
+  }
+}
+
 /**
  * Fires a synchronous UI-thread JSI haptic pulse when called from Reanimated/RNGH worklets,
- * respecting the global `hapticsEnabled` toggle on native devices.
+ * capturing `triggerHaptics` + reactive `hapticsEnabledShared` cleanly and falling back to
+ * `scheduleOnRN` LRA pulses on APKs without native TurboHaptics.
  */
 export function triggerWorkletHaptic(type: HapticType): void {
   'worklet';
-  if (!hapticsEnabled) return;
-  try {
-    const host = globalThis as unknown as {
-      createHapticFeedback?: () => { trigger: (t: HapticType) => void };
-    };
-    if (typeof host.createHapticFeedback === 'function') {
-      host.createHapticFeedback().trigger(type);
+  if (!hapticsEnabledShared.value) return;
+  if (workletTurboTrigger) {
+    try {
+      workletTurboTrigger(type);
+      return;
+    } catch {
+      // Fallback below if UI runtime cannot invoke JSI handle
     }
-  } catch {
-    // Worklet-safe fallback when native JSI binding is absent
   }
+  scheduleOnRN(runFallbackWorkletHaptic, type);
 }
 
 function safeRun(
