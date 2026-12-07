@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   Pressable,
@@ -8,9 +8,9 @@ import {
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
-  FadeIn,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -20,6 +20,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Ellipse, Path } from 'react-native-svg';
+import { scheduleOnRN } from 'react-native-worklets';
 import backDarkImg from '../../assets/anatomy/back_dark.png';
 import backLightImg from '../../assets/anatomy/back_light.png';
 import frontDarkImg from '../../assets/anatomy/front_dark.png';
@@ -49,7 +50,7 @@ export interface SculptedAnatomyStageProps {
   readonly focusSetsSummary: string;
   readonly focusRestSummary: string;
   readonly onInspectMuscle: (region: AnatomyRegionSpec) => void;
-  /** Hides the built-in sub-header when the parent screen docks Front|Back in its top bar. */
+  /** Hides the built-in sub-header toggle (preferred for 3D turntable home stage). */
   readonly hideSubHeader?: boolean;
 }
 
@@ -85,8 +86,11 @@ function resolveTappedRegion(
 }
 
 /**
- * Full-bleed sculpted anatomical stage (`AGENTS.md` §6) pairing Surgical Crimson + Stone
- * muscle relief with 14-region tap detection, sliding toggle pill, and breathing muscle focus halo.
+ * Interactive 3D-turntable sculpted anatomical stage (`AGENTS.md` §6):
+ * - Drag left/right anywhere across the figure for smooth 3D perspective rotation (`rotateY`),
+ *   crossing front <-> back seamlessly at 90 deg / 270 deg with critically-damped snap settle.
+ * - Full head-to-toe bilateral figure with soft contact floor shadow (zero feet clipping).
+ * - Accessible `Rotate 180` micro-button for keyboard/TalkBack/ReducedMotion symmetry.
  */
 export function SculptedAnatomyStage({
   side,
@@ -102,12 +106,32 @@ export function SculptedAnatomyStage({
   const [stageSize, setStageSize] = useState({ width: 320, height: 380 });
   const [segWidth, setSegWidth] = useState(124);
 
+  const sideRef = useRef<AnatomySide>(side);
+  const justDraggedRef = useRef(false);
+
+  const rotationDeg = useSharedValue(side === 'front' ? 0 : 180);
+  const dragStartAngle = useSharedValue(side === 'front' ? 0 : 180);
+  const lastCrossingParity = useSharedValue(side === 'front' ? 0 : 1);
   const sideProgress = useSharedValue(side === 'front' ? 0 : 1);
   const pulse = useSharedValue(0);
 
   useEffect(() => {
+    sideRef.current = side;
     sideProgress.value = withSpring(side === 'front' ? 0 : 1, motion.springs.switch);
-  }, [side, sideProgress, motion.springs.switch]);
+
+    const currentDeg = rotationDeg.value;
+    const normalized = ((currentDeg % 360) + 360) % 360;
+    const currentIsFront = normalized < 90 || normalized > 270;
+    const wantFront = side === 'front';
+
+    if (currentIsFront !== wantFront) {
+      const targetAngle = Math.round(currentDeg / 180) * 180 + 180;
+      lastCrossingParity.value = wantFront ? 0 : 1;
+      rotationDeg.value = reducedMotion
+        ? targetAngle
+        : withSpring(targetAngle, motion.springs.settle);
+    }
+  }, [side, sideProgress, rotationDeg, lastCrossingParity, reducedMotion, motion.springs.switch, motion.springs.settle]);
 
   useEffect(() => {
     if (reducedMotion) {
@@ -129,6 +153,32 @@ export function SculptedAnatomyStage({
       false
     );
   }, [reducedMotion, pulse, motion.durationMs.breath]);
+
+  const handleDragCrossSide = useCallback(
+    (nextSide: AnatomySide) => {
+      if (sideRef.current !== nextSide) {
+        sideRef.current = nextSide;
+        haptics.lightTick();
+        onChangeSide(nextSide);
+      }
+    },
+    [onChangeSide]
+  );
+
+  const handleMarkDragEnd = useCallback(
+    (finalSide: AnatomySide) => {
+      justDraggedRef.current = true;
+      setTimeout(() => {
+        justDraggedRef.current = false;
+      }, motion.durationMs.fast);
+      if (sideRef.current !== finalSide) {
+        sideRef.current = finalSide;
+        haptics.lightTick();
+        onChangeSide(finalSide);
+      }
+    },
+    [onChangeSide, motion.durationMs.fast]
+  );
 
   const sideRegions = useMemo(
     () => (side === 'front' ? FRONT_ANATOMY_REGIONS : BACK_ANATOMY_REGIONS),
@@ -163,6 +213,7 @@ export function SculptedAnatomyStage({
   const figOriginY = (stageSize.height - figHeight) * 0.5 - 4;
 
   const handleStagePress = (event: GestureResponderEvent) => {
+    if (justDraggedRef.current) return;
     const lx = event.nativeEvent.locationX;
     const ly = event.nativeEvent.locationY;
     const normX = ((lx - figOriginX) / Math.max(1, figWidth)) * ANATOMY_VIEWBOX_WIDTH;
@@ -173,6 +224,56 @@ export function SculptedAnatomyStage({
       onInspectMuscle(match);
     }
   };
+
+  const handleRotate180 = () => {
+    const nextSide: AnatomySide = side === 'front' ? 'back' : 'front';
+    const nextAngle = Math.round(rotationDeg.value / 180) * 180 + 180;
+    lastCrossingParity.value = nextSide === 'front' ? 0 : 1;
+    rotationDeg.value = reducedMotion
+      ? nextAngle
+      : withSpring(nextAngle, motion.springs.settle);
+    haptics.lightTick();
+    onChangeSide(nextSide);
+  };
+
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!reducedMotion)
+        .activeOffsetX([-10, 10])
+        .failOffsetY([-22, 22])
+        .onBegin(() => {
+          dragStartAngle.value = rotationDeg.value;
+        })
+        .onUpdate((e) => {
+          const nextAngle = dragStartAngle.value + e.translationX * 0.72;
+          rotationDeg.value = nextAngle;
+          const wrapped = ((nextAngle % 360) + 360) % 360;
+          const parity = wrapped < 90 || wrapped > 270 ? 0 : 1;
+          if (parity !== lastCrossingParity.value) {
+            lastCrossingParity.value = parity;
+            scheduleOnRN(handleDragCrossSide, parity === 0 ? 'front' : 'back');
+          }
+        })
+        .onEnd((e) => {
+          const projected = rotationDeg.value + e.velocityX * 0.08;
+          const snapDeg = Math.round(projected / 180) * 180;
+          const wrappedHalf = ((Math.round(snapDeg / 180) % 2) + 2) % 2;
+          const targetSide: AnatomySide = wrappedHalf === 0 ? 'front' : 'back';
+          lastCrossingParity.value = wrappedHalf;
+          rotationDeg.value = withSpring(snapDeg, motion.springs.settle);
+          scheduleOnRN(handleMarkDragEnd, targetSide);
+        }),
+    [
+      reducedMotion,
+      dragStartAngle,
+      rotationDeg,
+      lastCrossingParity,
+      motion.springs.settle,
+      handleDragCrossSide,
+      handleMarkDragEnd,
+    ]
+  );
 
   const anchorNormX = activeRegion
     ? Math.max(activeRegion.centroid.x, ANATOMY_VIEWBOX_WIDTH - activeRegion.centroid.x)
@@ -190,6 +291,26 @@ export function SculptedAnatomyStage({
     transform: [{ translateX: sideProgress.value * pillWidth }],
   }));
 
+  const turntableStyle = useAnimatedStyle(() => {
+    const wrapped = ((rotationDeg.value % 360) + 360) % 360;
+    const isBack = wrapped >= 90 && wrapped <= 270;
+    let faceAngle = isBack ? wrapped - 180 : wrapped > 270 ? wrapped - 360 : wrapped;
+    if (reducedMotion) {
+      faceAngle = 0;
+    }
+    const rad = (faceAngle * Math.PI) / 180;
+    const foreshortenScale = 1 - (1 - Math.abs(Math.cos(rad))) * 0.06;
+    return {
+      transform: [
+        { translateX: -10 },
+        { translateY: -4 },
+        { perspective: 950 },
+        { rotateY: `${faceAngle}deg` },
+        { scale: foreshortenScale },
+      ],
+    };
+  });
+
   const haloStyle = useAnimatedStyle(() => ({
     opacity: reducedMotion ? 0 : 0.42 * (1 - pulse.value * 0.55),
     transform: [{ scale: 1 + pulse.value * 0.28 }],
@@ -197,7 +318,6 @@ export function SculptedAnatomyStage({
 
   return (
     <View style={styles.container}>
-      {/* Active Region + Sliding Front | Back Switcher (when not hosted in outer header) */}
       {!hideSubHeader ? (
         <View style={[styles.toggleRow, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
           <Text
@@ -282,105 +402,166 @@ export function SculptedAnatomyStage({
         </View>
       ) : null}
 
-      {/* Full-bleed Sculpted Anatomy Stage */}
-      <Pressable
-        testID="anatomy-tap-stage"
-        accessibilityRole="button"
-        accessibilityLabel={`Inspect ${activeRegion?.label ?? 'muscle group'}`}
-        onLayout={handleLayout}
-        onPress={handleStagePress}
-        style={styles.stage}
-      >
-        <Animated.View
-          key={`${mode}-${side}`}
-          entering={reducedMotion ? undefined : FadeIn.duration(motion.durationMs.normal)}
-          style={[styles.figureFrame, { transform: [{ translateX: -10 }, { translateY: -4 }] }]}
+      {/* Full-bleed 3D Turntable Anatomy Stage */}
+      <GestureDetector gesture={panGesture}>
+        <Pressable
+          testID="anatomy-tap-stage"
+          accessibilityRole="button"
+          accessibilityLabel={`Inspect ${activeRegion?.label ?? 'muscle group'}. Drag horizontally to rotate figure.`}
+          onLayout={handleLayout}
+          onPress={handleStagePress}
+          style={styles.stage}
         >
-          <Image
-            source={figureSource}
-            resizeMode="contain"
-            style={{
-              width: figWidth,
-              height: figHeight,
-            }}
-          />
-        </Animated.View>
+          <Animated.View style={[styles.figureFrame, turntableStyle]}>
+            <Image
+              source={figureSource}
+              resizeMode="contain"
+              style={{
+                width: figWidth,
+                height: figHeight,
+              }}
+            />
+          </Animated.View>
 
-        {/* Full-Figure Contact Ground Shadow (Zero Clipped Feet) + Single Elbow Leader */}
-        <Svg
-          pointerEvents="none"
-          width={stageSize.width}
-          height={stageSize.height}
-          style={StyleSheet.absoluteFill}
-        >
-          <Ellipse
-            cx={figOriginX + figWidth * 0.5}
-            cy={figOriginY + figHeight - 3}
-            rx={Math.max(28, figWidth * 0.24)}
-            ry={4.5}
-            fill={palette.surfaceSubtle}
-          />
-          <Circle cx={dotX} cy={dotY} r="3.6" fill={palette.accent} />
-          <Path
-            d={`M ${dotX} ${dotY} L ${elbowX} ${elbowY} L ${lineEndX} ${elbowY}`}
-            stroke={palette.accent}
-            strokeWidth="1.25"
-            fill="none"
-          />
-        </Svg>
+          {/* Full-Figure Contact Ground Shadow + Quiet Monochrome/Ink Elbow Leader */}
+          <Svg
+            pointerEvents="none"
+            width={stageSize.width}
+            height={stageSize.height}
+            style={StyleSheet.absoluteFill}
+          >
+            <Ellipse
+              cx={figOriginX + figWidth * 0.5}
+              cy={figOriginY + figHeight - 3}
+              rx={Math.max(28, figWidth * 0.24)}
+              ry={4.5}
+              fill={palette.surfaceSubtle}
+            />
+            <Circle cx={dotX} cy={dotY} r="3.6" fill={palette.accent} />
+            <Path
+              d={`M ${dotX} ${dotY} L ${elbowX} ${elbowY} L ${lineEndX} ${elbowY}`}
+              stroke={palette.accent}
+              strokeWidth="1.25"
+              fill="none"
+            />
+          </Svg>
 
-        {/* Breathing Telemetry Focus Halo on Selected Muscle */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.pulseHalo,
-            haloStyle,
-            {
-              left: dotX - 8,
-              top: dotY - 8,
-              borderColor: palette.accent,
-            },
-          ]}
-        />
-
-        {/* Quiet Single Elbow Telemetry Readout */}
-        <View
-          pointerEvents="none"
-          style={[
-            styles.calloutBox,
-            {
-              top: Math.max(8, elbowY - 38),
-              end: 14,
-            },
-          ]}
-        >
-          <Text
+          {/* Subtle Breathing Focus Halo on Selected Muscle */}
+          <Animated.View
+            pointerEvents="none"
             style={[
-              styles.calloutSets,
+              styles.pulseHalo,
+              haloStyle,
               {
-                color: palette.accent,
-                fontFamily: fonts.monoMedium,
-                fontSize: typeScale.monoMeta.fontSize,
+                left: dotX - 8,
+                top: dotY - 8,
+                borderColor: palette.accent,
+              },
+            ]}
+          />
+
+          {/* Quiet Single Elbow Telemetry Readout */}
+          <View
+            pointerEvents="none"
+            style={[
+              styles.calloutBox,
+              {
+                top: Math.max(8, elbowY - 38),
+                end: 14,
               },
             ]}
           >
-            {focusSetsSummary}
-          </Text>
-          <Text
-            style={[
-              styles.calloutRest,
-              {
-                color: palette.inkSecondary,
+            <Text
+              style={[
+                styles.calloutSets,
+                {
+                  color: palette.accent,
+                  fontFamily: fonts.monoMedium,
+                  fontSize: typeScale.monoMeta.fontSize,
+                },
+              ]}
+            >
+              {focusSetsSummary}
+            </Text>
+            <Text
+              style={[
+                styles.calloutRest,
+                {
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.monoRegular,
+                  fontSize: typeScale.monoMicro.fontSize,
+                  marginTop: 2,
+                },
+              ]}
+            >
+              {focusRestSummary}
+            </Text>
+          </View>
+
+          {/* Quiet Turntable Orientation Hint + Accessible 180 deg Orbit Button */}
+          <View pointerEvents="none" style={[styles.hintCorner, { start: 6, bottom: 6 }]}>
+            <Text
+              style={{
+                color: palette.inkTertiary,
                 fontFamily: fonts.monoRegular,
                 fontSize: typeScale.monoMicro.fontSize,
-                marginTop: 2,
+              }}
+            >
+              {side === 'front' ? 'FRONT · DRAG 3D' : 'BACK · DRAG 3D'}
+            </Text>
+          </View>
+
+          <Pressable
+            testID="anatomy-rotate-btn"
+            accessibilityRole="button"
+            accessibilityLabel={
+              side === 'front' ? 'Rotate figure to back view' : 'Rotate figure to front view'
+            }
+            hitSlop={6}
+            onPress={handleRotate180}
+            style={[
+              styles.rotateBtn,
+              elevation.surface,
+              {
+                end: 6,
+                bottom: 4,
+                minWidth: targets.min,
+                minHeight: targets.min,
+                borderRadius: radii.pill,
+                backgroundColor: palette.surface,
+                borderColor: palette.hairlineStrong,
+                paddingHorizontal: spacing.sm,
               },
             ]}
           >
-            {focusRestSummary}
-          </Text>
-        </View>
-      </Pressable>
+            <Svg width={16} height={16} viewBox="0 0 18 18" fill="none">
+              <Path
+                d="M14.5 9A5.5 5.5 0 1 1 12.8 5"
+                stroke={palette.accent}
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <Path
+                d="M12.5 2.5V5.5H9.5"
+                stroke={palette.accent}
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+            <Text
+              style={{
+                color: palette.inkSecondary,
+                fontFamily: fonts.monoMedium,
+                fontSize: typeScale.monoMicro.fontSize,
+                marginStart: 4,
+              }}
+            >
+              180°
+            </Text>
+          </Pressable>
+        </Pressable>
+      </GestureDetector>
     </View>
   );
 }
@@ -440,5 +621,15 @@ const styles = StyleSheet.create({
   },
   calloutRest: {
     fontVariant: ['tabular-nums'],
+  },
+  hintCorner: {
+    position: 'absolute',
+  },
+  rotateBtn: {
+    position: 'absolute',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
   },
 });

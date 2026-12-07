@@ -31,7 +31,11 @@ half4 main(float2 fragCoord) {
   float n2 = hash12(fragCoord + float2(17.3, 9.7));
   float triNoise = (n1 + n2 - 1.0) * u_grainAmp;
 
-  float3 rgb = clamp(u_baseColor + u_spotColor * glow + float3(triNoise), 0.0, 1.0);
+  // Multi-frequency cotton pulp fiber & subtle horizontal laid-paper tooth
+  float fiber = (hash12(floor(fragCoord * 0.35)) - 0.5) * (u_grainAmp * 0.72);
+  float laid = (hash12(float2(0.0, floor(fragCoord.y * 0.5))) - 0.5) * (u_grainAmp * 0.28);
+
+  float3 rgb = clamp(u_baseColor + u_spotColor * glow + float3(triNoise + fiber + laid), 0.0, 1.0);
   half alpha = 1.0h;
   return half4(half3(rgb) * alpha, alpha);
 }

@@ -1,12 +1,12 @@
 /**
  * HAKI Editorial Design Tokens — Gate G1+G2 Refinement (`AGENTS.md` §6)
  *
- * Monochrome Alabaster & Surgical Crimson co-flagship system:
- * - Pure neutral Carbon Pitch Dark (`#0A0A0A` / `#141414` / `#1F1F1F`, `R === B`) and
- *   Museum Paper Light (`#F7F6F2` / `#FFFFFF` / `#EBE9E2`) — zero generic orange cast.
+ * Monochrome Carbon & Textured Cotton Paper co-flagship system:
+ * - Pure neutral Carbon Pitch Dark (`#0A0A0A` / `#141414` / `#1F1F1F`, `R === B`) with
+ *   subtle Sparkling Pearlescent Frost White (`#F0F3F8`) UI highlights (zero cheap orange/coral UI accents).
+ * - Textured Archival Cotton Paper Light (`#F1EDE2` / `#FAF7EF` / `#E7E1D3`) with
+ *   Obsidian Charcoal Ink (`#181A1F`) accents and laid cotton fiber grain.
  * - Strict WCAG AA/AAA text & interactive legibility (>= 4.5:1 tertiary, >= 7.5:1 secondary).
- * - Matte Alabaster Bone (Dark) and Carbon Obsidian (Light) CTAs with zero outer neon glows;
- *   Surgical Crimson Oxide (`#E04F5C` / `#B82937`) reserved sparsely for active focus & timers.
  */
 
 export type ThemeMode = 'dark' | 'light';
@@ -75,12 +75,12 @@ export const DARK_PALETTE: EditorialPalette = {
   inkTertiary: '#918F88',
   ctaFill: '#F4F2EC',
   ctaInk: '#0A0A0A',
-  accent: '#E04F5C',
-  accentSoft: 'rgba(224, 79, 92, 0.16)',
-  accentBorder: 'rgba(224, 79, 92, 0.50)',
+  accent: '#F0F3F8',
+  accentSoft: 'rgba(240, 243, 248, 0.12)',
+  accentBorder: 'rgba(240, 243, 248, 0.42)',
   sage: '#79B490',
   sageSoft: 'rgba(121, 180, 144, 0.16)',
-  danger: '#F2646D',
+  danger: '#DC6E76',
   tabBarBg: 'rgba(10, 10, 10, 0.94)',
   scrim: 'rgba(10, 10, 10, 0.74)',
   blurScrim: 'rgba(18, 18, 18, 0.88)',
@@ -89,45 +89,45 @@ export const DARK_PALETTE: EditorialPalette = {
   toggleThumb: '#F4F2EC',
   shader: {
     baseRgb: [10 / 255, 10 / 255, 10 / 255],
-    spotRgb: [224 / 255, 79 / 255, 92 / 255],
-    spotGain: 0.04,
-    grainAmp: 0.011,
+    spotRgb: [238 / 255, 242 / 255, 250 / 255],
+    spotGain: 0.055,
+    grainAmp: 0.014,
   },
 };
 
 export const LIGHT_PALETTE: EditorialPalette = {
   mode: 'light',
-  ground: '#F7F6F2',
-  surface: '#FFFFFF',
-  surfaceElevated: '#EBE9E2',
-  surfaceSubtle: 'rgba(16, 16, 16, 0.045)',
-  surfaceGradient: ['#FFFFFF', '#F4F3EE'],
-  elevatedGradient: ['#F2F0EA', '#E7E4DC'],
-  specularRim: 'rgba(255, 255, 255, 0.92)',
-  hairline: 'rgba(16, 16, 16, 0.11)',
-  hairlineStrong: 'rgba(16, 16, 16, 0.22)',
-  inkPrimary: '#101010',
-  inkSecondary: '#4A4945',
-  inkTertiary: '#686762',
-  ctaFill: '#111111',
-  ctaInk: '#F7F6F2',
-  accent: '#B82937',
-  accentSoft: 'rgba(184, 41, 55, 0.10)',
-  accentBorder: 'rgba(184, 41, 55, 0.40)',
+  ground: '#F1EDE2',
+  surface: '#FAF7EF',
+  surfaceElevated: '#E7E1D3',
+  surfaceSubtle: 'rgba(24, 26, 31, 0.05)',
+  surfaceGradient: ['#FCF9F2', '#F0ECE0'],
+  elevatedGradient: ['#EDE8DA', '#E1DBCB'],
+  specularRim: 'rgba(255, 253, 248, 0.94)',
+  hairline: 'rgba(24, 26, 31, 0.12)',
+  hairlineStrong: 'rgba(24, 26, 31, 0.24)',
+  inkPrimary: '#111215',
+  inkSecondary: '#474642',
+  inkTertiary: '#5E5C56',
+  ctaFill: '#121316',
+  ctaInk: '#F6F3EB',
+  accent: '#181A1F',
+  accentSoft: 'rgba(24, 26, 31, 0.09)',
+  accentBorder: 'rgba(24, 26, 31, 0.38)',
   sage: '#2C6243',
   sageSoft: 'rgba(44, 98, 67, 0.12)',
-  danger: '#B82937',
-  tabBarBg: 'rgba(247, 246, 242, 0.95)',
-  scrim: 'rgba(16, 16, 16, 0.42)',
-  blurScrim: 'rgba(255, 255, 255, 0.88)',
-  shadowColor: '#101010',
-  toggleOffTrack: 'rgba(16, 16, 16, 0.15)',
-  toggleThumb: '#FFFFFF',
+  danger: '#8C2D2D',
+  tabBarBg: 'rgba(241, 237, 226, 0.96)',
+  scrim: 'rgba(18, 19, 22, 0.44)',
+  blurScrim: 'rgba(250, 247, 239, 0.90)',
+  shadowColor: '#121316',
+  toggleOffTrack: 'rgba(24, 26, 31, 0.16)',
+  toggleThumb: '#FAF7EF',
   shader: {
-    baseRgb: [247 / 255, 246 / 255, 242 / 255],
-    spotRgb: [255 / 255, 254 / 255, 250 / 255],
-    spotGain: 0.035,
-    grainAmp: 0.008,
+    baseRgb: [241 / 255, 237 / 255, 226 / 255],
+    spotRgb: [255 / 255, 253 / 255, 246 / 255],
+    spotGain: 0.045,
+    grainAmp: 0.026,
   },
 };
 

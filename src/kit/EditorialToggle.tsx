@@ -42,7 +42,7 @@ export function EditorialToggle({
   disabled = false,
   testID,
 }: EditorialToggleProps): React.JSX.Element {
-  const { palette, radii, targets, motion, elevation } = useTheme();
+  const { mode, palette, radii, targets, motion, elevation } = useTheme();
   const reducedMotion = useReducedMotion();
 
   const progress = useSharedValue(value ? 1 : 0);
@@ -70,10 +70,17 @@ export function EditorialToggle({
     opacity: disabled ? 0.45 : 1,
   }));
 
+  const onThumbColor = mode === 'dark' ? palette.ctaInk : palette.toggleThumb;
+
   const thumbAnimStyle = useAnimatedStyle(() => {
     const stretchX = reducedMotion ? 1 : 1 + pressed.value * 0.14;
     const scaleY = reducedMotion ? 1 : 1 - pressed.value * 0.04;
     return {
+      backgroundColor: interpolateColor(
+        progress.value,
+        [0, 1],
+        [palette.toggleThumb, onThumbColor]
+      ),
       transform: [
         { translateX: progress.value * TRAVEL_X },
         { scaleX: stretchX },
@@ -138,7 +145,6 @@ export function EditorialToggle({
             thumbAnimStyle,
             elevation.surface,
             {
-              backgroundColor: palette.toggleThumb,
               borderRadius: radii.pill,
             },
           ]}

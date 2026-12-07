@@ -152,7 +152,7 @@ export function TrainScreen({
 
   return (
     <View style={[styles.root, { paddingTop: Math.max(insets.top, spacing.sm) }]}>
-      {/* Top Instrument Header Bar: Brand + Docked Front|Back + Settings */}
+      {/* Top Instrument Header Bar: Brand + Quiet Settings Icon (3D figure fills open header space) */}
       <View style={[styles.headerBar, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
         <View style={styles.brandGroup}>
           <BrandMark size={18} />
@@ -172,56 +172,6 @@ export function TrainScreen({
         </View>
 
         <View style={[styles.headerControls, { gap: spacing.sm }]}>
-          <View
-            style={[
-              styles.sideToggleTrack,
-              {
-                backgroundColor: palette.surfaceSubtle,
-                borderColor: palette.hairline,
-                borderRadius: radii.pill,
-              },
-            ]}
-          >
-            {(['front', 'back'] as const).map((targetSide) => {
-              const selected = side === targetSide;
-              return (
-                <Pressable
-                  key={targetSide}
-                  testID={`train-side-${targetSide}`}
-                  accessibilityRole="tab"
-                  accessibilityLabel={targetSide === 'front' ? 'Front body view' : 'Back body view'}
-                  accessibilityState={{ selected }}
-                  hitSlop={4}
-                  onPress={() => {
-                    if (side !== targetSide) {
-                      haptics.lightTick();
-                      setSide(targetSide);
-                      setSelectedRegionId(targetSide === 'front' ? 'chest' : 'lats');
-                    }
-                  }}
-                  style={[
-                    styles.sideToggleBtn,
-                    {
-                      backgroundColor: selected ? palette.surface : palette.ground,
-                      borderRadius: radii.pill,
-                      paddingHorizontal: spacing.md,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: selected ? palette.inkPrimary : palette.inkSecondary,
-                      fontFamily: selected ? fonts.sansSemiBold : fonts.sansMedium,
-                      fontSize: typeScale.monoMicro.fontSize,
-                    }}
-                  >
-                    {targetSide === 'front' ? 'Front' : 'Back'}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
           <Pressable
             testID="train-settings-btn"
             accessibilityRole="button"
@@ -375,17 +325,6 @@ const styles = StyleSheet.create({
   headerControls: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  sideToggleTrack: {
-    flexDirection: 'row',
-    borderWidth: 1,
-    padding: 3,
-    gap: 2,
-  },
-  sideToggleBtn: {
-    minHeight: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   settingsBtn: {
     borderWidth: 1,

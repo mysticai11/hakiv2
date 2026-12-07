@@ -119,7 +119,10 @@ describe('Phase 3A Navigation Shell & Onboarding Calibration', () => {
       </SafeAreaProvider>
     );
 
-    expect(screen.getByTestId('train-side-front')).toBeTruthy();
+    expect(screen.getByTestId('anatomy-rotate-btn')).toBeTruthy();
+    expect(screen.getByText('FRONT · DRAG 3D')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('anatomy-rotate-btn'));
+    expect(screen.getByText('BACK · DRAG 3D')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('train-readiness-cycle-btn'));
     expect(screen.getByText('Energy: Push today')).toBeTruthy();
 
