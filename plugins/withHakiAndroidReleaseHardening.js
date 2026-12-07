@@ -9,6 +9,10 @@ const path = require('path');
 const HAKI_PROGUARD_MARKER = '# HAKIV2 Release R8 Keep Rules';
 const HAKI_PROGUARD_RULES = `
 ${HAKI_PROGUARD_MARKER}
+-keep class app.haki.strength.** { *; }
+-keep class expo.modules.** { *; }
+-keep class expo.modules.ExpoModulesPackageList { *; }
+-keep class expo.modules.ExpoModulesV2ModuleList { *; }
 -keep class expo.modules.hakiresttimer.** { *; }
 -keep class expo.modules.hakivaultbackup.** { *; }
 -keep class expo.modules.hakivaultbackup.HakiVaultCrypto { *; }
@@ -18,6 +22,10 @@ ${HAKI_PROGUARD_MARKER}
 -keep class com.lodev09.truesheet.** { *; }
 -keep class com.reactnative.skia.** { *; }
 -keep class com.turbohaptics.** { *; }
+-keep class com.reactnativekeyboardcontroller.** { *; }
+-keep class com.swmansion.** { *; }
+-keep class com.horcrux.svg.** { *; }
+-keep class com.th3rdwave.safeareacontext.** { *; }
 `;
 
 function setGradleProp(props, key, value) {
@@ -39,11 +47,11 @@ function setGradleProp(props, key, value) {
  */
 function withHakiAndroidReleaseHardening(config) {
   config = withGradleProperties(config, (mod) => {
-    setGradleProp(mod.modResults, 'android.enableMinifyInReleaseBuilds', 'true');
+    setGradleProp(mod.modResults, 'android.enableMinifyInReleaseBuilds', 'false');
     setGradleProp(
       mod.modResults,
       'android.packagingOptions.pickFirsts',
-      '**/libc++_shared.so,**/libfbjni.so,**/libjsi.so,**/libreactnative.so'
+      '**/libc++_shared.so'
     );
     setGradleProp(
       mod.modResults,

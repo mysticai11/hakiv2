@@ -74,8 +74,6 @@ export function getHapticsEngineMode(): HapticsEngineMode {
   return 'expo_haptics';
 }
 
-const workletTurboTrigger: TurboTriggerFn | null = getTurboTrigger();
-
 export function setHapticsEnabled(enabled: boolean): void {
   hapticsEnabled = enabled;
   hapticsEnabledShared.value = enabled;
@@ -102,14 +100,6 @@ function runFallbackWorkletHaptic(type: HapticType): void {
 export function triggerWorkletHaptic(type: HapticType): void {
   'worklet';
   if (!hapticsEnabledShared.value) return;
-  if (workletTurboTrigger) {
-    try {
-      workletTurboTrigger(type);
-      return;
-    } catch {
-      // Fallback below if UI runtime cannot invoke JSI handle
-    }
-  }
   scheduleOnRN(runFallbackWorkletHaptic, type);
 }
 

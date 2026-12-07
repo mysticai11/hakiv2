@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 60
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
-      GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m'
+      GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m'
 
     steps:
       - name: Checkout repository
@@ -94,14 +94,40 @@ jobs:
             echo "HAKI_UPLOAD_KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
           fi
 
+      - name: Free runner disk space and configure swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo dd if=/dev/zero of=/swapfile bs=1M count=6144 status=none
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+
+      - name: Cap Android CMake Ninja parallelism (-j2)
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            printf 'y\ny\ny\ny\ny\n' | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            printf 'y\ny\ny\n' | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1"
+          fi
+          NINJA_BIN="$SDK_ROOT/cmake/3.22.1/bin/ninja"
+          if [ -x "$NINJA_BIN" ] && [ ! -x "${NINJA_BIN}.real" ]; then
+            mv "$NINJA_BIN" "${NINJA_BIN}.real"
+            cat <<'EOF' > "$NINJA_BIN"
+          #!/usr/bin/env bash
+          for arg in "$@"; do
+            case "$arg" in
+              -j*|-t|--version|-h|--help) exec "$(dirname "$0")/ninja.real" "$@" ;;
+            esac
+          done
+          exec "$(dirname "$0")/ninja.real" -j 2 "$@"
+          EOF
+            chmod +x "$NINJA_BIN"
+          fi
+
       - name: Show disk and memory before Gradle build
         run: |
           df -h
           free -h
-
-      - name: Free runner disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
 
       - name: Assemble ${{ inputs.build_variant }} APK
         working-directory: android
@@ -110,6 +136,7 @@ jobs:
           ARCHITECTURES: ${{ inputs.architectures }}
         run: |
           chmod +x gradlew
+          printf '\norg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+HeapDumpOnOutOfMemoryError\nkotlin.daemon.jvm.options=-Xmx1024m\norg.gradle.parallel=false\n' >> gradle.properties
           case "$BUILD_VARIANT" in
             debug) GRADLE_TASK=assembleDebug ;;
             release) GRADLE_TASK=assembleRelease ;;
