@@ -257,7 +257,7 @@ export class VaultRepository {
     await this.db.withTransaction(async (tx) => {
       await this.upsertProfileRowWithDb(tx, defaultProfile);
       await this.setSetting('activeProfileId', defaultProfile.id, tx);
-      await this.setSetting<ThemeMode>('theme', 'light', tx);
+      await this.setSetting<ThemeMode>('theme', 'dark', tx);
     });
 
     return defaultProfile;
@@ -841,7 +841,7 @@ export class VaultRepository {
 
   async exportVaultBundle(exportedAt = new Date().toISOString()): Promise<VaultBundle> {
     const profileRows = await this.db.getAll<ProfileRow>('SELECT * FROM profiles ORDER BY created_at ASC');
-    const theme = await this.getSetting<ThemeMode>('theme', 'light');
+    const theme = await this.getSetting<ThemeMode>('theme', 'dark');
     const activeProfileIdSetting = await this.getSetting<string>('activeProfileId', 'default');
 
     const exportedSettings: Record<string, unknown> = {};

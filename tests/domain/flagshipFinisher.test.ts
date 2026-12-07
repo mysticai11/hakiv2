@@ -21,7 +21,6 @@ import {
 import type { ActiveSession, WorkoutExercise, WorkoutRecord } from '../../src/domain/types';
 import { computePostSetAutoJump } from '../../src/domain/workout';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
-import { getThemeTokens } from '../../src/theme/tokens';
 
 function makeExercise(
   id: string,
@@ -243,7 +242,7 @@ describe('Share Poster Overhaul & Selfie Dark/Light Tokens', () => {
     expect(model.rows[0]?.setsRepsSummary).toBe('3×8 · 80 kg');
   });
 
-  it('shows up to 7 exercises cleanly in 9:16 selfie model and exposes Dark & Light posterSelfie tokens', () => {
+  it('shows up to 7 exercises cleanly in 9:16 selfie model without UI theme coupling', () => {
     const model = buildWorkoutPosterModel({
       workout: sampleWorkout,
       unit: 'kg',
@@ -255,11 +254,6 @@ describe('Share Poster Overhaul & Selfie Dark/Light Tokens', () => {
     expect(model.rows).toHaveLength(7);
     expect(model.overflowCount).toBe(0);
     expect(model.overflowLabel).toBeNull();
-
-    const darkSelfie = getThemeTokens('dark').color.posterSelfie;
-    const lightSelfie = getThemeTokens('light').color.posterSelfie;
-    expect(darkSelfie.cardBg).not.toBe(lightSelfie.cardBg);
-    expect(darkSelfie.inkPrimary).not.toBe(lightSelfie.inkPrimary);
     expect(model.compactDurationLabel).toBe('54m');
     expect(model.stats[2]).toEqual({ label: 'TIME', value: '54m' });
   });

@@ -15,7 +15,17 @@ import type {
   MuscleTargetMap,
   WorkoutRecord,
 } from '../../domain/types';
-import type { HakiTokens } from '../../theme/tokens';
+export interface AnatomyHeatPalette {
+  readonly color: {
+    readonly heat: {
+      readonly level0: string;
+      readonly level1: string;
+      readonly level2: string;
+      readonly level3: string;
+      readonly level4: string;
+    };
+  };
+}
 
 export const ANATOMY_VIEWBOX_WIDTH = 240;
 export const ANATOMY_VIEWBOX_HEIGHT = 460;
@@ -527,8 +537,7 @@ const PRIMARY_REGION_BY_CANONICAL: Readonly<
 };
 
 /**
- * Resolves a canonical muscle (e.g., from Today's 2×2 muscle tile deep-link)
- * to its primary 14-group Anatomy Atlas region and corresponding Front/Back side.
+ * Maps a canonical muscle group to its primary 14-region anatomy entry and side.
  */
 export function getPrimaryAnatomyRegionForMuscle(
   muscle: CanonicalMuscleId
@@ -554,7 +563,10 @@ export function computeAnatomyHeatLevel(sets: number, target?: number | null): H
   return 4;
 }
 
-export function getAnatomyHeatColor(level: HeatLevel, tokens: HakiTokens): string {
+export function getAnatomyHeatColor(
+  level: HeatLevel,
+  tokens: AnatomyHeatPalette
+): string {
   switch (level) {
     case 0:
       return tokens.color.heat.level0;

@@ -28,12 +28,10 @@ describe('Sprint 0.1 — Load-Bearing Audit Claims Verification', () => {
     });
   });
 
-  it('confirms static Sprint 0.1 claims in app config, logger, settings, and Kotlin service', () => {
+  it('confirms static Sprint 0.1 backend & native claims in app config, database, and Kotlin service', () => {
     const root = process.cwd();
     const appConfig = readFileSync(path.join(root, 'app.config.ts'), 'utf8');
     const platformDb = readFileSync(path.join(root, 'src/data/platformDatabase.ts'), 'utf8');
-    const workoutLogger = readFileSync(path.join(root, 'app/workout/[id].tsx'), 'utf8');
-    const settingsScreen = readFileSync(path.join(root, 'app/settings/index.tsx'), 'utf8');
     const restServiceKt = readFileSync(
       path.join(root, 'modules/haki-rest-timer/android/src/main/java/expo/modules/hakiresttimer/RestTimerForegroundService.kt'),
       'utf8'
@@ -43,24 +41,12 @@ describe('Sprint 0.1 — Load-Bearing Audit Claims Verification', () => {
     expect(appConfig).not.toContain('useSQLCipher');
     expect(platformDb).not.toContain('sqlCipherKeyHex');
 
-    // Claim 3 fixed (Sprint 2.5): "Reorder" opens a real Reorder Sheet via setReorderSheetOpen(true)
-    expect(workoutLogger).not.toContain('setSwapPickerIndex(0)');
-    expect(workoutLogger).toContain('setReorderSheetOpen(true)');
-
-    // Claim 4 fixed (Sprint 2.4): Full searchable ExercisePickerSheet replaces 24-lift cap
-    expect(workoutLogger).not.toContain('EXERCISE_CATALOG.slice(0, 24)');
-    expect(workoutLogger).toContain('<ExercisePickerSheet');
-
     // Claim 5 (Sprint 3 native scope): Kotlin foreground service expired branch still tracked until Sprint 3
     expect(restServiceKt).toMatch(/if\s*\(endsAtMs\s*<=\s*System\.currentTimeMillis\(\)\)\s*\{\s*stopAndClear\(\)/);
 
     // Claim 6 fixed (Sprint 1.2): finishWorkout delegates to atomic finalizeWorkoutTransaction
     const activeStoreSrc = readFileSync(path.join(root, 'src/state/activeSessionStore.ts'), 'utf8');
     expect(activeStoreSrc).toContain('finalizeWorkoutTransaction');
-
-    // Claim 10 fixed (Sprint 1.6 / D5): Web export performs real Blob download & explicit ExportResult status
-    expect(settingsScreen).toContain('triggerWebBlobDownload');
-    expect(settingsScreen).not.toContain("if (Platform.OS !== 'web')");
   });
 
   // Claim 2 fixed (Sprint 1.9): Web 13-param measurement bind preserves body_fat_pct, note, and createdAt

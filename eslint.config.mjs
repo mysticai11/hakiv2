@@ -10,6 +10,8 @@ export default tseslint.config(
   {
     ignores: [
       'legacy-reference/**',
+      'legacy-ui/**',
+      'tests/parity/backend-fixtures/**',
       'node_modules/**',
       'android/**',
       'ios/**',
@@ -41,6 +43,10 @@ export default tseslint.config(
             {
               group: ['*legacy-reference*', '**/legacy-reference/**'],
               message: 'Never import from quarantined /legacy-reference inside src/ or app/.',
+            },
+            {
+              group: ['*legacy-ui*', '**/legacy-ui/**'],
+              message: 'Never import from quarantined /legacy-ui inside src/ or app/.',
             },
           ],
           paths: [

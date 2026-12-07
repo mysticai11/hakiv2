@@ -9,9 +9,9 @@ import { decryptHakiVault, encryptHakiVault } from '../../src/domain/backup/haki
 import { EXERCISE_CATALOG, getExerciseById } from '../../src/domain/exercises/catalog';
 import type { VaultBundle } from '../../src/domain/types';
 
-// Legacy references imported ONLY inside golden parity tests
-import { decryptVaultPayload as legacyDecryptVaultPayload } from '../../legacy-reference/src/data/backupCrypto.js';
-import { EXERCISE_CATALOG as LEGACY_EXERCISE_CATALOG } from '../../legacy-reference/src/data/exercises.js';
+// Self-contained historical v1 fixtures for backend crypto & catalog ID parity only (zero UI files)
+import { decryptVaultPayload as legacyDecryptVaultPayload } from './backend-fixtures/backupCrypto.js';
+import { EXERCISE_CATALOG as LEGACY_EXERCISE_CATALOG } from './backend-fixtures/exercises.js';
 
 const GOLDEN_PASSPHRASE = 'haki-golden-v1-pass';
 
@@ -21,7 +21,7 @@ const heavyRaw = readFileSync(path.resolve(process.cwd(), 'fixtures/heavy.json')
 const heavyBundle = JSON.parse(heavyRaw) as VaultBundle;
 const goldenV1HakiRaw = readFileSync(path.resolve(process.cwd(), 'fixtures/golden-v1.haki'), 'utf8');
 
-describe('Golden Parity Against /legacy-reference/', () => {
+describe('Backend Crypto & Catalog Alias Parity (v1 .haki Container)', () => {
   it('decrypts real legacy Web-Crypto golden-v1.haki bit-for-bit using Node CryptoPort adapter', async () => {
     const decrypted = await decryptHakiVault(goldenV1HakiRaw, GOLDEN_PASSPHRASE, nodeCryptoAdapter);
     expect(decrypted).toEqual(lightBundle);

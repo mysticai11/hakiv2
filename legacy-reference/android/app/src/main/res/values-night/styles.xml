@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="AppTheme.Dialog" parent="Theme.AppCompat.Dialog">
-        <item name="colorAccent">@color/colorAccent</item>
-        <item name="android:textColorPrimary">#FAFAFC</item>
-        <item name="android:textColorSecondary">#B4B4BE</item>
-        <item name="android:background">#121216</item>
-    </style>
-</resources>

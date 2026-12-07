@@ -391,7 +391,7 @@ export const useActiveSessionStore = create<ActiveSessionStoreState>((set, get) 
         onboardingCompletedSetting,
         readinessMode,
       ] = await Promise.all([
-        boundRepo.getSetting<'dark' | 'light'>('theme', 'light'),
+        boundRepo.getSetting<'dark' | 'light'>('theme', 'dark'),
         boundRepo.getSetting<number>('bar_weight_kg', DEFAULT_BAR_WEIGHT_KG),
         boundRepo.getSetting<readonly number[]>('available_plates_kg', STANDARD_METRIC_PLATES_KG),
         boundRepo.getSetting<VolumeLandmarkPreset>('volume_landmark_preset', 'intermediate'),

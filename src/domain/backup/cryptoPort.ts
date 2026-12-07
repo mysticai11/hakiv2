@@ -5,7 +5,7 @@
  * - KDF: PBKDF2-HMAC-SHA-256 (100,000 iterations, 16-byte salt -> 32-byte key)
  * - Cipher: AES-256-GCM (12-byte IV, 128-bit / 16-byte tag appended to ciphertext)
  * - Compression: optional gzip before encryption
- * - AAD: exact key-ordered JSON string (matching legacy-reference/src/data/backupCrypto.js:73-87)
+ * - AAD: exact key-ordered JSON string (matching tests/parity/backend-fixtures/backupCrypto.js:73-87)
  */
 
 export interface CryptoPort {

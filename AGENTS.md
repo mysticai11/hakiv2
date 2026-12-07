@@ -6,14 +6,27 @@ Read this file first, every session.
 
 ---
 
+## 0. PERMANENT BAN — DO NOT REBUILD THE OLD UI STRUCTURE
+
+> **USER MANDATE (2026-12-07):** The entire previous UI structure, button styles, shapes, screen layouts, and setup were **explicitly rejected as completely rubbish** and **permanently deleted** (`legacy-ui/`, `legacy-reference/`, `docs/rebuild/`, `src/ui/`, `src/design-system/`, old `src/theme/`, and all old `app/` screens).
+
+**STRICT RULE FOR EVERY AGENT:** Never recreate, imitate, reskin, or incrementally tweak that removed structure. All future UI must start from a genuinely clean slate with user-approved architecture. Specifically banned forever:
+
+- **No old Logger spreadsheet cards:** Never build `SET / KG / REPS / RIR / LOG` column grids with inline `[Log]` + `[Delete]` buttons per row, `[+ Add set | Log all | Swap lift]` toolbars, bordered progression `[Apply]` boxes, stacked bordered lift cards below, or a sticky timer box covering lists.
+- **No old Session / Split deck boxes:** Never build `+ Empty Session | Edit Split` 2-up rounded rectangles above stacked `Full Body A / B / C` bordered cards with right-side `Start` rectangles, horizontal rounded muscle chips, and bottom icon-chevron settings link rows.
+- **No old Body / Today box stack:** Never place top-right circular icon buttons (`Scale` / avatar) above a shrunk anatomy box, horizontal rounded chip strip, stat row, and a stacked `UP NEXT` bordered card + floating white `Start` pill dock.
+- **No old Record / History chrome:** Never stack `[Recap]` buttons, underline sub-tabs, rounded `<Search...>` input boxes, `7D | 30D | 90D` rows, charts, and month ledger lists in that old layout.
+- **No old Settings form & generic hardware shapes:** Never ship stacked form switch sections, pill-chip option strips (`60s 90s 120s`), generic rounded-box button shapes, or monochrome box wireframes disguised as a redesign.
+- **Zero legacy references:** Never reintroduce `legacy-ui/`, `legacy-reference/`, or `docs/rebuild/`. Keep backend/data/domain (`src/domain/`, `src/data/`, `src/state/`, `src/native/`) and pure mathematical vector paths (`src/graphics/anatomy/anatomyVectors.ts`) separated from UI decisions.
+
+---
+
 ## 1. Source of truth (highest priority wins)
 
-1. **The user's explicit instructions** in the current chat (including the new clean-slate redesign plan once provided).
+1. **The user's explicit instructions** in the current chat (including the new clean-slate design direction once approved).
 2. `docs/BACKEND_ENGINEERING_RULES.md`: mandatory invariants (`B1`–`B10`) for `src/domain/`, `src/data/`, and `src/state/`.
 3. **Current official docs**: Apple HIG, Material 3 Expressive, Expo, Reanimated, Skia, React Native (`package.json` versions logged in `docs/DECISIONS.md`).
-4. **Installed skills** (Section 2, under `.agents/skills/`): advisory workflows; never override Sections 1 or 4.
-
-> **Note:** All pre-redesign UI/design specification docs have been intentionally removed so the upcoming redesign starts from a clean slate without inheriting old visual patterns.
+4. **Installed skills** (Section 2, under `.agents/skills/`): advisory workflows; never override Sections 0, 1, or 4.
 
 ---
 
