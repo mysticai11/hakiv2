@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, StyleSheet, View, type ViewStyle } from 'react-native';
-import Animated, {
+import {
   Easing,
-  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withTiming,
@@ -33,6 +32,14 @@ const TIER_SPECS: Readonly<Record<VfxTier, TierSpec>> = {
   3: { dark: finishLockDark, light: finishLockLight, frames: 12 },
 };
 
+interface SkHostRectMut {
+  setXYWH(x: number, y: number, width: number, height: number): void;
+}
+
+interface SkRSXformMut {
+  set(scos: number, ssin: number, tx: number, ty: number): void;
+}
+
 interface SkiaAtlasDeps {
   readonly Canvas: React.ComponentType<{
     style?: ViewStyle;
@@ -46,10 +53,8 @@ interface SkiaAtlasDeps {
     sampling?: { readonly filter: number; readonly mipmap: number };
   }>;
   readonly useImage: (source: number) => unknown;
-  readonly Skia: {
-    readonly XYWHRect: (x: number, y: number, w: number, h: number) => unknown;
-    readonly RSXform: (scos: number, ssin: number, tx: number, ty: number) => unknown;
-  };
+  readonly useRectBuffer: (size: number, modifier: (rect: SkHostRectMut) => void) => unknown;
+  readonly useRSXformBuffer: (size: number, modifier: (xform: SkRSXformMut) => void) => unknown;
   readonly FilterMode: { readonly Nearest: number };
   readonly MipmapMode: { readonly None: number };
 }
@@ -64,7 +69,15 @@ function getSkiaAtlasDeps(): SkiaAtlasDeps | null {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('react-native-skia') as Partial<SkiaAtlasDeps>;
-    if (mod.Canvas && mod.Atlas && mod.useImage && mod.Skia && mod.FilterMode && mod.MipmapMode) {
+    if (
+      mod.Canvas &&
+      mod.Atlas &&
+      mod.useImage &&
+      mod.useRectBuffer &&
+      mod.useRSXformBuffer &&
+      mod.FilterMode &&
+      mod.MipmapMode
+    ) {
       cachedAtlasDeps = mod as SkiaAtlasDeps;
       return cachedAtlasDeps;
     }
@@ -94,7 +107,8 @@ function SkiaAtlasBurst({
   readonly style?: ViewStyle;
   readonly testID?: string;
 }): React.JSX.Element | null {
-  const image = deps.useImage(source);
+  const { Canvas, Atlas, useImage, useRectBuffer, useRSXformBuffer, FilterMode, MipmapMode } = deps;
+  const image = useImage(source);
   const progress = useSharedValue(0);
 
   useEffect(() => {
@@ -111,20 +125,21 @@ function SkiaAtlasBurst({
     );
   }, [durationMs, onComplete, progress, source]);
 
-  const sprites = useDerivedValue(() => {
+  const sprites = useRectBuffer(1, (rect) => {
+    'worklet';
     const idx = Math.min(frameCount - 1, Math.max(0, Math.floor(progress.value * frameCount)));
-    return [deps.Skia.XYWHRect(idx * CELL_PX, 0, CELL_PX, CELL_PX)];
-  }, [frameCount, progress]);
+    rect.setXYWH(idx * CELL_PX, 0, CELL_PX, CELL_PX);
+  });
 
-  const transforms = useDerivedValue(() => {
+  const transforms = useRSXformBuffer(1, (xform) => {
+    'worklet';
     const scale = Math.max(1, Math.round(size / CELL_PX) || size / CELL_PX);
     const drawOffset = (size - CELL_PX * scale) * 0.5;
-    return [deps.Skia.RSXform(scale, 0, drawOffset, drawOffset)];
-  }, [size]);
+    xform.set(scale, 0, drawOffset, drawOffset);
+  });
 
   if (!image) return null;
 
-  const { Canvas, Atlas, FilterMode, MipmapMode } = deps;
   return (
     <View
       testID={testID}
@@ -272,6 +287,3 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
 });
-
-// Keep Animated module import referenced safely for Reanimated v4 plugin compatibility
-void Animated;

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
-  useAnimatedProps,
+  useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withTiming,
@@ -11,8 +11,6 @@ import Svg, { Circle } from 'react-native-svg';
 import { EarnedVfxBurst, EditorialSheet, TactileButton } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useTheme } from '../../src/theme';
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 export interface PlanCalibrationSheetProps {
   readonly visible: boolean;
@@ -93,8 +91,9 @@ export function PlanCalibrationSheet({
     };
   }, [visible, reducedMotion, motion.durationMs.normal, motion.durationMs.wipe, progress]);
 
-  const animatedRingProps = useAnimatedProps(() => ({
-    strokeDashoffset: ringCircumference * (1 - progress.value),
+  const ringSpinStyle = useAnimatedStyle(() => ({
+    opacity: 0.55 + progress.value * 0.45,
+    transform: [{ rotate: `${-90 + progress.value * 360}deg` }],
   }));
 
   const ratioDisplay =
@@ -111,28 +110,28 @@ export function PlanCalibrationSheet({
       <View style={{ gap: spacing.md }}>
         <View style={styles.ringSection}>
           <View style={styles.ringWrap}>
-            <Svg width={92} height={92} viewBox="0 0 92 92">
-              <Circle
-                cx="46"
-                cy="46"
-                r="38"
-                stroke={palette.wellBorder}
-                strokeWidth="4"
-                fill="none"
-              />
-              <AnimatedCircle
-                cx="46"
-                cy="46"
-                r="38"
-                stroke={stage === 3 ? palette.sage : palette.accent}
-                strokeWidth="4"
-                strokeDasharray={`${ringCircumference} ${ringCircumference}`}
-                animatedProps={animatedRingProps}
-                strokeLinecap="round"
-                fill="none"
-                transform="rotate(-90 46 46)"
-              />
-            </Svg>
+            <Animated.View style={ringSpinStyle}>
+              <Svg width={92} height={92} viewBox="0 0 92 92">
+                <Circle
+                  cx="46"
+                  cy="46"
+                  r="38"
+                  stroke={palette.wellBorder}
+                  strokeWidth="4"
+                  fill="none"
+                />
+                <Circle
+                  cx="46"
+                  cy="46"
+                  r="38"
+                  stroke={stage === 3 ? palette.sage : palette.accent}
+                  strokeWidth="4"
+                  strokeDasharray={stage === 3 ? [ringCircumference, 0] : [ringCircumference * 0.7, ringCircumference]}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </Svg>
+            </Animated.View>
             <View style={styles.burstOverlay} pointerEvents="none">
               <EarnedVfxBurst
                 tier={3}

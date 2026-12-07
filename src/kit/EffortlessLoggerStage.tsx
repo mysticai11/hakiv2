@@ -11,7 +11,6 @@ import Animated, {
   Easing,
   FadeInRight,
   LinearTransition,
-  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -36,8 +35,6 @@ import { useAmbientSurface } from './AmbientSurfaceContext';
 import { EarnedVfxBurst } from './EarnedVfxBurst';
 import { SlidingTrackSelector } from './SlidingTrackSelector';
 import { TactileButton } from './TactileButton';
-
-const AnimatedSvgCircle = Animated.createAnimatedComponent(Circle);
 
 export interface LoggerSetDraft {
   readonly id: string;
@@ -179,7 +176,6 @@ export function EffortlessLoggerStage({
   const ringCircumference = 2 * Math.PI * 6;
   const restRatio =
     restRemainingSec > 0 && restTotalSec > 0 ? Math.min(1, restRemainingSec / restTotalSec) : 0;
-  const restRatioShared = useSharedValue(restRatio);
 
   useEffect(() => {
     setEditingWeight(null);
@@ -193,17 +189,6 @@ export function EffortlessLoggerStage({
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (reducedMotion) {
-      restRatioShared.value = restRatio;
-      return;
-    }
-    restRatioShared.value = withTiming(restRatio, {
-      duration: motion.durationMs.normal,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [restRatio, reducedMotion, restRatioShared, motion.durationMs.normal]);
 
   useEffect(() => {
     const dir = currentWeightKg >= prevWeightRef.current ? 8 : -8;
@@ -257,10 +242,6 @@ export function EffortlessLoggerStage({
 
   const stageRecoilStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: recoilY.value }],
-  }));
-
-  const restRingProps = useAnimatedProps(() => ({
-    strokeDashoffset: ringCircumference * (1 - restRatioShared.value),
   }));
 
   const autoAdvancePreview = useMemo(() => {
@@ -473,7 +454,7 @@ export function EffortlessLoggerStage({
               },
             ]}
           >
-            <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+            <Svg width={16} height={16} viewBox="0 0 16 16" fill="none" style={{ transform: [{ rotate: '-90deg' }] }}>
               <Circle
                 cx="8"
                 cy="8"
@@ -482,16 +463,15 @@ export function EffortlessLoggerStage({
                 strokeWidth="1.8"
               />
               {restActive ? (
-                <AnimatedSvgCircle
+                <Circle
                   cx="8"
                   cy="8"
                   r="6"
                   stroke={palette.accent}
                   strokeWidth="1.8"
-                  strokeDasharray={`${ringCircumference} ${ringCircumference}`}
-                  animatedProps={restRingProps}
+                  strokeDasharray={[ringCircumference, ringCircumference]}
+                  strokeDashoffset={ringCircumference * (1 - restRatio)}
                   strokeLinecap="round"
-                  transform="rotate(-90 8 8)"
                 />
               ) : null}
             </Svg>

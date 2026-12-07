@@ -10,7 +10,6 @@ import {
 import Animated, {
   Easing,
   FadeIn,
-  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -27,8 +26,6 @@ import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useTheme } from '../../src/theme';
 import { NotesImportSheet } from '../import/NotesImportSheet';
 import { CsvTransferSheet } from '../settings/CsvTransferSheet';
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 type OnboardingStep = 1 | 2 | 3;
 
@@ -90,10 +87,14 @@ export function OnboardingScreen({
   const [csvImportOpen, setCsvImportOpen] = useState(false);
   const ringProgress = useSharedValue(0);
   const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const finishingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     const timers = timersRef.current;
     return () => {
+      mountedRef.current = false;
       for (const t of timers) clearTimeout(t);
     };
   }, []);
@@ -113,21 +114,32 @@ export function OnboardingScreen({
   };
 
   const handleFinishCalibration = async () => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
     haptics.confirm();
     setStep(3);
     setRevealStage(1);
 
-    const templateProgram = programStudio.createProgramFromTemplate(selectedPlanId);
-    if (templateProgram) {
-      await updateProgram(templateProgram);
+    try {
+      const templateProgram = programStudio.createProgramFromTemplate(selectedPlanId);
+      if (templateProgram) {
+        await updateProgram(templateProgram);
+      }
+    } catch {
+      // Never block calibration completion if SQLite persistence hits a transient error
     }
 
     if (reducedMotion) {
       ringProgress.value = 1;
+      try {
+        await setOnboardingPersisted(true);
+      } catch {
+        // Handled safely via local store flag below
+      }
       setOnboardingLocal(true);
-      await setOnboardingPersisted(true);
-      await updateProfile({ unit, hasCompletedSetup: true });
-      onComplete();
+      if (mountedRef.current) {
+        onComplete();
+      }
       return;
     }
 
@@ -137,17 +149,27 @@ export function OnboardingScreen({
       easing: Easing.out(Easing.cubic),
     });
 
-    const t1 = setTimeout(() => setRevealStage(2), motion.durationMs.normal);
+    const t1 = setTimeout(() => {
+      if (mountedRef.current) setRevealStage(2);
+    }, motion.durationMs.normal);
     const t2 = setTimeout(() => {
+      if (!mountedRef.current) return;
       setRevealStage(3);
       setVfxCount((prev) => prev + 1);
       haptics.prPulse();
     }, motion.durationMs.wipe * 2);
     const t3 = setTimeout(() => {
-      setOnboardingLocal(true);
-      void setOnboardingPersisted(true);
-      void updateProfile({ unit, hasCompletedSetup: true });
-      onComplete();
+      void (async () => {
+        try {
+          await setOnboardingPersisted(true);
+        } catch {
+          // Local completion still proceeds cleanly
+        }
+        setOnboardingLocal(true);
+        if (mountedRef.current) {
+          onComplete();
+        }
+      })();
     }, motion.durationMs.wipe * 3 + motion.durationMs.fast);
 
     timersRef.current.push(t1, t2, t3);
@@ -155,10 +177,7 @@ export function OnboardingScreen({
 
   const ringFadeStyle = useAnimatedStyle(() => ({
     opacity: 0.4 + ringProgress.value * 0.6,
-  }));
-
-  const animatedRingProps = useAnimatedProps(() => ({
-    strokeDashoffset: ringCircumference * (1 - ringProgress.value),
+    transform: [{ rotate: `${-90 + ringProgress.value * 360}deg` }],
   }));
 
   const kgStepLabel = `${formatLoadNumber(1.25, 'kg')} / ${formatLoadNumber(2.5, 'kg')} steps`;
@@ -602,17 +621,16 @@ export function OnboardingScreen({
                     strokeWidth="2"
                     fill="none"
                   />
-                  <AnimatedCircle
+                  <Circle
                     cx="64"
                     cy="64"
                     r="52"
                     stroke={palette.accent}
                     strokeWidth="3.2"
-                    strokeDasharray={`${ringCircumference} ${ringCircumference}`}
-                    animatedProps={animatedRingProps}
+                    strokeDasharray={[ringCircumference * 0.72, ringCircumference]}
+                    strokeDashoffset={revealStage >= 3 ? 0 : ringCircumference * 0.28}
                     strokeLinecap="round"
                     fill="none"
-                    transform="rotate(-90 64 64)"
                   />
                 </Svg>
               </Animated.View>

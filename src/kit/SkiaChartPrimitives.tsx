@@ -561,16 +561,16 @@ function SkiaRadarMorphLayer({
     });
   }, [pathD, morphDurationMs, morphProgress, reducedMotion]);
 
-  const prevSkPath = useMemo(() => deps.Skia.Path.MakeFromSVGString(morphPair.prev), [deps, morphPair.prev]);
-  const nextSkPath = useMemo(() => deps.Skia.Path.MakeFromSVGString(morphPair.next), [deps, morphPair.next]);
+  const { Canvas, Path: SkPathNode, Skia, interpolatePaths } = deps;
+  const prevSkPath = useMemo(() => Skia.Path.MakeFromSVGString(morphPair.prev), [Skia, morphPair.prev]);
+  const nextSkPath = useMemo(() => Skia.Path.MakeFromSVGString(morphPair.next), [Skia, morphPair.next]);
 
   const morphedPath = useDerivedValue(() => {
     if (!prevSkPath || !nextSkPath) return nextSkPath;
-    return deps.interpolatePaths(morphProgress.value, [0, 1], [prevSkPath, nextSkPath]);
-  }, [deps, prevSkPath, nextSkPath, morphProgress]);
+    return interpolatePaths(morphProgress.value, [0, 1], [prevSkPath, nextSkPath]);
+  }, [interpolatePaths, prevSkPath, nextSkPath, morphProgress]);
 
   if (!nextSkPath) return null;
-  const { Canvas, Path: SkPathNode } = deps;
 
   return (
     <Canvas style={{ position: 'absolute', top: 0, start: 0, width: size, height: size }} pointerEvents="none">
