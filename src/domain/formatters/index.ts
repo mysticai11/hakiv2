@@ -152,20 +152,24 @@ export function formatVolume(kg: number, unit: WeightUnit = 'kg'): string {
   return `${formatTonnage(kg, unit).compact} VOL`;
 }
 
+export function plural(count: number, singular: string, pluralForm?: string): string {
+  const n = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  const word = n === 1 ? singular : (pluralForm ?? `${singular}s`);
+  return `${n} ${word}`;
+}
+
 export function formatSetCount(
   count: number,
   variant: 'sets' | 'working' = 'sets'
 ): string {
-  const n = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
   if (variant === 'working') {
-    return n === 1 ? '1 working set' : `${n} working sets`;
+    return plural(count, 'working set', 'working sets');
   }
-  return n === 1 ? '1 set' : `${n} sets`;
+  return plural(count, 'set', 'sets');
 }
 
 export function formatSessionCount(count: number): string {
-  const n = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
-  return n === 1 ? '1 session' : `${n} sessions`;
+  return plural(count, 'session', 'sessions');
 }
 
 export function formatWeeklyFrequency(sessionsPerWeek: number): string {
@@ -272,6 +276,19 @@ export function formatDateShort(dateKey: string): string {
   return `${wd}, ${mo} ${parts.day}`;
 }
 
+export function formatWeekRange(startDateKey: string, endDateKey: string): string {
+  const start = parseDateKeyParts(startDateKey);
+  const end = parseDateKeyParts(endDateKey);
+  if (!start || !end) return `${startDateKey} to ${endDateKey}`;
+  const sm = MONTH_SHORT[start.month - 1] ?? '';
+  const em = MONTH_SHORT[end.month - 1] ?? '';
+  const sdt = new Date(Date.UTC(start.year, start.month - 1, start.day, 12, 0, 0));
+  const edt = new Date(Date.UTC(end.year, end.month - 1, end.day, 12, 0, 0));
+  const swd = WEEKDAY_SHORT[sdt.getUTCDay()] ?? '';
+  const ewd = WEEKDAY_SHORT[edt.getUTCDay()] ?? '';
+  return `${swd}, ${sm} ${start.day} to ${ewd}, ${em} ${end.day}`;
+}
+
 export function formatChartDate(dateKey: string): string {
   const parts = parseDateKeyParts(dateKey);
   if (!parts) return dateKey || EMPTY_METRIC;
@@ -329,7 +346,7 @@ export function formatPrescriptionSummary(params: {
   const { status, targetKg, targetReps, targetRir, isBodyweight, deltaLabel, isPlateau, unit } = params;
 
   if (status === 'baseline') {
-    return 'BASELINE · Log working sets to unlock target';
+    return 'BASELINE  Log working sets to unlock target';
   }
 
   const loadStr = isBodyweight
@@ -341,17 +358,17 @@ export function formatPrescriptionSummary(params: {
       : EMPTY_METRIC;
 
   if (status === 'deload') {
-    return `DELOAD · ${loadStr} × ${targetReps} (${deltaLabel})`;
+    return `DELOAD  ${loadStr} × ${targetReps} (${deltaLabel})`;
   }
 
   if (status === 'hold') {
     if (isPlateau) {
-      return `PLATEAU · Hold ${loadStr} × ${targetReps} @ RIR ${targetRir}`;
+      return `PLATEAU  Hold ${loadStr} × ${targetReps} (Target RIR ${targetRir})`;
     }
-    return `HOLD · ${loadStr} × ${targetReps} @ RIR ${targetRir}`;
+    return `HOLD  ${loadStr} × ${targetReps} (Target RIR ${targetRir})`;
   }
 
-  return `TARGET: ${loadStr} × ${targetReps} @ RIR ${targetRir} (${deltaLabel})`;
+  return `TARGET  ${loadStr} × ${targetReps} (Target RIR ${targetRir}, ${deltaLabel})`;
 }
 
 export function formatRecoveryHours(hoursRemaining: number): string {

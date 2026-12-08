@@ -123,8 +123,7 @@ describe('Phase 3A Navigation Shell & Onboarding Calibration', () => {
     expect(screen.getByText('FRONT   DRAG 3D')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('anatomy-rotate-btn'));
     expect(screen.getByText('BACK   DRAG 3D')).toBeTruthy();
-    await fireEvent.press(screen.getByTestId('train-readiness-cycle-btn'));
-    expect(screen.getByText('Energy: Push today')).toBeTruthy();
+    expect(screen.queryByTestId('train-readiness-cycle-btn')).toBeNull();
 
     // Launch ActiveWorkoutModal from Train Atlas
     await fireEvent.press(screen.getByTestId('train-start-workout-btn'));

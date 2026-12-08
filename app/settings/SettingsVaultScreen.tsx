@@ -3,7 +3,6 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureR
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { VaultRepository } from '../../src/data/vaultRepository';
 import { webCryptoAdapter } from '../../src/data/webCryptoAdapter';
 import { HAKI_MIN_PASSPHRASE_LENGTH } from '../../src/domain/backup/hakiCodec';
@@ -16,8 +15,10 @@ import {
   EditorialSheet,
   EditorialSurface,
   EditorialToggleRow,
+  ScreenHeader,
   SlidingTrackSelector,
   TactileButton,
+  useBottomOverlayHeight,
 } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { vaultBackupService, type AutoBackupConfigStatus } from '../../src/native/vaultBackupService';
@@ -46,7 +47,7 @@ export function SettingsVaultScreen({
 }: SettingsVaultScreenProps): React.JSX.Element {
   const { mode, palette, fonts, typeScale, radii, spacing, targets, elevation, toggleThemeWithWipe } =
     useTheme();
-  const insets = useSafeAreaInsets();
+  const bottomOverlayPadding = useBottomOverlayHeight();
 
   const unit = usePreferencesStore((s) => s.unit);
   const defaultRestSeconds = usePreferencesStore((s) => s.defaultRestSeconds);
@@ -76,7 +77,9 @@ export function SettingsVaultScreen({
   const [passphrase, setPassphrase] = useState('');
   const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
   const [vaultStatus, setVaultStatus] = useState<string | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmClearSaf, setConfirmClearSaf] = useState(false);
+  const [resetDrawerOpen, setResetDrawerOpen] = useState(false);
+  const [resetTypedConfirm, setResetTypedConfirm] = useState('');
   const [notesOpen, setNotesOpen] = useState(false);
   const [csvOpen, setCsvOpen] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<
@@ -286,7 +289,13 @@ export function SettingsVaultScreen({
   };
 
   const handleClearAutoBackupFolder = async () => {
+    if (!confirmClearSaf) {
+      haptics.warning();
+      setConfirmClearSaf(true);
+      return;
+    }
     haptics.lightTick();
+    setConfirmClearSaf(false);
     await vaultBackupService.clearFolderUri();
     await vaultBackupService.clearPassphrase();
     await refreshAutoBackupStatus();
@@ -294,13 +303,20 @@ export function SettingsVaultScreen({
   };
 
   const handleResetAllData = async () => {
-    if (!confirmReset) {
-      haptics.lightTick();
-      setConfirmReset(true);
+    if (!resetDrawerOpen) {
+      haptics.warning();
+      setResetTypedConfirm('');
+      setResetDrawerOpen(true);
+      return;
+    }
+    if (resetTypedConfirm.trim().toUpperCase() !== 'RESET') {
+      haptics.warning();
+      setVaultStatus('Type RESET in capital letters to confirm full erase.');
       return;
     }
     haptics.destructiveConfirm();
-    setConfirmReset(false);
+    setResetDrawerOpen(false);
+    setResetTypedConfirm('');
     const repo = getRepository();
     const freshProgram = createFullBody3DayProgram(null);
     const cleanProfile: UserProfile = {
@@ -356,38 +372,19 @@ export function SettingsVaultScreen({
     <EditorialSurface>
       <ScrollView
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.sm),
           paddingHorizontal: spacing.xl,
-          paddingBottom: Math.max(insets.bottom, spacing.xxl * 2),
+          paddingBottom: bottomOverlayPadding,
           gap: spacing.md,
         }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.topRow}>
-          <Pressable
-            testID="settings-back-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Return to previous screen"
-            onPress={() => {
-              haptics.lightTick();
-              onBack();
-            }}
-            style={[styles.backBtn, { minHeight: targets.min }]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-              ‹ Back
-            </Text>
-          </Pressable>
-        </View>
-
-        <View>
-          <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.heroTitle.fontSize, lineHeight: typeScale.heroTitle.lineHeight }}>
-            Settings &amp; Vault
-          </Text>
-          <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize, marginTop: 2 }}>
-            Offline profile, equipment weights, encrypted backup, and import tools.
-          </Text>
-        </View>
+        <ScreenHeader
+          title="Settings & Vault"
+          subtitle="Offline profile, equipment weights, encrypted backup, and import tools."
+          backLabel="Back"
+          backTestID="settings-back-btn"
+          onBack={onBack}
+        />
 
         {/* Athlete Profile */}
         <View
@@ -404,9 +401,15 @@ export function SettingsVaultScreen({
             <TextInput
               testID="settings-name-input"
               accessibilityLabel="Athlete display name"
-              accessibilityHint="Name shown in backups and personal summaries"
+              accessibilityHint="Auto-saves on blur; shown in backups and summaries"
               value={nameDraft}
               onChangeText={setNameDraft}
+              onBlur={() => {
+                const trimmed = nameDraft.trim();
+                if (trimmed && trimmed !== displayName) {
+                  void setProfileDisplayName(trimmed);
+                }
+              }}
               placeholder="Athlete"
               placeholderTextColor={palette.inkTertiary}
               style={[
@@ -682,7 +685,10 @@ export function SettingsVaultScreen({
               styles.input,
               {
                 backgroundColor: palette.well,
-                borderColor: palette.wellBorder,
+                borderColor:
+                  passphrase.length > 0 && passphrase.length < HAKI_MIN_PASSPHRASE_LENGTH
+                    ? palette.danger
+                    : palette.wellBorder,
                 borderRadius: radii.md,
                 color: palette.inkPrimary,
                 fontFamily: fonts.monoRegular,
@@ -690,6 +696,23 @@ export function SettingsVaultScreen({
               },
             ]}
           />
+          <Text
+            testID="vault-passphrase-hint"
+            style={{
+              color:
+                passphrase.length > 0 && passphrase.length < HAKI_MIN_PASSPHRASE_LENGTH
+                  ? palette.danger
+                  : palette.inkTertiary,
+              fontFamily: fonts.sansRegular,
+              fontSize: typeScale.monoMicro.fontSize,
+            }}
+          >
+            {passphrase.length > 0 && passphrase.length < HAKI_MIN_PASSPHRASE_LENGTH
+              ? `Enter ${HAKI_MIN_PASSPHRASE_LENGTH - passphrase.length} more character${
+                  HAKI_MIN_PASSPHRASE_LENGTH - passphrase.length === 1 ? '' : 's'
+                } — minimum ${HAKI_MIN_PASSPHRASE_LENGTH} required.`
+              : `Minimum ${HAKI_MIN_PASSPHRASE_LENGTH} characters required for encrypted .haki backups.`}
+          </Text>
 
           <View style={[styles.twoUp, { gap: spacing.sm }]}>
             <TactileButton testID="vault-export-json-btn" label="Export JSON" variant="secondary" style={styles.flexCol} onPress={() => void handleExportJson()} />
@@ -760,8 +783,8 @@ export function SettingsVaultScreen({
               />
               <TactileButton
                 testID="vault-saf-clear-btn"
-                label="Clear"
-                variant="secondary"
+                label={confirmClearSaf ? 'Confirm Clear' : 'Clear Folder'}
+                variant={confirmClearSaf ? 'danger' : 'secondary'}
                 style={styles.flexCol}
                 onPress={() => void handleClearAutoBackupFolder()}
               />
@@ -780,20 +803,88 @@ export function SettingsVaultScreen({
           ) : null}
         </View>
 
-        {/* Danger Zone & Developer Diagnostics */}
-        <TactileButton
-          testID="settings-reset-data-btn"
-          label={confirmReset ? 'Tap again to permanently erase all history' : 'Reset All Training Data'}
-          variant="secondary"
-          onPress={() => void handleResetAllData()}
-        />
+        {/* Danger Zone (Separated) */}
+        <View
+          style={[
+            styles.card,
+            {
+              marginTop: spacing.lg,
+              backgroundColor: palette.surface,
+              borderColor: palette.danger,
+              borderRadius: radii.lg,
+              padding: spacing.md,
+              gap: spacing.sm,
+            },
+          ]}
+        >
+          <Text style={{ color: palette.danger, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+            DANGER ZONE
+          </Text>
+          <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
+            Consider exporting a JSON or encrypted .haki backup above before erasing your device history.
+          </Text>
+          {resetDrawerOpen ? (
+            <View style={{ gap: spacing.xs }} testID="settings-reset-confirm-box">
+              <TextInput
+                testID="settings-reset-confirm-input"
+                accessibilityLabel="Type RESET to confirm erasing all training data"
+                accessibilityHint="Enter RESET in capital letters to unlock the erase button"
+                autoCapitalize="characters"
+                placeholder="Type RESET to confirm"
+                placeholderTextColor={palette.inkTertiary}
+                value={resetTypedConfirm}
+                onChangeText={setResetTypedConfirm}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: palette.well,
+                    borderColor: palette.danger,
+                    borderRadius: radii.md,
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.monoBold,
+                    paddingHorizontal: spacing.md,
+                  },
+                ]}
+              />
+              <View style={[styles.twoUp, { gap: spacing.xs }]}>
+                <TactileButton
+                  testID="settings-reset-cancel-btn"
+                  label="Cancel"
+                  variant="secondary"
+                  style={styles.flexCol}
+                  onPress={() => {
+                    setResetDrawerOpen(false);
+                    setResetTypedConfirm('');
+                  }}
+                />
+                <TactileButton
+                  testID="settings-reset-data-btn"
+                  label="Erase All Data"
+                  variant="danger"
+                  style={styles.flexCol}
+                  disabled={resetTypedConfirm.trim().toUpperCase() !== 'RESET'}
+                  onPress={() => void handleResetAllData()}
+                />
+              </View>
+            </View>
+          ) : (
+            <TactileButton
+              testID="settings-reset-data-btn"
+              label="Reset All Training Data"
+              variant="danger"
+              onPress={() => void handleResetAllData()}
+            />
+          )}
+        </View>
 
-        <TactileButton
-          testID="settings-dev-gallery-btn"
-          label="Open Design & Graphics Gallery"
-          variant="secondary"
-          onPress={onOpenDevGallery}
-        />
+        {__DEV__ ? (
+          <TactileButton
+            testID="settings-dev-gallery-btn"
+            label="Open Design & Graphics Gallery"
+            variant="secondary"
+            onPress={onOpenDevGallery}
+          />
+        ) : null}
       </ScrollView>
 
       <NotesImportSheet visible={notesOpen} onDismiss={() => setNotesOpen(false)} />

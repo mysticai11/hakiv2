@@ -26,7 +26,7 @@ import {
 import { createFullBody3DayProgram, getLocalDateKey } from '../../src/domain/program';
 import { selectTodayDashboardModel } from '../../src/domain/selectors/today';
 import type { WorkoutRecord } from '../../src/domain/types';
-import { ArchivalPixelSeal, EarnedVfxBurst } from '../../src/kit';
+import { ArchivalPixelSeal, EarnedVfxBurst, ToastProvider } from '../../src/kit';
 import { AppNavigator } from '../../src/navigation/AppNavigator';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -286,7 +286,9 @@ describe('Phase 4: Reduce Motion, Stepper Coalescing, 30k-Set Scale & Dual Theme
     await render(
       <SafeAreaProvider>
         <ThemeProvider mode="dark">
-          <ActiveWorkoutScreen onMinimize={() => {}} onWorkoutFinished={onWorkoutFinished} />
+          <ToastProvider>
+            <ActiveWorkoutScreen onMinimize={() => {}} onWorkoutFinished={onWorkoutFinished} />
+          </ToastProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     );
@@ -300,13 +302,13 @@ describe('Phase 4: Reduce Motion, Stepper Coalescing, 30k-Set Scale & Dual Theme
     });
     expect(useActiveSessionStore.getState().activeSession?.exercises.length).toBe(1);
 
-    // Log set -> 1-tap Undo -> Re-log -> Pause/Resume -> Finish
+    // Log set -> 1-tap Toast Undo -> Re-log -> Pause/Resume -> Finish
     await act(async () => {
       await fireEvent.press(screen.getByTestId('log-active-set-btn'));
     });
     expect(useActiveSessionStore.getState().activeSession?.exercises[0]?.sets[0]?.isCompleted).toBe(true);
     await act(async () => {
-      await fireEvent.press(screen.getByTestId('undo-log-btn'));
+      await fireEvent.press(screen.getByTestId('global-toast-action-btn'));
     });
     expect(useActiveSessionStore.getState().activeSession?.exercises[0]?.sets[0]?.isCompleted).toBe(false);
 

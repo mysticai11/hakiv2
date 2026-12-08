@@ -30,7 +30,7 @@ const STRATEGY_LABELS: Readonly<Record<strategies.StrategyId, string>> = {
   standard_double: 'Standard',
   dynamic_double: 'Per-Set',
   total_rep_goal: 'Rep Goal',
-  top_set_backoff: 'Top+Backoff',
+  top_set_backoff: 'Top set',
 };
 
 const TAG_LABELS: Readonly<Record<SetContextTag, string>> = {
@@ -186,7 +186,7 @@ export function LiftMenuSheet({
               fontSize: typeScale.meta.fontSize,
             }}
           >
-            {`${formatMuscleLabel(exercise.primaryMuscle ?? 'chest')}  /  Lift ${exerciseIndex + 1} of ${activeSession.exercises.length}`}
+            {`${formatMuscleLabel(exercise.primaryMuscle ?? 'chest')}   Exercise ${exerciseIndex + 1} of ${activeSession.exercises.length}`}
           </Text>
         </View>
 
@@ -457,22 +457,32 @@ export function LiftMenuSheet({
                 ))}
               </View>
 
-              {/* Remove Exercise */}
+              {/* Remove Exercise (Separated Destructive Zone) */}
               {activeSession.exercises.length > 1 ? (
-                <TactileButton
-                  testID="lift-remove-btn"
-                  label={confirmRemove ? `Tap again to remove ${exercise.name}` : 'Remove Lift from Session'}
-                  variant="secondary"
-                  onPress={() => {
-                    if (!confirmRemove) {
-                      setConfirmRemove(true);
-                      return;
-                    }
-                    haptics.destructiveConfirm();
-                    void removeExercise(exerciseIndex);
-                    onDismiss();
+                <View
+                  style={{
+                    borderTopWidth: 1,
+                    borderTopColor: palette.hairline,
+                    marginTop: spacing.md,
+                    paddingTop: spacing.md,
                   }}
-                />
+                >
+                  <TactileButton
+                    testID="lift-remove-btn"
+                    label={confirmRemove ? `Tap again to remove ${exercise.name}` : 'Remove Exercise'}
+                    variant="danger"
+                    onPress={() => {
+                      if (!confirmRemove) {
+                        haptics.warning();
+                        setConfirmRemove(true);
+                        return;
+                      }
+                      haptics.destructiveConfirm();
+                      void removeExercise(exerciseIndex);
+                      onDismiss();
+                    }}
+                  />
+                </View>
               ) : null}
             </View>
           ) : null}
@@ -748,8 +758,12 @@ export function LiftMenuSheet({
                     accessibilityLabel={`Add ${cat.name} to session`}
                     onPress={() => {
                       haptics.confirm();
-                      void addExerciseToSession(cat.id);
+                      const nextIndex = activeSession.exercises.length;
+                      void addExerciseToSession(cat.id).then(() => {
+                        setActiveFocusCursor(nextIndex, 0);
+                      });
                       setAddSearch('');
+                      onDismiss();
                     }}
                     style={[
                       styles.swapRow,

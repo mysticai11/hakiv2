@@ -11,7 +11,7 @@ import Animated, {
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
 
-export type TactileButtonVariant = 'primary' | 'secondary' | 'stepper';
+export type TactileButtonVariant = 'primary' | 'secondary' | 'stepper' | 'danger';
 
 export interface TactileButtonProps {
   readonly label: string;
@@ -25,6 +25,7 @@ export interface TactileButtonProps {
   readonly silentHaptic?: boolean;
   readonly style?: ViewStyle;
   readonly accessibilityLabel?: string;
+  readonly accessibilityHint?: string;
   readonly testID?: string;
 }
 
@@ -45,6 +46,7 @@ export function TactileButton({
   silentHaptic = false,
   style,
   accessibilityLabel,
+  accessibilityHint,
   testID,
 }: TactileButtonProps): React.JSX.Element {
   const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
@@ -86,21 +88,44 @@ export function TactileButton({
   };
 
   const backgroundColor =
-    variant === 'primary' ? palette.ctaFill : palette.surfaceElevated;
-  const textColor = variant === 'primary' ? palette.ctaInk : palette.inkPrimary;
-  const metaColor = variant === 'primary' ? palette.ctaInk : palette.inkSecondary;
+    variant === 'primary'
+      ? palette.ctaFill
+      : variant === 'danger'
+        ? palette.dangerSoft
+        : palette.surfaceElevated;
+  const textColor =
+    variant === 'primary'
+      ? palette.ctaInk
+      : variant === 'danger'
+        ? palette.danger
+        : palette.inkPrimary;
+  const metaColor =
+    variant === 'primary'
+      ? palette.ctaInk
+      : variant === 'danger'
+        ? palette.danger
+        : palette.inkSecondary;
   const topBevelColor =
     variant === 'primary'
       ? mode === 'dark'
         ? palette.bevelTop
         : palette.hairlineStrong
-      : palette.bevelTop;
+      : variant === 'danger'
+        ? palette.danger
+        : palette.bevelTop;
+  const resolvedBorderColor =
+    variant === 'primary'
+      ? palette.ctaFill
+      : variant === 'danger'
+        ? palette.danger
+        : palette.hairlineStrong;
 
   return (
     <AnimatedPressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPressIn={handlePressIn}
@@ -113,7 +138,7 @@ export function TactileButton({
         animStyle,
         {
           backgroundColor,
-          borderColor: variant === 'primary' ? palette.ctaFill : palette.hairlineStrong,
+          borderColor: resolvedBorderColor,
           borderTopColor: topBevelColor,
           borderWidth: 1,
           borderRadius: variant === 'stepper' ? radii.sm : radii.pill,

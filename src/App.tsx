@@ -9,7 +9,7 @@ import {
   getPlatformVaultRepository,
   resetPlatformVaultRepositoryCache,
 } from './data/platformDatabase';
-import { ThemeWipeOverlay } from './kit';
+import { ThemeWipeOverlay, ToastProvider } from './kit';
 import { restTimerService } from './native/restTimerService';
 import { AppNavigator, getAndroidBackArbiterHandlers } from './navigation/AppNavigator';
 import { resolveAndroidBackPress } from './navigation/backArbiter';
@@ -117,26 +117,28 @@ export default function App(): React.JSX.Element {
         <SafeAreaProvider>
           <ThemeProvider mode={theme} onModeChange={(next) => void setThemeMode(next)}>
             <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-            {storeStatus === 'error' || storeStatus === 'loading' || renderError ? (
-              <BlankSlateRoot
-                mode={theme}
-                vaultStatus={renderError ? 'error' : storeStatus}
-                errorMessage={renderError ?? errorMessage}
-                onRetry={() => {
-                  setRenderError(null);
-                  setBoundaryKey((k) => k + 1);
-                  void initAndHydrate();
-                }}
-              />
-            ) : (
-              <HakiRenderErrorBoundary
-                key={boundaryKey}
-                onCaptureError={(msg) => setRenderError(msg)}
-              >
-                <AppNavigator />
-              </HakiRenderErrorBoundary>
-            )}
-            <ThemeWipeOverlay />
+            <ToastProvider>
+              {storeStatus === 'error' || storeStatus === 'loading' || renderError ? (
+                <BlankSlateRoot
+                  mode={theme}
+                  vaultStatus={renderError ? 'error' : storeStatus}
+                  errorMessage={renderError ?? errorMessage}
+                  onRetry={() => {
+                    setRenderError(null);
+                    setBoundaryKey((k) => k + 1);
+                    void initAndHydrate();
+                  }}
+                />
+              ) : (
+                <HakiRenderErrorBoundary
+                  key={boundaryKey}
+                  onCaptureError={(msg) => setRenderError(msg)}
+                >
+                  <AppNavigator />
+                </HakiRenderErrorBoundary>
+              )}
+              <ThemeWipeOverlay />
+            </ToastProvider>
           </ThemeProvider>
         </SafeAreaProvider>
       </KeyboardProvider>

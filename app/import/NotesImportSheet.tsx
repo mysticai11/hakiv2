@@ -5,7 +5,7 @@ import { createCounterIdFactory } from '../../src/domain/core/types';
 import { getExerciseById } from '../../src/domain/exercises/catalog';
 import { formatDateShort } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
-import { EditorialSheet, SlidingTrackSelector, TactileButton } from '../../src/kit';
+import { EditorialSheet, SlidingTrackSelector, TactileButton, showGlobalToast } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -91,11 +91,11 @@ export function NotesImportSheet({
       }
       await commitImportedWorkouts({ workouts: converted.workouts });
       haptics.confirm();
-      setStatusMessage(
-        `Imported ${converted.workouts.length} session${converted.workouts.length === 1 ? '' : 's'}.`
-      );
+      const summary = `Imported ${converted.workouts.length} workout${converted.workouts.length === 1 ? '' : 's'}.`;
+      setStatusMessage(summary);
       setRawText('');
       setResolutions({});
+      showGlobalToast({ message: summary, tone: 'success' });
       onImported?.(converted.workouts.length);
       onDismiss();
     } finally {
@@ -203,8 +203,21 @@ export function NotesImportSheet({
                     fontSize: typeScale.monoMeta.fontSize,
                   }}
                 >
-                  {`${parsed.sessions.length} session${parsed.sessions.length === 1 ? '' : 's'} detected`}
+                  {`${parsed.sessions.length} workout${parsed.sessions.length === 1 ? '' : 's'} detected`}
                 </Text>
+                {parsed.issues.slice(0, 3).map((issue, wIdx) => (
+                  <Text
+                    key={`nw-${wIdx}`}
+                    testID={`notes-parse-warning-${wIdx}`}
+                    style={{
+                      color: palette.danger,
+                      fontFamily: fonts.sansRegular,
+                      fontSize: typeScale.meta.fontSize,
+                    }}
+                  >
+                    {issue.message}
+                  </Text>
+                ))}
                 {parsed.sessions.slice(0, 4).map((s, idx) => (
                   <Text
                     key={`ns-${idx}`}

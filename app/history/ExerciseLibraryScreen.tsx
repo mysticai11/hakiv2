@@ -1,12 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { buildExerciseSummaryIndex } from '../../src/domain/analytics';
 import { CANONICAL_MUSCLE_ORDER, searchExercises } from '../../src/domain/exercises/catalog';
 import { formatLoadWithUnit, formatMuscleLabel } from '../../src/domain/formatters';
 import type { CanonicalMuscleId, EquipmentType, ExerciseDefinition } from '../../src/domain/types';
-import { EditorialSheet, EditorialSurface, SlidingTrackSelector, TactileButton } from '../../src/kit';
+import {
+  EditorialSheet,
+  EditorialSurface,
+  ScreenHeader,
+  SlidingTrackSelector,
+  TactileButton,
+  useBottomOverlayHeight,
+} from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -34,7 +40,7 @@ export function ExerciseLibraryScreen({
   onOpenLiftDossier,
 }: ExerciseLibraryScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
-  const insets = useSafeAreaInsets();
+  const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
   const addCustomExercise = useActiveSessionStore((s) => s.addCustomExercise);
@@ -83,62 +89,38 @@ export function ExerciseLibraryScreen({
 
   const listHeader = (
     <View style={{ gap: spacing.md, marginBottom: spacing.md }}>
-      <View style={styles.topRow}>
-        <Pressable
-          testID="library-back-btn"
-          accessibilityRole="button"
-          accessibilityLabel="Back to Programs"
-          onPress={() => {
-            haptics.lightTick();
-            onBack();
-          }}
-          style={[styles.backBtn, { minHeight: targets.min }]}
-        >
-          <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-            ‹ Programs
-          </Text>
-        </Pressable>
-
-        <Pressable
-          testID="library-add-custom-btn"
-          accessibilityRole="button"
-          accessibilityLabel="Create custom exercise"
-          onPress={() => {
-            haptics.keyTap();
-            setCustomSheetOpen(true);
-          }}
-          style={[
-            styles.addPill,
-            {
-              minHeight: targets.min,
-              backgroundColor: palette.surface,
-              borderColor: palette.hairlineStrong,
-              borderRadius: radii.pill,
-              paddingHorizontal: spacing.md,
-            },
-          ]}
-        >
-          <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
-            + Custom Lift
-          </Text>
-        </Pressable>
-      </View>
-
-      <View>
-        <Text
-          style={{
-            color: palette.inkPrimary,
-            fontFamily: fonts.displayMedium,
-            fontSize: typeScale.heroTitle.fontSize,
-            lineHeight: typeScale.heroTitle.lineHeight,
-          }}
-        >
-          Exercise Library
-        </Text>
-        <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize, marginTop: 2 }}>
-          {`${filteredExercises.length} exercises available offline`}
-        </Text>
-      </View>
+      <ScreenHeader
+        title="Exercise Library"
+        subtitle={`${filteredExercises.length} exercises available offline`}
+        backLabel="Programs"
+        backTestID="library-back-btn"
+        onBack={onBack}
+        rightActions={
+          <Pressable
+            testID="library-add-custom-btn"
+            accessibilityRole="button"
+            accessibilityLabel="Create custom exercise"
+            onPress={() => {
+              haptics.keyTap();
+              setCustomSheetOpen(true);
+            }}
+            style={[
+              styles.addPill,
+              {
+                minHeight: targets.min,
+                backgroundColor: palette.surface,
+                borderColor: palette.hairlineStrong,
+                borderRadius: radii.pill,
+                paddingHorizontal: spacing.md,
+              },
+            ]}
+          >
+            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
+              + Custom Exercise
+            </Text>
+          </Pressable>
+        }
+      />
 
       <TextInput
         testID="library-search-input"
@@ -228,9 +210,8 @@ export function ExerciseLibraryScreen({
         keyExtractor={(item) => item.id}
         ListHeaderComponent={listHeader}
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.sm),
           paddingHorizontal: spacing.xl,
-          paddingBottom: Math.max(insets.bottom, spacing.xxl * 2),
+          paddingBottom: bottomOverlayPadding,
         }}
         renderItem={({ item }) => {
           const entry = summaryIndex.get(item.id);

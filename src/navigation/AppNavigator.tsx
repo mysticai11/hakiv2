@@ -17,7 +17,6 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { PrototypeGallery } from '../../app/dev/PrototypeGallery';
 import { BodyTrendScreen } from '../../app/history/BodyTrendScreen';
 import { ExerciseLibraryScreen } from '../../app/history/ExerciseLibraryScreen';
@@ -35,13 +34,21 @@ import { TrainScreen } from '../../app/train/TrainScreen';
 import { ActiveWorkoutScreen } from '../../app/workout/ActiveWorkoutScreen';
 import { formatElapsedClock } from '../domain/formatters';
 import { computeSessionElapsedSeconds } from '../domain/timers';
-import { AmbientSurfaceProvider, EditorialSurface } from '../kit';
+import {
+  AmbientSurfaceProvider,
+  EditorialSurface,
+  HistoryIcon,
+  ProgramsIcon,
+  ToastProvider,
+  TrainIcon,
+} from '../kit';
 import { haptics } from '../native/haptics';
 import { useActiveSessionStore } from '../state/activeSessionStore';
 import { usePreferencesStore } from '../state/preferencesStore';
 import { useTheme } from '../theme';
 import type { BackArbiterHandlers } from './backArbiter';
 import { closeTopmostOpenSheet, hasAnyOpenSheet } from './sheetRegistry';
+import { emitTabScrollToTop } from './tabScrollEvents';
 import type { MainTabParamList, RootStackParamList } from './types';
 
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
@@ -204,7 +211,7 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
                   },
                 ]}
               >
-                {`${activeSession.name}  /  ${formatElapsedClock(elapsedSec)}${activeSession.isPaused ? ' (Paused)' : ''}`}
+                {`${activeSession.name}   ${formatElapsedClock(elapsedSec)}${activeSession.isPaused ? ' (Paused)' : ''}`}
               </Text>
             </View>
             <Text
@@ -266,49 +273,22 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
                   target: route.key,
                   canPreventDefault: true,
                 });
-                if (!focused && !event.defaultPrevented) {
+                if (focused) {
+                  emitTabScrollToTop(route.name);
+                  return;
+                }
+                if (!event.defaultPrevented) {
                   navigation.navigate(route.name);
                 }
               }}
               style={[styles.tabBtn, { minHeight: targets.primary }]}
             >
               {route.name === 'Train' ? (
-                <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-                  <Path
-                    d="M9 2.2L15 5.6V12.4L9 15.8L3 12.4V5.6L9 2.2Z"
-                    stroke={iconColor}
-                    strokeWidth="1.55"
-                  />
-                  <Circle cx="9" cy="9" r="2" fill={focused ? palette.accent : iconColor} />
-                </Svg>
+                <TrainIcon size={18} color={iconColor} focused={focused} accentColor={palette.accent} />
               ) : route.name === 'Programs' ? (
-                <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-                  <Rect
-                    x="3.2"
-                    y="3.8"
-                    width="11.6"
-                    height="10.4"
-                    rx="2.2"
-                    stroke={iconColor}
-                    strokeWidth="1.5"
-                  />
-                  <Path
-                    d="M6 8.5H12M6 11.5H9"
-                    stroke={iconColor}
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </Svg>
+                <ProgramsIcon size={18} color={iconColor} />
               ) : (
-                <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-                  <Path
-                    d="M3.2 12.8L7.2 8.8L10.3 11.4L14.8 5.6"
-                    stroke={iconColor}
-                    strokeWidth="1.55"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </Svg>
+                <HistoryIcon size={18} color={iconColor} />
               )}
               <Text
                 style={{
@@ -379,6 +359,7 @@ function MainTabsNavigator(): React.JSX.Element {
                 onOpenLiftDossier={(exerciseId) =>
                   navigation.getParent()?.navigate('LiftDossier', { exerciseId })
                 }
+                onOpenTrain={() => navigation.navigate('Train')}
               />
             )}
           </MainTab.Screen>
@@ -399,14 +380,15 @@ export function AppNavigator(): React.JSX.Element {
   const unit = usePreferencesStore((s) => s.unit);
 
   return (
-    <NavigationContainer ref={navigationRef}>
-      <RootStack.Navigator
-        initialRouteName={onboardingCompleted ? 'MainTabs' : 'Onboarding'}
-        screenOptions={{
-          headerShown: false,
-          animation: 'slide_from_right',
-        }}
-      >
+    <ToastProvider>
+      <NavigationContainer ref={navigationRef}>
+        <RootStack.Navigator
+          initialRouteName={onboardingCompleted ? 'MainTabs' : 'Onboarding'}
+          screenOptions={{
+            headerShown: false,
+            animation: 'slide_from_right',
+          }}
+        >
         <RootStack.Screen name="Onboarding">
           {({ navigation }) => (
             <OnboardingScreen
@@ -430,7 +412,12 @@ export function AppNavigator(): React.JSX.Element {
           {({ navigation }) => (
             <ActiveWorkoutScreen
               onMinimize={() => navigation.goBack()}
-              onWorkoutFinished={() => navigation.navigate('MainTabs')}
+              onWorkoutFinished={() =>
+                navigation.reset({
+                  index: 0,
+                  routes: [{ name: 'MainTabs' }],
+                })
+              }
               onOpenLiftDossier={(exerciseId) => {
                 navigation.goBack();
                 navigation.navigate('LiftDossier', { exerciseId });
@@ -514,11 +501,14 @@ export function AppNavigator(): React.JSX.Element {
           )}
         </RootStack.Screen>
 
-        <RootStack.Screen name="DevGallery">
-          {() => <PrototypeGallery unit={unit} />}
-        </RootStack.Screen>
+        {__DEV__ ? (
+          <RootStack.Screen name="DevGallery">
+            {() => <PrototypeGallery unit={unit} />}
+          </RootStack.Screen>
+        ) : null}
       </RootStack.Navigator>
     </NavigationContainer>
+  </ToastProvider>
   );
 }
 

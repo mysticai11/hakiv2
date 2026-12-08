@@ -9,9 +9,8 @@ import {
   type LayoutChangeEvent,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
+import {
+  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withDecay,
@@ -19,7 +18,9 @@ import Animated, {
   withSequence,
   withSpring,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 import backDarkImg from '../../assets/anatomy/back_dark.png';
@@ -34,9 +35,117 @@ import {
   type AnatomyRegionSpec,
   type AnatomySide,
 } from '../graphics/anatomy/anatomyVectors';
+import { isSkiaGpuAvailable } from '../graphics/skiaGuard';
 import { haptics, triggerWorkletHaptic } from '../native/haptics';
-import { useTheme } from '../theme';
+import { getVolumetricAnatomyEffect, useTheme } from '../theme';
 import { useAmbientSurface } from './AmbientSurfaceContext';
+
+interface SkiaAnatomyDeps {
+  readonly Canvas: React.ComponentType<{
+    style?: object;
+    pointerEvents?: 'none';
+    children?: React.ReactNode;
+  }>;
+  readonly Image: React.ComponentType<{
+    image: unknown;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    fit?: 'contain';
+    children?: React.ReactNode;
+  }>;
+  readonly RuntimeShader: React.ComponentType<{
+    source: unknown;
+    uniforms: unknown;
+  }>;
+  readonly useImage: (source: number) => unknown;
+}
+
+let cachedSkiaAnatomyDeps: SkiaAnatomyDeps | null | undefined;
+function getSkiaAnatomyDeps(): SkiaAnatomyDeps | null {
+  if (cachedSkiaAnatomyDeps !== undefined) return cachedSkiaAnatomyDeps;
+  if (!isSkiaGpuAvailable()) {
+    cachedSkiaAnatomyDeps = null;
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('react-native-skia') as Partial<SkiaAnatomyDeps>;
+    if (mod.Canvas && mod.Image && mod.RuntimeShader && mod.useImage) {
+      cachedSkiaAnatomyDeps = mod as SkiaAnatomyDeps;
+      return cachedSkiaAnatomyDeps;
+    }
+  } catch {
+    cachedSkiaAnatomyDeps = null;
+  }
+  cachedSkiaAnatomyDeps = null;
+  return null;
+}
+
+/**
+ * Pure tap-vs-drag gate (`T14`):
+ * Accepts muscle inspection only when total release displacement is strictly `< 6 dp`
+ * and `>= 220 ms` has elapsed since any 3D pan spin finished.
+ */
+export function shouldAcceptAnatomyTap(params: {
+  readonly start: { readonly x: number; readonly y: number } | null;
+  readonly end: { readonly x: number; readonly y: number };
+  readonly justDragged: boolean;
+  readonly lastDragEndAtMs: number;
+  readonly nowMs: number;
+}): boolean {
+  if (params.justDragged || params.nowMs - params.lastDragEndAtMs < 220) {
+    return false;
+  }
+  if (!params.start) return true;
+  const dist = Math.hypot(params.end.x - params.start.x, params.end.y - params.start.y);
+  return dist < 6;
+}
+
+function VolumetricSkiaFigure({
+  deps,
+  source,
+  effect,
+  width,
+  height,
+  rotationDeg,
+  isDark,
+  highlightYNorm,
+}: {
+  readonly deps: SkiaAnatomyDeps;
+  readonly source: number;
+  readonly effect: unknown;
+  readonly width: number;
+  readonly height: number;
+  readonly rotationDeg: SharedValue<number>;
+  readonly isDark: boolean;
+  readonly highlightYNorm: number;
+}): React.JSX.Element | null {
+  const skImage = deps.useImage(source);
+  const uniforms = useDerivedValue(() => {
+    const wrapped = ((rotationDeg.value % 360) + 360) % 360;
+    const isBack = wrapped >= 90 && wrapped <= 270;
+    const faceAngle = isBack ? wrapped - 180 : wrapped > 270 ? wrapped - 360 : wrapped;
+    return {
+      u_resolution: [Math.max(1, width), Math.max(1, height)],
+      u_yawRad: (faceAngle * Math.PI) / 180,
+      u_isDark: isDark ? 1.0 : 0.0,
+      u_highlightY: Math.max(0.05, Math.min(0.95, highlightYNorm)),
+      u_highlightMix: 0.85,
+    };
+  }, [width, height, isDark, highlightYNorm, rotationDeg]);
+
+  if (!skImage) return null;
+  const { Canvas, Image: SkImageNode, RuntimeShader } = deps;
+  return (
+    <Canvas style={{ position: 'absolute', width, height }} pointerEvents="none">
+      <SkImageNode image={skImage} x={0} y={0} width={width} height={height} fit="contain">
+        <RuntimeShader source={effect} uniforms={uniforms} />
+      </SkImageNode>
+    </Canvas>
+  );
+}
 
 const SCULPTED_FIGURES = {
   frontDark: frontDarkImg,
@@ -114,6 +223,8 @@ export function SculptedAnatomyStage({
 
   const sideRef = useRef<AnatomySide>(side);
   const justDraggedRef = useRef(false);
+  const lastDragEndAtRef = useRef(0);
+  const pressStartRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
   const dragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const rotationDeg = useSharedValue(side === 'front' ? 0 : 180);
@@ -194,19 +305,20 @@ export function SculptedAnatomyStage({
   const handleMarkDragEnd = useCallback(
     (finalSide: AnatomySide) => {
       justDraggedRef.current = true;
+      lastDragEndAtRef.current = Date.now();
       if (dragTimerRef.current !== null) {
         clearTimeout(dragTimerRef.current);
       }
       dragTimerRef.current = setTimeout(() => {
         dragTimerRef.current = null;
         justDraggedRef.current = false;
-      }, motion.durationMs.fast);
+      }, 220);
       if (sideRef.current !== finalSide) {
         sideRef.current = finalSide;
         onChangeSide(finalSide);
       }
     },
-    [onChangeSide, motion.durationMs.fast]
+    [onChangeSide]
   );
 
   const sideRegions = useMemo(
@@ -243,10 +355,31 @@ export function SculptedAnatomyStage({
   const figOriginX = (stageSize.width - figWidth) * 0.5 - 10;
   const figOriginY = (stageSize.height - figHeight) * 0.5 - 4;
 
+  const handleStagePressIn = (event: GestureResponderEvent) => {
+    const px = event.nativeEvent?.pageX;
+    const py = event.nativeEvent?.pageY;
+    pressStartRef.current =
+      typeof px === 'number' && typeof py === 'number' && Number.isFinite(px) && Number.isFinite(py)
+        ? { x: px, y: py }
+        : null;
+  };
+
   const handleStagePress = (event: GestureResponderEvent) => {
-    if (justDraggedRef.current) return;
-    const lx = event.nativeEvent.locationX;
-    const ly = event.nativeEvent.locationY;
+    const start = pressStartRef.current;
+    pressStartRef.current = null;
+    const endX = typeof event.nativeEvent?.pageX === 'number' ? event.nativeEvent.pageX : start?.x ?? 0;
+    const endY = typeof event.nativeEvent?.pageY === 'number' ? event.nativeEvent.pageY : start?.y ?? 0;
+    const allowed = shouldAcceptAnatomyTap({
+      start,
+      end: { x: endX, y: endY },
+      justDragged: justDraggedRef.current,
+      lastDragEndAtMs: lastDragEndAtRef.current,
+      nowMs: Date.now(),
+    });
+    if (!allowed) return;
+
+    const lx = event.nativeEvent?.locationX ?? figOriginX + figWidth * 0.5;
+    const ly = event.nativeEvent?.locationY ?? figOriginY + figHeight * 0.35;
     const normX = ((lx - figOriginX) / Math.max(1, figWidth)) * ANATOMY_VIEWBOX_WIDTH;
     const normY = ((ly - figOriginY) / Math.max(1, figHeight)) * ANATOMY_VIEWBOX_HEIGHT;
     const match = resolveTappedRegion(normX, normY, sideRegions) ?? activeRegion;
@@ -277,8 +410,8 @@ export function SculptedAnatomyStage({
     () =>
       Gesture.Pan()
         .enabled(!reducedMotion)
-        .activeOffsetX([-10, 10])
-        .failOffsetY([-22, 22])
+        .activeOffsetX([-8, 8])
+        .failOffsetY([-20, 20])
         .onBegin(() => {
           dragStartAngle.value = rotationDeg.value;
         })
@@ -384,6 +517,13 @@ export function SculptedAnatomyStage({
     return { opacity: fade };
   });
 
+  const volumetricEffect = useMemo(() => {
+    if (reducedMotion || !isSkiaGpuAvailable()) return null;
+    return getVolumetricAnatomyEffect();
+  }, [reducedMotion]);
+  const skiaAnatomyDeps = volumetricEffect ? getSkiaAnatomyDeps() : null;
+  const highlightYNorm = (activeRegion?.centroid.y ?? 126) / ANATOMY_VIEWBOX_HEIGHT;
+
   const haloStyle = useAnimatedStyle(() => ({
     opacity: reducedMotion ? 0 : 0.42 * (1 - pulse.value * 0.55),
     transform: [{ scale: 1 + pulse.value * 0.28 }],
@@ -481,6 +621,7 @@ export function SculptedAnatomyStage({
           accessibilityRole="button"
           accessibilityLabel={`Inspect ${activeRegion?.label ?? 'muscle group'}. Drag horizontally to rotate figure.`}
           onLayout={handleLayout}
+          onPressIn={handleStagePressIn}
           onPress={handleStagePress}
           style={styles.stage}
         >
@@ -510,6 +651,18 @@ export function SculptedAnatomyStage({
                 height: figHeight,
               }}
             />
+            {skiaAnatomyDeps && volumetricEffect && !reducedMotion && typeof figureSource === 'number' ? (
+              <VolumetricSkiaFigure
+                deps={skiaAnatomyDeps}
+                source={figureSource}
+                effect={volumetricEffect}
+                width={figWidth}
+                height={figHeight}
+                rotationDeg={rotationDeg}
+                isDark={mode === 'dark'}
+                highlightYNorm={highlightYNorm}
+              />
+            ) : null}
           </Animated.View>
 
           {/* Cosine-Faded Monochrome/Ink Elbow Leader & Focus Halo (fades smoothly during 3D spin) */}
@@ -580,8 +733,30 @@ export function SculptedAnatomyStage({
             </View>
           </Animated.View>
 
-          {/* Quiet Turntable Orientation Hint + Accessible 180 deg Orbit Button */}
-          <View pointerEvents="none" style={[styles.hintCorner, { start: 6, bottom: 6 }]}>
+          {/* Quiet Turntable Orientation Hint + Non-Color Legend + Accessible 180 deg Orbit Button */}
+          <View pointerEvents="none" style={[styles.hintCorner, { start: spacing.xl, bottom: spacing.sm, gap: 3 }]}>
+            <View style={styles.legendPair}>
+              <View style={[styles.legendDotFilled, { backgroundColor: palette.accent }]} />
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.monoRegular,
+                  fontSize: typeScale.monoMicro.fontSize,
+                }}
+              >
+                Loaded
+              </Text>
+              <View style={[styles.legendDotOpen, { borderColor: palette.inkTertiary }]} />
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.monoRegular,
+                  fontSize: typeScale.monoMicro.fontSize,
+                }}
+              >
+                Fresh
+              </Text>
+            </View>
             <Text
               style={{
                 color: palette.inkTertiary,
@@ -605,8 +780,8 @@ export function SculptedAnatomyStage({
               styles.rotateBtn,
               elevation.raised,
               {
-                end: 6,
-                bottom: 4,
+                end: spacing.xl,
+                bottom: spacing.sm,
                 minWidth: targets.stepper,
                 minHeight: targets.stepper,
                 borderRadius: radii.pill,
@@ -710,6 +885,23 @@ const styles = StyleSheet.create({
   },
   hintCorner: {
     position: 'absolute',
+  },
+  legendPair: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  legendDotFilled: {
+    width: 6,
+    height: 6,
+    borderRadius: 99,
+  },
+  legendDotOpen: {
+    width: 6,
+    height: 6,
+    borderRadius: 99,
+    borderWidth: 1.2,
+    marginStart: 4,
   },
   rotateBtn: {
     position: 'absolute',

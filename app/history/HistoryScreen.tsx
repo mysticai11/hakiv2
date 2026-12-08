@@ -1,8 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { loadModes } from '../../src/domain';
 import {
   buildExerciseSummaryIndex,
@@ -22,9 +21,11 @@ import {
   formatLoadWithUnit,
   formatMonthYear,
   formatMuscleLabel,
+  formatSessionCount,
   formatSetCount,
   formatTonnage,
   kgToUnit,
+  plural,
 } from '../../src/domain/formatters';
 import { buildWeeklyRecapModel, type WeeklyRecapModel } from '../../src/domain/posters';
 import { deriveProgramTargets, getLocalDateKey } from '../../src/domain/program';
@@ -36,11 +37,16 @@ import {
   type AnatomySide,
 } from '../../src/graphics/anatomy/anatomyVectors';
 import {
+  ChevronIcon,
   LineCurveChart,
+  ScreenHeader,
   SculptedAnatomyStage,
+  SettingsIcon,
   SlidingTrackSelector,
   TactileButton,
+  useBottomOverlayHeight,
 } from '../../src/kit';
+import { subscribeTabScrollToTop } from '../../src/navigation/tabScrollEvents';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -63,6 +69,7 @@ export interface HistoryScreenProps {
   readonly onOpenSettings: () => void;
   readonly onOpenPosterStudio?: (params: HistoryPosterLaunch) => void;
   readonly onOpenLiftDossier?: (exerciseId: string) => void;
+  readonly onOpenTrain?: () => void;
 }
 
 type TimelineBlock =
@@ -101,12 +108,23 @@ export function HistoryScreen({
   onOpenSettings,
   onOpenPosterStudio,
   onOpenLiftDossier,
+  onOpenTrain,
 }: HistoryScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
-  const insets = useSafeAreaInsets();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
+  const storeStatus = useActiveSessionStore((s) => s.status);
   const excludedMuscles = useV3EnginesStore((s) => s.excludedMuscles);
+  const bottomOverlayPadding = useBottomOverlayHeight({ hasTabBar: true });
+  const flashListRef = useRef<React.ComponentRef<typeof FlashList<TimelineBlock>>>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  useEffect(() => {
+    return subscribeTabScrollToTop('History', () => {
+      flashListRef.current?.scrollToOffset({ offset: 0, animated: true });
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    });
+  }, []);
 
   const todayKey = getLocalDateKey(Date.now());
   const workouts = useMemo(
@@ -294,90 +312,61 @@ export function HistoryScreen({
 
   const commonHeader = (
     <View style={{ gap: spacing.md, marginBottom: spacing.md }}>
-      <View style={styles.headerBar}>
-        <View style={styles.titleCol}>
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.displayMedium,
-              fontSize: typeScale.heroTitle.fontSize,
-              lineHeight: typeScale.heroTitle.lineHeight,
-            }}
-          >
-            History
-          </Text>
-          <Text
-            style={{
-              color: palette.inkSecondary,
-              fontFamily: fonts.sansRegular,
-              fontSize: typeScale.body.fontSize,
-              marginTop: spacing.xxs,
-            }}
-          >
-            Sessions, weekly recaps, muscle balance, and records.
-          </Text>
-        </View>
+      <ScreenHeader
+        title="History"
+        subtitle="Sessions, weekly recaps, muscle balance, and records."
+        rightActions={
+          <View style={[styles.headerActions, { gap: spacing.xs }]}>
+            {onOpenPosterStudio ? (
+              <Pressable
+                testID="history-share-month-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Share monthly recap poster"
+                onPress={() => {
+                  haptics.keyTap();
+                  onOpenPosterStudio({ scope: 'month', monthKey: calendarMonth });
+                }}
+                style={[
+                  styles.monthBtn,
+                  {
+                    minHeight: targets.min,
+                    borderRadius: radii.pill,
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairlineStrong,
+                    paddingHorizontal: spacing.md,
+                  },
+                ]}
+              >
+                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+                  Recap
+                </Text>
+              </Pressable>
+            ) : null}
 
-        <View style={[styles.headerActions, { gap: spacing.xs }]}>
-          {onOpenPosterStudio ? (
             <Pressable
-              testID="history-share-month-btn"
+              testID="history-settings-btn"
               accessibilityRole="button"
-              accessibilityLabel="Share monthly recap poster"
+              accessibilityLabel="Open preferences and vault settings"
               onPress={() => {
-                haptics.keyTap();
-                onOpenPosterStudio({ scope: 'month', monthKey: calendarMonth });
+                haptics.lightTick();
+                onOpenSettings();
               }}
               style={[
-                styles.monthBtn,
+                styles.settingsBtn,
                 {
+                  minWidth: targets.min,
                   minHeight: targets.min,
                   borderRadius: radii.pill,
                   backgroundColor: palette.surface,
                   borderColor: palette.hairlineStrong,
-                  paddingHorizontal: spacing.md,
                 },
               ]}
             >
-              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
-                Recap
-              </Text>
+              <SettingsIcon size={18} color={palette.inkPrimary} />
             </Pressable>
-          ) : null}
-
-          <Pressable
-            testID="history-settings-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Open preferences and vault settings"
-            onPress={() => {
-              haptics.lightTick();
-              onOpenSettings();
-            }}
-            style={[
-              styles.settingsBtn,
-              {
-                minWidth: targets.min,
-                minHeight: targets.min,
-                borderRadius: radii.pill,
-                backgroundColor: palette.surface,
-                borderColor: palette.hairlineStrong,
-              },
-            ]}
-          >
-            <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-              <Circle cx="9" cy="9" r="3" stroke={palette.inkPrimary} strokeWidth="1.5" />
-              <Circle
-                cx="9"
-                cy="9"
-                r="6.5"
-                stroke={palette.inkSecondary}
-                strokeWidth="1.3"
-                strokeDasharray="2.5 2.5"
-              />
-            </Svg>
-          </Pressable>
-        </View>
-      </View>
+          </View>
+        }
+      />
 
       {/* Vast Two-Up Pushed Destinations */}
       <View style={[styles.twoUp, { gap: spacing.sm }]}>
@@ -402,15 +391,19 @@ export function HistoryScreen({
             },
           ]}
         >
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.sansSemiBold,
-              fontSize: typeScale.rowTitle.fontSize,
-            }}
-          >
-            Weight Trend
-          </Text>
+          <View style={styles.pushTileHead}>
+            <Text
+              style={{
+                flex: 1,
+                color: palette.inkPrimary,
+                fontFamily: fonts.sansSemiBold,
+                fontSize: typeScale.rowTitle.fontSize,
+              }}
+            >
+              Weight Trend
+            </Text>
+            <ChevronIcon direction="right" size={14} color={palette.inkTertiary} />
+          </View>
           <Text
             style={{
               color: palette.inkSecondary,
@@ -419,7 +412,7 @@ export function HistoryScreen({
               marginTop: 2,
             }}
           >
-            Body weight &amp; tape
+            Body weight and tape
           </Text>
         </Pressable>
 
@@ -444,15 +437,19 @@ export function HistoryScreen({
             },
           ]}
         >
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.sansSemiBold,
-              fontSize: typeScale.rowTitle.fontSize,
-            }}
-          >
-            Strength Record
-          </Text>
+          <View style={styles.pushTileHead}>
+            <Text
+              style={{
+                flex: 1,
+                color: palette.inkPrimary,
+                fontFamily: fonts.sansSemiBold,
+                fontSize: typeScale.rowTitle.fontSize,
+              }}
+            >
+              Strength Record
+            </Text>
+            <ChevronIcon direction="right" size={14} color={palette.inkTertiary} />
+          </View>
           <Text
             style={{
               color: palette.inkSecondary,
@@ -507,49 +504,89 @@ export function HistoryScreen({
   if (mode === 'timeline') {
     return (
       <FlashList
+        ref={flashListRef}
         data={timelineBlocks}
         keyExtractor={(item) => item.key}
         ListHeaderComponent={commonHeader}
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.md),
           paddingHorizontal: spacing.xl,
-          paddingBottom: spacing.xxl * 2,
+          paddingBottom: bottomOverlayPadding,
         }}
         ListEmptyComponent={
-          <View
-            style={[
-              styles.emptyCard,
-              elevation.surface,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                borderRadius: radii.lg,
-                padding: spacing.lg,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                color: palette.inkPrimary,
-                fontFamily: fonts.sansSemiBold,
-                fontSize: typeScale.rowTitle.fontSize,
-              }}
+          storeStatus === 'loading' ? (
+            <View style={{ gap: spacing.sm }} testID="history-loading-skeleton">
+              {[0, 1].map((idx) => (
+                <View
+                  key={`sk-${idx}`}
+                  style={[
+                    styles.emptyCard,
+                    {
+                      height: 88,
+                      backgroundColor: palette.surface,
+                      borderColor: palette.hairline,
+                      borderRadius: radii.lg,
+                      padding: spacing.md,
+                      justifyContent: 'center',
+                      gap: spacing.xs,
+                    },
+                  ]}
+                >
+                  <View style={{ width: '48%', height: 12, borderRadius: 4, backgroundColor: palette.well }} />
+                  <View style={{ width: '72%', height: 10, borderRadius: 4, backgroundColor: palette.well }} />
+                </View>
+              ))}
+            </View>
+          ) : (
+            <View
+              style={[
+                styles.emptyCard,
+                elevation.surface,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairline,
+                  borderRadius: radii.lg,
+                  padding: spacing.lg,
+                  gap: spacing.sm,
+                },
+              ]}
             >
-              {searchQuery ? 'No matching workouts' : 'No workouts recorded yet'}
-            </Text>
-            <Text
-              style={{
-                color: palette.inkSecondary,
-                fontFamily: fonts.sansRegular,
-                fontSize: typeScale.body.fontSize,
-                marginTop: spacing.xs,
-              }}
-            >
-              {searchQuery
-                ? 'Try another lift name, title, or date.'
-                : 'Finish a session from Train or import past logs in Settings to build your history.'}
-            </Text>
-          </View>
+              <Text
+                style={{
+                  color: palette.inkPrimary,
+                  fontFamily: fonts.sansSemiBold,
+                  fontSize: typeScale.rowTitle.fontSize,
+                }}
+              >
+                {searchQuery ? 'No matching workouts' : 'No workouts recorded yet'}
+              </Text>
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansRegular,
+                  fontSize: typeScale.body.fontSize,
+                }}
+              >
+                {searchQuery
+                  ? 'Try another lift name, workout title, or date.'
+                  : 'Complete your first workout from Train or import logs in Settings to fill your timeline.'}
+              </Text>
+              {searchQuery ? (
+                <TactileButton
+                  testID="history-clear-search-btn"
+                  label="Clear Search"
+                  variant="secondary"
+                  onPress={() => setSearchQuery('')}
+                />
+              ) : onOpenTrain ? (
+                <TactileButton
+                  testID="history-empty-start-btn"
+                  label="Go to Train"
+                  variant="primary"
+                  onPress={onOpenTrain}
+                />
+              ) : null}
+            </View>
+          )
         }
         renderItem={({ item }) => {
           if (item.kind === 'week_capstone') {
@@ -591,7 +628,7 @@ export function HistoryScreen({
                           },
                         ]}
                       >
-                        {`${item.recap.sessionCount} sessions  /  ${item.recap.totalWorkingSets} sets  /  ${Math.round(
+                        {`${formatSessionCount(item.recap.sessionCount)}   ${formatSetCount(item.recap.totalWorkingSets)}   ${Math.round(
                           item.recap.dayBars.reduce((acc, b) => acc + kgToUnit(b.volumeKg, unit), 0)
                         )}`}
                       </Text>
@@ -723,7 +760,7 @@ export function HistoryScreen({
                       },
                     ]}
                   >
-                    {`${formatDateShort(workout.dateKey)}  /  ${formatTonnage(item.tonnageKg, unit).compact}  /  ${formatDuration(workout.durationMinutes)}  /  ${totalSets} sets`}
+                    {`${formatDateShort(workout.dateKey)}   ${formatTonnage(item.tonnageKg, unit).compact}   ${formatDuration(workout.durationMinutes)}   ${plural(totalSets, 'set')}`}
                   </Text>
                 </View>
                 <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
@@ -770,8 +807,8 @@ export function HistoryScreen({
                         ]}
                       >
                         {best
-                          ? `${working.length} sets  /  Top: ${best.weightKg !== null ? formatLoadWithUnit(best.weightKg, unit) : 'BW'} × ${best.reps}`
-                          : `${ex.sets.length} sets`}
+                          ? `${plural(working.length, 'set')}   Top ${best.weightKg !== null ? formatLoadWithUnit(best.weightKg, unit) : 'BW'} × ${best.reps}`
+                          : plural(ex.sets.length, 'set')}
                       </Text>
                     </View>
                   );
@@ -846,10 +883,10 @@ export function HistoryScreen({
 
   return (
     <ScrollView
+      ref={scrollRef}
       contentContainerStyle={{
-        paddingTop: Math.max(insets.top, spacing.md),
         paddingHorizontal: spacing.xl,
-        paddingBottom: spacing.xxl * 2,
+        paddingBottom: bottomOverlayPadding,
         gap: spacing.md,
       }}
       showsVerticalScrollIndicator={false}
@@ -863,12 +900,13 @@ export function HistoryScreen({
               testID="cal-prev-month-btn"
               accessibilityRole="button"
               accessibilityLabel="Previous month"
+              hitSlop={6}
               onPress={() => {
                 haptics.lightTick();
                 setCalendarMonth((m) => shiftMonthPrefix(m, -1));
                 setSelectedDateKey(null);
               }}
-              style={[styles.calNavBtn, { minHeight: targets.min }]}
+              style={[styles.calNavBtn, { minHeight: targets.stepper, minWidth: targets.stepper }]}
             >
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
                 ‹ Prev
@@ -887,12 +925,13 @@ export function HistoryScreen({
               testID="cal-next-month-btn"
               accessibilityRole="button"
               accessibilityLabel="Next month"
+              hitSlop={6}
               onPress={() => {
                 haptics.lightTick();
                 setCalendarMonth((m) => shiftMonthPrefix(m, 1));
                 setSelectedDateKey(null);
               }}
-              style={[styles.calNavBtn, { minHeight: targets.min }]}
+              style={[styles.calNavBtn, { minHeight: targets.stepper, minWidth: targets.stepper }]}
             >
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
                 Next ›
@@ -954,6 +993,7 @@ export function HistoryScreen({
                       styles.calDayCell,
                       {
                         minHeight: targets.min,
+                        borderWidth: 1,
                         borderRadius: radii.sm,
                         backgroundColor: isSelected
                           ? palette.ctaFill
@@ -1048,100 +1088,144 @@ export function HistoryScreen({
             ]}
           />
 
-          <View
-            testID="stats-summary-card"
-            style={[
-              styles.statsSummary,
-              elevation.surface,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-              },
-            ]}
-          >
-            <View>
-              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                WEIGHT LIFTED
+          {workouts.length === 0 ? (
+            <View
+              testID="stats-empty-card"
+              style={[
+                styles.emptyCard,
+                elevation.surface,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairline,
+                  borderRadius: radii.lg,
+                  padding: spacing.lg,
+                  gap: spacing.xs,
+                },
+              ]}
+            >
+              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.rowTitle.fontSize }}>
+                No training data yet
               </Text>
-              <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
-                {formatTonnage(periodStats.volumeKg, unit).compact}
-              </Text>
-            </View>
-            <View>
-              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                SESSIONS
-              </Text>
-              <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
-                {periodStats.sessions}
+              <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
+                Log at least 3 workouts to unlock consistency scores, volume curves, and muscle set comparisons.
               </Text>
             </View>
-            <View>
-              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                CONSISTENCY
-              </Text>
-              <Text testID="stats-consistency-pct" style={[styles.tabnum, { color: palette.sage, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
-                {`${consistencyReport.consistencyPct}%`}
-              </Text>
-            </View>
-            <View>
-              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                SETS
-              </Text>
-              <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
-                {periodStats.workingSets}
-              </Text>
-            </View>
-          </View>
+          ) : (
+            <>
+              <View
+                testID="stats-summary-card"
+                style={[
+                  styles.statsSummary,
+                  elevation.surface,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairline,
+                    borderRadius: radii.lg,
+                    padding: spacing.md,
+                  },
+                ]}
+              >
+                <View>
+                  <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
+                    WEIGHT LIFTED
+                  </Text>
+                  <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
+                    {formatTonnage(periodStats.volumeKg, unit).compact}
+                  </Text>
+                </View>
+                <View>
+                  <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
+                    SESSIONS
+                  </Text>
+                  <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
+                    {periodStats.sessions}
+                  </Text>
+                </View>
+                <View>
+                  <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
+                    CONSISTENCY
+                  </Text>
+                  <Text testID="stats-consistency-pct" style={[styles.tabnum, { color: palette.sage, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
+                    {`${consistencyReport.consistencyPct}%`}
+                  </Text>
+                </View>
+                <View>
+                  <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
+                    SETS
+                  </Text>
+                  <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
+                    {periodStats.workingSets}
+                  </Text>
+                </View>
+              </View>
 
-          <View
-            testID="stats-daily-activity-card"
-            style={[
-              styles.card,
-              elevation.surface,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-                gap: spacing.xs,
-              },
-            ]}
-          >
-            <View style={styles.dayHead}>
-              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
-                DAILY ACTIVITY
-              </Text>
-              <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }]}>
-                {`${consistencyReport.activeDays} of ${consistencyReport.expectedActiveDays} planned days`}
-              </Text>
-            </View>
-            <View style={styles.dailyBarsRow}>
-              {consistencyReport.dailyBars.map((bar) => {
-                const ratio = bar.workingSets > 0 ? Math.max(0.18, bar.workingSets / maxDailyBarSets) : 0.08;
-                return (
-                  <View key={bar.dateKey} style={styles.dailyBarTrack}>
-                    <View
-                      style={{
-                        width: '100%',
-                        height: `${Math.round(ratio * 100)}%`,
-                        backgroundColor: bar.isActive ? palette.accent : palette.wellBorder,
-                        borderRadius: 2,
-                      }}
-                    />
-                  </View>
-                );
-              })}
-            </View>
-          </View>
+              <View
+                testID="stats-daily-activity-card"
+                style={[
+                  styles.card,
+                  elevation.surface,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairline,
+                    borderRadius: radii.lg,
+                    padding: spacing.md,
+                    gap: spacing.xs,
+                  },
+                ]}
+              >
+                <View style={styles.dayHead}>
+                  <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                    DAILY ACTIVITY
+                  </Text>
+                  <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }]}>
+                    {`${consistencyReport.activeDays} of ${consistencyReport.expectedActiveDays} planned days`}
+                  </Text>
+                </View>
+                <View style={styles.dailyBarsRow}>
+                  {consistencyReport.dailyBars.map((bar) => {
+                    const ratio = bar.workingSets > 0 ? Math.max(0.18, bar.workingSets / maxDailyBarSets) : 0.08;
+                    return (
+                      <View key={bar.dateKey} style={styles.dailyBarTrack}>
+                        <View
+                          style={{
+                            width: '100%',
+                            height: `${Math.round(ratio * 100)}%`,
+                            backgroundColor: bar.isActive ? palette.accent : palette.wellBorder,
+                            borderRadius: 2,
+                          }}
+                        />
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
 
-          <LineCurveChart
-            headline={`${statsWindowStr}-day session volume`}
-            points={volumeTrendPoints}
-            unitLabel={unit}
-            accessibilitySummary={`${periodStats.sessions} sessions totaling ${formatTonnage(periodStats.volumeKg, unit).compact}`}
-          />
+              {workouts.length >= 3 ? (
+                <LineCurveChart
+                  headline={`${statsWindowStr}-day session volume`}
+                  points={volumeTrendPoints}
+                  unitLabel={unit}
+                  accessibilitySummary={`${periodStats.sessions} sessions totaling ${formatTonnage(periodStats.volumeKg, unit).compact}`}
+                />
+              ) : (
+                <View
+                  style={[
+                    styles.card,
+                    {
+                      backgroundColor: palette.well,
+                      borderColor: palette.wellBorder,
+                      borderRadius: radii.md,
+                      padding: spacing.md,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
+                    {`Log ${plural(3 - workouts.length, 'more session')} to unlock your session volume curve.`}
+                  </Text>
+                </View>
+              )}
+            </>
+          )}
 
           <Text
             style={{
@@ -1238,9 +1322,27 @@ export function HistoryScreen({
             BEST LIFTS (ESTIMATED 1-REP MAX)
           </Text>
           {bestLifts.length === 0 ? (
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
-              Log sets between 1 and 10 reps to rank your estimated 1-rep maxes.
-            </Text>
+            <View
+              testID="prs-empty-card"
+              style={[
+                styles.emptyCard,
+                elevation.surface,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairline,
+                  borderRadius: radii.lg,
+                  padding: spacing.lg,
+                  gap: spacing.xs,
+                },
+              ]}
+            >
+              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.rowTitle.fontSize }}>
+                No personal records ranked yet
+              </Text>
+              <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
+                Log working sets between 1 and 10 reps to calculate Estimated 1-Rep Maxes and rank your best lifts.
+              </Text>
+            </View>
           ) : (
             bestLifts.map((item) => (
               <Pressable
@@ -1269,7 +1371,7 @@ export function HistoryScreen({
                     {item.name}
                   </Text>
                   <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                    {`${item.sessionCount} sessions  /  ${item.lastDateKey ? formatDateShort(item.lastDateKey) : ''}`}
+                    {`${formatSessionCount(item.sessionCount)}   ${item.lastDateKey ? formatDateShort(item.lastDateKey) : ''}`}
                   </Text>
                 </View>
                 <Text
@@ -1375,6 +1477,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     justifyContent: 'center',
   },
+  pushTileHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
   searchInput: {
     borderWidth: 1,
     minHeight: 46,
@@ -1469,7 +1577,6 @@ const styles = StyleSheet.create({
     width: '14.285%',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
     paddingVertical: 4,
   },
   calDot: {

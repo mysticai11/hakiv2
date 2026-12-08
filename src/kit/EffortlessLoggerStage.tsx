@@ -18,8 +18,9 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
-import { snapToStepKg } from '../domain/core/load';
+import { stepLoadInDisplayUnit } from '../domain/core/load';
 import {
   formatElapsedClock,
   formatLoadNumber,
@@ -33,8 +34,10 @@ import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
 import { useAmbientSurface } from './AmbientSurfaceContext';
 import { EarnedVfxBurst } from './EarnedVfxBurst';
+import { MoreDotsIcon } from './Icons';
 import { SlidingTrackSelector } from './SlidingTrackSelector';
 import { TactileButton } from './TactileButton';
+import { useToast } from './ToastSnackbar';
 
 export interface LoggerSetDraft {
   readonly id: string;
@@ -50,6 +53,7 @@ export interface LoggerExerciseDraft {
   readonly exerciseId: string;
   readonly name: string;
   readonly muscleGroup: string;
+  readonly bodyweight?: boolean;
   readonly lastWeightKg: number | null;
   readonly lastReps: number;
   readonly targetWeightKg: number | null;
@@ -138,11 +142,16 @@ export function EffortlessLoggerStage({
   const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = useReducedMotion();
   const ambient = useAmbientSurface();
+  const insets = useSafeAreaInsets();
+  const { showToast } = useToast();
   const repsInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const [editingWeight, setEditingWeight] = useState<string | null>(null);
   const [editingReps, setEditingReps] = useState<string | null>(null);
   const editingWeightRef = useRef<string | null>(null);
   const editingRepsRef = useRef<string | null>(null);
+  const lastLogPressAtRef = useRef(0);
+  const onUndoLastLogRef = useRef(onUndoLastLog);
+  onUndoLastLogRef.current = onUndoLastLog;
   const [earnedBurstCount, setEarnedBurstCount] = useState(0);
 
   const setWeightDraft = (next: string | null) => {
@@ -312,10 +321,20 @@ export function EffortlessLoggerStage({
   }
 
   const resolvedStepKg = propWeightStepKg ?? (unit === 'lb' ? unitToKg(5, 'lb') : 2.5);
+  const isBodyweightLift = Boolean(activeExercise.bodyweight);
   const formattedWeight =
-    activeSet.weightKg === null ? '' : formatLoadNumber(activeSet.weightKg, unit);
-  const formattedLast = `${formatLoadWithUnit(activeExercise.lastWeightKg, unit)} × ${activeExercise.lastReps}`;
-  const formattedTarget = `${formatLoadWithUnit(activeExercise.targetWeightKg, unit)} × ${activeExercise.targetReps}`;
+    activeSet.weightKg === null
+      ? ''
+      : activeSet.weightKg === 0 && isBodyweightLift
+        ? ''
+        : formatLoadNumber(activeSet.weightKg, unit);
+  const formatSetSummaryWeight = (weightKg: number | null, bodyweightLift: boolean): string => {
+    if (weightKg === null) return bodyweightLift ? 'BW' : '—';
+    if (weightKg === 0 && bodyweightLift) return 'BW';
+    return formatLoadWithUnit(weightKg, unit);
+  };
+  const formattedLast = `${formatSetSummaryWeight(activeExercise.lastWeightKg, isBodyweightLift)} × ${activeExercise.lastReps}`;
+  const formattedTarget = `${formatSetSummaryWeight(activeExercise.targetWeightKg, isBodyweightLift)} × ${activeExercise.targetReps}`;
   const deltaKg =
     activeExercise.targetWeightKg !== null && activeExercise.lastWeightKg !== null
       ? activeExercise.targetWeightKg - activeExercise.lastWeightKg
@@ -333,25 +352,37 @@ export function EffortlessLoggerStage({
     }
   };
 
-  const startHoldRepeat = (stepFn: () => void) => {
+  const startHoldRepeat = (stepFn: () => boolean) => {
     stopHoldRepeat();
     holdIntervalRef.current = setInterval(() => {
       haptics.clockTick();
-      stepFn();
+      const clamped = stepFn();
+      if (clamped) {
+        stopHoldRepeat();
+      }
     }, motion.durationMs.press);
   };
 
-  const stepWeightBy = (dir: -1 | 1) => {
+  const stepWeightBy = (dir: -1 | 1): boolean => {
     setWeightDraft(null);
     const baseKg = activeSet.weightKg ?? 0;
-    const rawNext = Math.max(0, baseKg + dir * resolvedStepKg);
-    const snapped = snapToStepKg(rawNext, resolvedStepKg, dir > 0 ? 'up' : 'down', unit);
-    onChangeWeightKg(activeExerciseIndex, activeSetIndex, snapped);
+    const { nextKg, clamped } = stepLoadInDisplayUnit({
+      currentKg: baseKg,
+      direction: dir,
+      stepKg: resolvedStepKg,
+      unit,
+      maxKg: 600,
+    });
+    onChangeWeightKg(activeExerciseIndex, activeSetIndex, nextKg);
+    return clamped;
   };
 
-  const stepRepsBy = (dir: -1 | 1) => {
+  const stepRepsBy = (dir: -1 | 1): boolean => {
     setRepsDraft(null);
-    onChangeReps(activeExerciseIndex, activeSetIndex, Math.max(1, activeSet.reps + dir));
+    const raw = activeSet.reps + dir;
+    const next = Math.max(1, Math.min(999, raw));
+    onChangeReps(activeExerciseIndex, activeSetIndex, next);
+    return next === 1 || next === 999;
   };
 
   const commitWeightText = (raw: string): number | null | undefined => {
@@ -381,11 +412,21 @@ export function EffortlessLoggerStage({
     return undefined;
   };
 
+  const parsedPendingWeight =
+    editingWeight !== null && editingWeight.trim().length > 0
+      ? Number.parseFloat(editingWeight.trim().replace(',', '.'))
+      : null;
+  const hasValidWeight =
+    isBodyweightLift ||
+    activeSet.weightKg !== null ||
+    (parsedPendingWeight !== null && Number.isFinite(parsedPendingWeight) && parsedPendingWeight >= 0);
+
   const primaryCtaLabel = `Log Set ${activeSetIndex + 1}`;
-  const displayWeightSummary = formattedWeight.length > 0 ? formattedWeight : 'BW';
+  const displayWeightSummary =
+    formattedWeight.length > 0 ? formattedWeight : isBodyweightLift ? 'BW' : 'Enter load';
   const primaryCtaMeta = canUndoLastLog
     ? `${displayWeightSummary} × ${activeSet.reps}`
-    : `${displayWeightSummary} × ${activeSet.reps}  /  ${formatRest(activeExercise.defaultRestSec)}`;
+    : `${displayWeightSummary} × ${activeSet.reps}   ${formatRest(activeExercise.defaultRestSec)}`;
 
   return (
     <View style={styles.root}>
@@ -394,10 +435,10 @@ export function EffortlessLoggerStage({
         style={[
           styles.lane1,
           {
-            backgroundColor: palette.blurScrim,
+            backgroundColor: 'transparent',
             borderBottomColor: palette.hairline,
             paddingHorizontal: spacing.xl,
-            paddingVertical: spacing.sm,
+            paddingVertical: spacing.xs,
             gap: spacing.sm,
           },
         ]}
@@ -448,6 +489,7 @@ export function EffortlessLoggerStage({
                 borderTopColor: palette.bevelTop,
                 borderRadius: radii.pill,
                 minHeight: targets.stepper,
+                minWidth: 96,
                 paddingStart: spacing.sm,
                 paddingEnd: restActive ? spacing.xs : spacing.sm,
                 gap: spacing.sm,
@@ -559,7 +601,7 @@ export function EffortlessLoggerStage({
         style={styles.scrollStage}
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
-          paddingTop: spacing.lg,
+          paddingTop: spacing.md,
           paddingBottom: spacing.md,
         }}
         keyboardShouldPersistTaps="handled"
@@ -609,15 +651,18 @@ export function EffortlessLoggerStage({
                   },
                 ]}
               >
-                <Text
-                  style={{
-                    color: palette.inkPrimary,
-                    fontFamily: fonts.monoMedium,
-                    fontSize: typeScale.monoMicro.fontSize,
-                  }}
-                >
-                  Menu •••
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+                  <MoreDotsIcon size={14} color={palette.inkPrimary} />
+                  <Text
+                    style={{
+                      color: palette.inkPrimary,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    Menu
+                  </Text>
+                </View>
               </Pressable>
             ) : null}
           </View>
@@ -692,7 +737,7 @@ export function EffortlessLoggerStage({
             </View>
           ) : null}
 
-          <View style={[styles.targetRow, { marginTop: spacing.xs, gap: spacing.xs }]}>
+          <View style={[styles.targetRow, { marginTop: spacing.xs, gap: spacing.md }]}>
             <Text
               style={[
                 styles.tabnum,
@@ -703,16 +748,7 @@ export function EffortlessLoggerStage({
                 },
               ]}
             >
-              {`Last: ${formattedLast}`}
-            </Text>
-            <Text
-              style={{
-                color: palette.inkTertiary,
-                fontFamily: fonts.sansRegular,
-                fontSize: typeScale.meta.fontSize,
-              }}
-            >
-              /
+              {`Last ${formattedLast}`}
             </Text>
             <Text
               style={[
@@ -724,7 +760,7 @@ export function EffortlessLoggerStage({
                 },
               ]}
             >
-              {`Target: ${formattedTarget}`}
+              {`Target ${formattedTarget}`}
             </Text>
             {deltaLabel ? (
               <Text
@@ -747,7 +783,7 @@ export function EffortlessLoggerStage({
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{
-              paddingVertical: spacing.md,
+              paddingVertical: spacing.xs,
               gap: spacing.xs,
             }}
           >
@@ -892,9 +928,10 @@ export function EffortlessLoggerStage({
               <TextInput
                 testID="weight-input"
                 accessibilityLabel={`Weight in ${unit}`}
+                accessibilityHint={`Enter load in ${unit}`}
                 keyboardType="decimal-pad"
                 returnKeyType="next"
-                placeholder="BW"
+                placeholder={isBodyweightLift ? 'BW' : '—'}
                 placeholderTextColor={palette.inkTertiary}
                 value={editingWeight ?? formattedWeight}
                 onFocus={() => setWeightDraft(formattedWeight)}
@@ -977,6 +1014,7 @@ export function EffortlessLoggerStage({
                 ref={repsInputRef}
                 testID="reps-input"
                 accessibilityLabel="Reps completed"
+                accessibilityHint="Enter number of repetitions completed"
                 keyboardType="number-pad"
                 returnKeyType="done"
                 value={editingReps ?? String(activeSet.reps)}
@@ -1012,7 +1050,7 @@ export function EffortlessLoggerStage({
           </View>
 
           {/* Physics-Gliding Effort Track (`0..4` Reps left in tank) */}
-          <View style={{ marginTop: spacing.md, gap: spacing.xs }}>
+          <View style={{ marginTop: spacing.sm, gap: spacing.xs }}>
             <View style={styles.rirHead}>
               <Text
                 style={{
@@ -1092,15 +1130,15 @@ export function EffortlessLoggerStage({
         </Animated.View>
       </ScrollView>
 
-      {/* LANE 3: Grounded 1-Tap Matte Log Action + Single Crisp Haptic + Anti-Accidental Undo */}
+      {/* LANE 3: Grounded 1-Tap Matte Log Action + 600ms Anti-Double-Tap + 5s Toast Undo */}
       <View
         style={[
           styles.lane3,
           {
-            backgroundColor: palette.blurScrim,
+            backgroundColor: palette.surface,
             borderTopColor: palette.hairline,
             paddingHorizontal: spacing.xl,
-            paddingBottom: spacing.md,
+            paddingBottom: Math.max(insets.bottom, spacing.md),
             paddingTop: spacing.sm,
           },
         ]}
@@ -1114,9 +1152,15 @@ export function EffortlessLoggerStage({
             label={primaryCtaLabel}
             secondaryMeta={primaryCtaMeta}
             variant="primary"
+            disabled={!hasValidWeight}
+            accessibilityHint={hasValidWeight ? 'Logs the active set' : `Enter weight in ${unit} first`}
             silentHaptic
             style={styles.logPrimaryBtn}
             onPress={() => {
+              const now = Date.now();
+              if (now - lastLogPressAtRef.current < 600) {
+                return;
+              }
               const overrides: { weightKg?: number | null; reps?: number } = {};
               const pendingWeight = editingWeightRef.current;
               const pendingReps = editingRepsRef.current;
@@ -1132,10 +1176,22 @@ export function EffortlessLoggerStage({
                   overrides.reps = committedReps;
                 }
               }
+              const effectiveWeightKg =
+                'weightKg' in overrides ? overrides.weightKg : activeSet.weightKg;
+              if (!isBodyweightLift && (effectiveWeightKg === null || effectiveWeightKg === undefined)) {
+                haptics.warning();
+                showToast({
+                  message: `Enter a load in ${unit} before logging`,
+                  tone: 'neutral',
+                });
+                return;
+              }
+              lastLogPressAtRef.current = now;
               if (overrides.reps === undefined && activeSet.reps <= 0) {
                 overrides.reps = 1;
                 onChangeReps(activeExerciseIndex, activeSetIndex, 1);
               }
+              const loggedSetNum = activeSetIndex + 1;
               const isFreshCompletion = !activeSet.isCompleted;
               const remainingOtherSets = activeExercise.sets.filter(
                 (s, idx) => !s.isCompleted && idx !== activeSetIndex
@@ -1154,18 +1210,18 @@ export function EffortlessLoggerStage({
               onLogActiveSet(
                 'weightKg' in overrides || 'reps' in overrides ? overrides : undefined
               );
+              showToast({
+                message: `Set ${loggedSetNum} logged`,
+                actionLabel: 'Undo',
+                tone: 'success',
+                durationMs: 5000,
+                onAction: () => {
+                  lastLogPressAtRef.current = 0;
+                  onUndoLastLogRef.current();
+                },
+              });
             }}
           />
-          {canUndoLastLog ? (
-            <TactileButton
-              testID="undo-log-btn"
-              label="Undo"
-              variant="secondary"
-              accessibilityLabel="Undo last logged set"
-              style={styles.undoBtn}
-              onPress={onUndoLastLog}
-            />
-          ) : null}
         </Animated.View>
       </View>
     </View>
@@ -1271,10 +1327,6 @@ const styles = StyleSheet.create({
   },
   logPrimaryBtn: {
     flex: 1,
-  },
-  undoBtn: {
-    minWidth: 76,
-    paddingHorizontal: 14,
   },
   tabnum: {
     fontVariant: ['tabular-nums'],

@@ -74,3 +74,85 @@ export function getEditorialSurfaceEffect(): EditorialRuntimeEffect | null {
   }
   return cachedEffect;
 }
+
+/**
+ * Volumetric Cylindrical Relief & 1px Rim Shader for Carved Anatomy (`Q1`, `L13`):
+ * Drives real-time Blinn-Phong key sweep + Fresnel rim light coupled at 120Hz to
+ * continuous 3D turntable yaw and selected muscle height band.
+ */
+export const VOLUMETRIC_ANATOMY_SKSL = `
+uniform shader image;
+uniform float2 u_resolution;
+uniform float u_yawRad;
+uniform float u_isDark;
+uniform float u_highlightY;
+uniform float u_highlightMix;
+
+half4 main(float2 fragCoord) {
+  half4 tex = image.eval(fragCoord);
+  float alpha = float(tex.a);
+  if (alpha < 0.01) {
+    return half4(0.0h);
+  }
+
+  float2 safeRes = max(u_resolution, float2(1.0, 1.0));
+  float2 uv = fragCoord / safeRes;
+  float3 base = float3(tex.rgb) / max(0.001, alpha);
+
+  // Lift dark obsidian shadow planes slightly so unworked muscle geometry separates cleanly from ground
+  float luma = dot(base, float3(0.299, 0.587, 0.114));
+  float darkLift = u_isDark * (1.0 - smoothstep(0.08, 0.36, luma)) * 0.07;
+  base = clamp(base + float3(darkLift), 0.0, 1.0);
+
+  // Cylindrical anatomical surface normal + Fresnel rim silhouette
+  float nx = clamp((uv.x - 0.5) * 2.1, -0.95, 0.95);
+  float nz = sqrt(max(0.04, 1.0 - nx * nx));
+  float ny = (uv.y - 0.34) * 0.32;
+  float3 normal = normalize(float3(nx, ny, nz));
+
+  float lx = sin(u_yawRad + 0.52) * 0.72;
+  float ly = -0.44;
+  float lz = cos(u_yawRad + 0.52) * 0.65 + 0.35;
+  float3 lightDir = normalize(float3(lx, ly, lz));
+  float3 viewDir = float3(0.0, 0.0, 1.0);
+  float3 halfVec = normalize(lightDir + viewDir);
+
+  float ndotl = max(0.0, dot(normal, lightDir));
+  float keyGain = mix(0.86, 1.18, ndotl);
+  float spec = pow(max(0.0, dot(normal, halfVec)), 28.0) * (u_isDark * 0.16 + 0.08);
+  float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 3.1);
+  float rimAmt = fresnel * (u_isDark * 0.24 + 0.12);
+
+  float bandDist = abs(uv.y - u_highlightY);
+  float band = exp(-bandDist * bandDist * 28.0) * u_highlightMix;
+  float focusGlow = band * (u_isDark * 0.11 + 0.05);
+
+  float3 rimCol = u_isDark > 0.5 ? float3(0.94, 0.95, 0.98) : float3(1.0, 0.99, 0.97);
+  float3 lit = clamp(base * keyGain + rimCol * (spec + rimAmt + focusGlow), 0.0, 1.0);
+  return half4(half3(lit) * half(alpha), half(alpha));
+}
+`;
+
+let cachedVolumetricEffect: EditorialRuntimeEffect | null | undefined;
+
+export function getVolumetricAnatomyEffect(): EditorialRuntimeEffect | null {
+  if (cachedVolumetricEffect !== undefined) return cachedVolumetricEffect;
+  if (!isSkiaGpuAvailable()) {
+    cachedVolumetricEffect = null;
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const skiaMod = require('react-native-skia') as {
+      Skia?: {
+        RuntimeEffect?: {
+          Make?: (source: string) => EditorialRuntimeEffect | null;
+        };
+      };
+    };
+    cachedVolumetricEffect = skiaMod.Skia?.RuntimeEffect?.Make?.(VOLUMETRIC_ANATOMY_SKSL) ?? null;
+  } catch {
+    cachedVolumetricEffect = null;
+  }
+  return cachedVolumetricEffect;
+}

@@ -188,6 +188,13 @@ export const haptics = {
     );
   },
 
+  /** Subtle caution notification tick before destructive/unsaved prompts. */
+  warning(): void {
+    safeRun('notificationWarning', [0, 18, 36, 18], () =>
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
+    );
+  },
+
   /** Destructive confirm / warning feedback. */
   destructiveConfirm(): void {
     safeRun('notificationWarning', [0, 28, 40, 28], () =>

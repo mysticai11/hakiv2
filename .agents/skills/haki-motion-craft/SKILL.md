@@ -12,7 +12,7 @@ description: >-
 
 ## 1. Verified `react-native-skia@3.14.0` Capabilities & Boundaries
 
-- **Available & Preferred:** `<Canvas>`, `<Fill>`, `<Shader>` (`Skia.RuntimeEffect.Make`), `<Atlas>` + `useImageAsTexture` (`FilterMode.Nearest`, `MipmapMode.None`), `<Path start={0} end={t} />`, `interpolatePaths`, and Reanimated `useDerivedValue` uniform records.
+- **Available & Preferred:** `<Canvas>`, `<Fill>`, `<Shader>` (`Skia.RuntimeEffect.Make`), `<Atlas>` + `useImageAsTexture` (`FilterMode.Nearest`, `MipmapMode.None`), `<Path start={0} end={t} />`, `interpolatePaths` (always guarded with `prevPath.isInterpolatable(nextPath)`), and Reanimated `useDerivedValue` uniform records. After any pre-import `RNSkiaModule.install()` probe in `src/graphics/skiaGuard.ts`, ensure `ensureSkiaWorkletBridge()` registers `ReactNativeSkia` custom serializable and `__skiaScheduleOnUI`.
 - **Does NOT Exist:** `makeImageFromView` is NOT in `react-native-skia@3.14.0`. Never reference it. For screen-level theme transitions (`ThemeWipeOverlay`), animate GPU-only `transform: [{ scale }]` + `opacity` (or a Skia SkSL iris shader) — never per-frame `width`/`height` layout properties.
 - **Module-Level Guard:** Cache `require('react-native-skia')` once at module load behind `isSkiaGpuAvailable()` and always expose a clean fallback path for Jest (`!isSkiaGpuAvailable()`), Web, and `useReducedMotion()`.
 - **Single Shared Tab Canvas:** Wrap the main tab shell inside ONE `EditorialSurface` + ambient context (`spotXShared`, `spotYShared`, `triggerRipple()`) rather than spawning multiple simultaneous full-screen Vulkan canvases across tabs.
@@ -33,7 +33,7 @@ description: >-
 
 ## 4. Cross-Platform Modals (`EditorialSheet.{tsx,web.tsx}`)
 
-- `@lodev09/react-native-true-sheet@4.2.0`'s Web entry requires `@radix-ui/react-dialog` (not installed). Wrap EVERY modal sheet in `src/kit/EditorialSheet` (`TrueSheet` + `sheetRegistry` on Native, 3-plane styled `Modal` on Web) so `npm.cmd run build` passes cleanly everywhere.
+- `@lodev09/react-native-true-sheet@4.2.0`'s Web entry requires `@radix-ui/react-dialog` (not installed). Wrap EVERY modal sheet in `src/kit/EditorialSheet` (`TrueSheet` + `sheetRegistry` on Native, 3-plane styled `Modal` on Web) so `npm.cmd run build` passes cleanly everywhere. Track `isPresentedRef` so `TrueSheet.dismiss()` never fires before `present()` mounts the native view, and wrap `.present()` / `.dismiss()` promises with `.catch(() => {})`.
 
 ## 5. 3-Tier `<Atlas>` Sakuga & `16×16` Pixel-Foil Archival Stamps
 
@@ -53,6 +53,7 @@ Every pushed studio screen (`SplitSimulator`, `MesocyclePlanner`, `WorkoutDetail
 - **Staggered Entrance:** Major vertical cards/sections enter with `FadeInDown` calibrated to `MOTION.durationMs.enter` (disabled under `useReducedMotion()`).
 - **Structural Reflow:** Dynamic lists (split lifts, workout sets, weigh-ins, tape logs, blocks) apply `LinearTransition.springify().damping(22).stiffness(280)` (`zeta >= 0.90`) so additions/reorders/removals glide smoothly.
 - **Plan Calibration Approval (`~1.8 s`):** Three sequential telemetry checkpoints (`Analyzing weekly volume balance` -> `Checking recovery spacing` -> `Locking progression targets`) drive a spring ring + Tier-3 `<Atlas>` Sakuga lock + `haptics.confirm()` (instant under `useReducedMotion()`).
+- **Volumetric 3D Anatomy, Ghost-Touch Gate & Shared Feedback:** Drive `SculptedAnatomyStage` with cylindrical Skia `RuntimeEffect` lighting + `1 px` rim highlight and lifted Dark Carbon muscle contrast (`L13`), strict `>= 8 dp` pan / `< 6 dp` tap release hysteresis + `>= 220 ms` drag cooldown (`T14`), `react-native-sortables` drag handles in ordered workout editors (`T6`), and one root `ToastSnackbar` (`5 s` Undo window, `C13`).
 
 ## 8. ESLint Token & Verification Discipline
 

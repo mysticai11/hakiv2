@@ -1,10 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { programStudio } from '../../src/domain';
 import { formatDateShort } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
-import { EditorialSurface, EditorialToggleRow, SlidingTrackSelector, TactileButton } from '../../src/kit';
+import {
+  EditorialSurface,
+  EditorialToggleRow,
+  ScreenHeader,
+  SlidingTrackSelector,
+  TactileButton,
+  useBottomOverlayHeight,
+} from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
@@ -20,8 +26,8 @@ export interface MesocyclePlannerScreenProps {
  * - Save/delete persisted mesocycles cleanly via `useV3EnginesStore`.
  */
 export function MesocyclePlannerScreen({ onBack }: MesocyclePlannerScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const bottomOverlayPadding = useBottomOverlayHeight();
   const profile = useActiveSessionStore((s) => s.profile);
   const mesocycles = useV3EnginesStore((s) => s.mesocycles);
   const saveMesocycle = useV3EnginesStore((s) => s.saveMesocycle);
@@ -62,41 +68,20 @@ export function MesocyclePlannerScreen({ onBack }: MesocyclePlannerScreenProps):
     <EditorialSurface>
       <ScrollView
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.sm),
           paddingHorizontal: spacing.xl,
-          paddingBottom: Math.max(insets.bottom, spacing.xxl * 2),
+          paddingBottom: bottomOverlayPadding,
           gap: spacing.md,
         }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.topRow}>
-          <Pressable
-            testID="meso-back-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Back to Programs"
-            onPress={() => {
-              haptics.lightTick();
-              onBack();
-            }}
-            style={[styles.backBtn, { minHeight: targets.min }]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-              ‹ Programs
-            </Text>
-          </Pressable>
-        </View>
+        <ScreenHeader
+          title="Training Blocks"
+          backLabel="Programs"
+          backTestID="meso-back-btn"
+          onBack={onBack}
+        />
 
         <View>
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.displayMedium,
-              fontSize: typeScale.heroTitle.fontSize,
-              lineHeight: typeScale.heroTitle.lineHeight,
-            }}
-          >
-            Training Blocks
-          </Text>
           <Text
             style={{
               color: palette.inkSecondary,

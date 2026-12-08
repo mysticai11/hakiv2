@@ -1,6 +1,5 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { passport } from '../../src/domain';
 import {
   formatDateShort,
@@ -8,7 +7,7 @@ import {
   formatLoadWithUnit,
   formatTonnage,
 } from '../../src/domain/formatters';
-import { ArchivalPixelSeal, EditorialSurface } from '../../src/kit';
+import { ArchivalPixelSeal, EditorialSurface, ScreenHeader, useBottomOverlayHeight } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -25,11 +24,12 @@ export interface IronPassportScreenProps {
  * lifetime workouts/sets/tonnage, Club SBD total, Plate & Bodyweight milestones, and Chapters.
  */
 export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
   const chapters = useV3EnginesStore((s) => s.chapters);
+  const [selectedStampId, setSelectedStampId] = useState<string | null>(null);
 
   const model = useMemo(
     () =>
@@ -46,48 +46,20 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
     <EditorialSurface>
       <ScrollView
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.sm),
           paddingHorizontal: spacing.xl,
-          paddingBottom: Math.max(insets.bottom, spacing.xxl * 2),
+          paddingBottom: bottomOverlayPadding,
           gap: spacing.md,
         }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.topRow}>
-          <Pressable
-            testID="passport-back-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Back to History"
-            onPress={() => {
-              haptics.lightTick();
-              onBack();
-            }}
-            style={[styles.backBtn, { minHeight: targets.min }]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-              ‹ History
-            </Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.heroRow}>
-          <View style={{ flex: 1 }}>
-            <Text
-              style={{
-                color: palette.inkPrimary,
-                fontFamily: fonts.displayMedium,
-                fontSize: typeScale.heroTitle.fontSize,
-                lineHeight: typeScale.heroTitle.lineHeight,
-              }}
-            >
-              Strength Record
-            </Text>
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize, marginTop: 2 }}>
-              {`${model.achievedStamps.length} of ${model.stamps.length} archival stamps earned`}
-            </Text>
-          </View>
-          <ArchivalPixelSeal seal="club" size={48} label="RECORD" />
-        </View>
+        <ScreenHeader
+          title="Strength Record"
+          subtitle={`${model.achievedStamps.length} of ${model.stamps.length} archival stamps earned   Unlocked automatically by lifting milestones.`}
+          backLabel="History"
+          backTestID="passport-back-btn"
+          onBack={onBack}
+          rightActions={<ArchivalPixelSeal seal="club" size={48} label="RECORD" />}
+        />
 
         {/* Lifetime Totals */}
         <View
@@ -145,15 +117,22 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
         <View style={{ gap: spacing.xs }}>
           {model.stamps.map((stamp) => {
             const achieved = Boolean(stamp.achievedDateKey);
+            const expanded = selectedStampId === stamp.id;
             return (
-              <View
+              <Pressable
                 key={stamp.id}
                 testID={`stamp-${stamp.id}`}
+                accessibilityRole="button"
+                accessibilityLabel={`${stamp.label}, ${achieved ? 'earned' : 'locked'}. Tap for criteria.`}
+                onPress={() => {
+                  haptics.lightTick();
+                  setSelectedStampId((curr) => (curr === stamp.id ? null : stamp.id));
+                }}
                 style={[
                   styles.stampRow,
                   {
                     backgroundColor: achieved ? palette.surface : palette.well,
-                    borderColor: achieved ? palette.accentBorder : palette.wellBorder,
+                    borderColor: expanded ? palette.accent : achieved ? palette.accentBorder : palette.wellBorder,
                     borderRadius: radii.md,
                     padding: spacing.md,
                     gap: spacing.sm,
@@ -164,7 +143,7 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
                   seal={stamp.kind === 'club' ? 'club' : stamp.kind === 'bw_multiple' ? 'pr' : 'plate'}
                   size={32}
                 />
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, gap: 2 }}>
                   <Text style={{ color: achieved ? palette.inkPrimary : palette.inkSecondary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.rowTitle.fontSize }}>
                     {stamp.label}
                   </Text>
@@ -173,8 +152,19 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
                       ? `Earned ${formatDateShort(stamp.achievedDateKey)}`
                       : `Best so far: ${formatLoadWithUnit(stamp.bestKg, unit)} (${Math.round(stamp.progress * 100)}%)`}
                   </Text>
+                  {expanded ? (
+                    <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize, marginTop: 2 }}>
+                      {achieved
+                        ? stamp.thresholdKg
+                          ? `Milestone completed at ${formatLoadWithUnit(stamp.thresholdKg, unit)}.`
+                          : 'Milestone completed.'
+                        : stamp.thresholdKg
+                          ? `Reach ${formatLoadWithUnit(stamp.thresholdKg, unit)} on a qualifying working set to earn this stamp.`
+                          : 'Log qualifying working sets to earn this stamp.'}
+                    </Text>
+                  ) : null}
                 </View>
-              </View>
+              </Pressable>
             );
           })}
         </View>
@@ -202,7 +192,7 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
                   {ch.name}
                 </Text>
                 <Text style={{ color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMeta.fontSize }}>
-                  {`${ch.workoutCount} sessions  /  ${ch.totalSets} working sets  /  ${formatDateShort(ch.startDateKey)} – ${formatDateShort(ch.endDateKey)}`}
+                  {`${ch.workoutCount} sessions   ${ch.totalSets} working sets   ${formatDateShort(ch.startDateKey)} – ${formatDateShort(ch.endDateKey)}`}
                 </Text>
               </View>
             ))}
@@ -214,19 +204,6 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
 }
 
 const styles = StyleSheet.create({
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  backBtn: {
-    justifyContent: 'center',
-  },
-  heroRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
   card: {
     borderWidth: 1,
   },

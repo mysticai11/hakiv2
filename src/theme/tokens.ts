@@ -57,6 +57,7 @@ export interface EditorialPalette {
   readonly sage: string;
   readonly sageSoft: string;
   readonly danger: string;
+  readonly dangerSoft: string;
   readonly tabBarBg: string;
   readonly scrim: string;
   readonly blurScrim: string;
@@ -94,6 +95,7 @@ export const DARK_PALETTE: EditorialPalette = {
   sage: '#79B490',
   sageSoft: 'rgba(121, 180, 144, 0.16)',
   danger: '#DC6E76',
+  dangerSoft: 'rgba(220, 110, 118, 0.14)',
   tabBarBg: 'rgba(11, 11, 11, 0.95)',
   scrim: 'rgba(6, 6, 6, 0.76)',
   blurScrim: 'rgba(20, 20, 20, 0.90)',
@@ -137,6 +139,7 @@ export const LIGHT_PALETTE: EditorialPalette = {
   sage: '#265A3C',
   sageSoft: 'rgba(38, 90, 60, 0.12)',
   danger: '#8C2D2D',
+  dangerSoft: 'rgba(140, 45, 45, 0.11)',
   tabBarBg: 'rgba(235, 229, 215, 0.96)',
   scrim: 'rgba(18, 19, 22, 0.44)',
   blurScrim: 'rgba(252, 251, 247, 0.92)',

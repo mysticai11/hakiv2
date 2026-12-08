@@ -6,6 +6,7 @@ import { EXERCISE_CATALOG, getExerciseById, searchExercises } from '../../src/do
 import { formatElapsedClock, formatMuscleLabel, unitToKg } from '../../src/domain/formatters';
 import { evaluateExerciseProgression } from '../../src/domain/progression';
 import { computeRestTimerSnapshot, computeSessionElapsedSeconds } from '../../src/domain/timers';
+import { getPreviousExerciseSets } from '../../src/domain/workout';
 import { findNextAutoAdvanceTarget } from '../../src/domain/workout/loggerTransitions';
 import {
   AmbientSurfaceProvider,
@@ -18,7 +19,6 @@ import { playRestCompleteCue } from '../../src/native/audio';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
-import { useReadinessStore } from '../../src/state/readinessStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
 import { useTheme } from '../../src/theme';
 import { FinishWorkoutChainSheet } from './FinishWorkoutChainSheet';
@@ -76,8 +76,6 @@ export function ActiveWorkoutScreen({
   const lastLoggedSetCursor = useActiveSessionStore((s) => s.lastLoggedSetCursor);
 
   const strategyAssignments = useV3EnginesStore((s) => s.strategyAssignments);
-  const readinessMode = useReadinessStore((s) => s.mode);
-  const readinessTargetRir = useReadinessStore((s) => s.targetRir);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [liftMenuVisible, setLiftMenuVisible] = useState(false);
@@ -120,28 +118,109 @@ export function ActiveWorkoutScreen({
     [unit, weightIncrementLb, weightIncrementKg]
   );
 
+  const exerciseGuidanceById = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        readonly lastWeightKg: number | null;
+        readonly lastReps: number;
+        readonly targetWeightKg: number | null;
+        readonly targetReps: number;
+        readonly hint: string | null;
+      }
+    >();
+    if (!activeSession) return map;
+    const custom = profile?.customExercises ?? [];
+    const workouts = profile?.workouts ?? [];
+
+    for (const ex of activeSession.exercises) {
+      const prevSets = getPreviousExerciseSets(workouts, ex.exerciseId, custom);
+      const repRangeParts = (ex.targetReps ?? '8-12')
+        .split('-')
+        .map((p) => Number.parseInt(p.trim(), 10));
+      const repMin = Number.isFinite(repRangeParts[0]) ? repRangeParts[0]! : 8;
+      const repMax = Number.isFinite(repRangeParts[1]) ? repRangeParts[1]! : repMin + 4;
+      const prevFirst = prevSets[0] ?? null;
+
+      let targetWeightKg = ex.sets[0]?.plannedWeightKg ?? prevFirst?.weightKg ?? null;
+      let targetReps = ex.sets[0]?.plannedReps ?? prevFirst?.reps ?? repMin;
+      let hint: string | null = null;
+
+      if (trainingInsightsEnabled && profile) {
+        const basePrescription = evaluateExerciseProgression({
+          exercise: ex,
+          workouts,
+          customExercises: custom,
+          availablePlatesKg,
+          unit,
+          targetRir: 2,
+        });
+        const strategy = strategies.resolveStrategyForExercise(
+          strategyAssignments,
+          ex.exerciseId
+        );
+        const ctx = strategies.buildStrategyContext({
+          workouts,
+          exerciseId: ex.exerciseId,
+          repMin,
+          repMax,
+          targetSets: ex.targetSets ?? Math.max(1, ex.sets.length),
+          unit,
+          customExercises: custom,
+          availablePlatesKg,
+          explicitIncrementKg: ex.incrementKg ?? null,
+        });
+        const evalResult = strategy.evaluate(ctx);
+        const adjusted = readiness.applyReadinessToStrategyPrescription({
+          basePrescription,
+          strategyPrescription: evalResult,
+          band: 'STEADY',
+          stepKg: ctx.stepKg,
+          unit,
+          isBodyweight: ctx.isBodyweight,
+        });
+        targetWeightKg = adjusted.targetKg ?? targetWeightKg;
+        targetReps = adjusted.targetReps ?? targetReps;
+        hint = adjusted.summaryText;
+      }
+
+      map.set(ex.id, {
+        lastWeightKg: prevFirst?.weightKg ?? ex.sets[0]?.plannedWeightKg ?? null,
+        lastReps: prevFirst?.reps ?? ex.sets[0]?.plannedReps ?? repMin,
+        targetWeightKg,
+        targetReps,
+        hint,
+      });
+    }
+    return map;
+  }, [activeSession, availablePlatesKg, profile, strategyAssignments, trainingInsightsEnabled, unit]);
+
   const draftExercises: readonly LoggerExerciseDraft[] = useMemo(() => {
     if (!activeSession) return [];
-    return activeSession.exercises.map((ex) => ({
-      id: ex.id,
-      exerciseId: ex.exerciseId,
-      name: ex.name,
-      muscleGroup: ex.primaryMuscle ?? 'chest',
-      lastWeightKg: ex.sets[0]?.plannedWeightKg ?? ex.sets[0]?.weightKg ?? null,
-      lastReps: ex.sets[0]?.plannedReps ?? ex.sets[0]?.reps ?? 8,
-      targetWeightKg: ex.sets[0]?.plannedWeightKg ?? ex.sets[0]?.weightKg ?? null,
-      targetReps: ex.sets[0]?.plannedReps ?? ex.sets[0]?.reps ?? 8,
-      defaultRestSec: ex.restSeconds ?? 90,
-      sets: ex.sets.map((s) => ({
-        id: s.id,
-        weightKg: s.weightKg ?? s.plannedWeightKg ?? null,
-        reps: s.reps,
-        rir: s.rir ?? 2,
-        setType: s.setType,
-        isCompleted: s.isCompleted,
-      })),
-    }));
-  }, [activeSession]);
+    return activeSession.exercises.map((ex) => {
+      const guidance = exerciseGuidanceById.get(ex.id);
+      return {
+        id: ex.id,
+        exerciseId: ex.exerciseId,
+        name: ex.name,
+        muscleGroup: ex.primaryMuscle ?? 'chest',
+        bodyweight: Boolean(ex.bodyweight),
+        lastWeightKg: guidance?.lastWeightKg ?? ex.sets[0]?.plannedWeightKg ?? null,
+        lastReps: guidance?.lastReps ?? ex.sets[0]?.plannedReps ?? 8,
+        targetWeightKg: guidance?.targetWeightKg ?? ex.sets[0]?.plannedWeightKg ?? null,
+        targetReps: guidance?.targetReps ?? ex.sets[0]?.plannedReps ?? 8,
+        defaultRestSec: ex.restSeconds ?? 90,
+        sets: ex.sets.map((s) => ({
+          id: s.id,
+          weightKg: s.weightKg ?? s.plannedWeightKg ?? null,
+          reps: s.reps,
+          rir: s.rir ?? 2,
+          setType: s.setType,
+          isCompleted: s.isCompleted,
+        })),
+      };
+    });
+  }, [activeSession, exerciseGuidanceById]);
 
   const clampedExIdx = Math.min(
     focusedExerciseIndex,
@@ -171,65 +250,14 @@ export function ActiveWorkoutScreen({
     };
     const showModePill =
       mode !== 'external' || cat?.bodyweight === true || cat?.bilateralDumbbell === true;
-
-    let hint: string | null = null;
-    if (trainingInsightsEnabled && profile) {
-      const basePrescription = evaluateExerciseProgression({
-        exercise: activeExRecord,
-        workouts: profile.workouts,
-        customExercises: custom,
-        availablePlatesKg,
-        unit,
-        targetRir: readinessTargetRir,
-      });
-      const strategy = strategies.resolveStrategyForExercise(
-        strategyAssignments,
-        activeExRecord.exerciseId
-      );
-      const repRangeParts = (activeExRecord.targetReps ?? '8-12')
-        .split('-')
-        .map((p) => Number.parseInt(p.trim(), 10));
-      const repMin = Number.isFinite(repRangeParts[0]) ? repRangeParts[0]! : 8;
-      const repMax = Number.isFinite(repRangeParts[1]) ? repRangeParts[1]! : repMin + 4;
-      const ctx = strategies.buildStrategyContext({
-        workouts: profile.workouts,
-        exerciseId: activeExRecord.exerciseId,
-        repMin,
-        repMax,
-        targetSets: activeExRecord.targetSets ?? Math.max(1, activeExRecord.sets.length),
-        unit,
-        customExercises: custom,
-        availablePlatesKg,
-        explicitIncrementKg: activeExRecord.incrementKg ?? null,
-      });
-      const evalResult = strategy.evaluate(ctx);
-      const adjusted = readiness.applyReadinessToStrategyPrescription({
-        basePrescription,
-        strategyPrescription: evalResult,
-        band: readiness.readinessModeToBand(readinessMode),
-        stepKg: ctx.stepKg,
-        unit,
-        isBodyweight: ctx.isBodyweight,
-      });
-      hint = adjusted.summaryText;
-    }
+    const hint = exerciseGuidanceById.get(activeExRecord.id)?.hint ?? null;
 
     return {
       prescriptionHint: hint,
       loadModeLabel: showModePill ? (modeLabels[mode] ?? null) : null,
       currentLoadMode: mode,
     };
-  }, [
-    activeExRecord,
-    activeSetRecord,
-    availablePlatesKg,
-    profile,
-    readinessMode,
-    readinessTargetRir,
-    strategyAssignments,
-    trainingInsightsEnabled,
-    unit,
-  ]);
+  }, [activeExRecord, activeSetRecord, exerciseGuidanceById, profile]);
 
   const handleCycleLoadMode = () => {
     if (!activeExRecord || !activeSetRecord) return;
@@ -301,7 +329,7 @@ export function ActiveWorkoutScreen({
         <View
           style={[
             styles.flex,
-            { paddingTop: Math.max(insets.top, spacing.sm), paddingBottom: Math.max(insets.bottom, spacing.xs) },
+            { paddingTop: Math.max(insets.top, spacing.sm) },
           ]}
         >
           {/* Top Modal Header: >= 48dp Minimize + Elapsed Clock + >= 48dp Finish */}
@@ -447,9 +475,10 @@ export function ActiveWorkoutScreen({
                 });
               }}
               onUndoLastLog={() => {
-                if (lastDeletedSet) {
+                const state = useActiveSessionStore.getState();
+                if (state.lastDeletedSet) {
                   void undoDeleteSet();
-                } else if (lastLoggedSetCursor) {
+                } else if (state.lastLoggedSetCursor) {
                   void unlogLastCompletedSet();
                 }
               }}

@@ -6,7 +6,7 @@ import * as Sharing from 'expo-sharing';
 import { csvTransfer } from '../../src/domain';
 import { createCounterIdFactory } from '../../src/domain/core/types';
 import { formatDateShort } from '../../src/domain/formatters';
-import { EditorialSheet, TactileButton } from '../../src/kit';
+import { EditorialSheet, TactileButton, showGlobalToast } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -16,6 +16,7 @@ import { useTheme } from '../../src/theme';
 export interface CsvTransferSheetProps {
   readonly visible: boolean;
   readonly onDismiss: () => void;
+  readonly onImported?: (count: number) => void;
 }
 
 /**
@@ -23,7 +24,7 @@ export interface CsvTransferSheetProps {
  * Always labeled `"Beta — review mappings before importing"` (`AGENTS.md` §6).
  * Supports Strong, Hevy, FitNotes & HAKI CSV formats with persistent exercise mapping confirmation.
  */
-export function CsvTransferSheet({ visible, onDismiss }: CsvTransferSheetProps): React.JSX.Element {
+export function CsvTransferSheet({ visible, onDismiss, onImported }: CsvTransferSheetProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
@@ -91,8 +92,11 @@ export function CsvTransferSheet({ visible, onDismiss }: CsvTransferSheetProps):
         newCustomExercises: built.newCustomExercises,
       });
       haptics.confirm();
-      setStatusMessage(`Imported ${built.workouts.length} CSV sessions cleanly.`);
+      const summary = `Imported ${built.workouts.length} CSV workout${built.workouts.length === 1 ? '' : 's'} cleanly.`;
+      setStatusMessage(summary);
       setCsvText('');
+      showGlobalToast({ message: summary, tone: 'success' });
+      onImported?.(built.workouts.length);
     } finally {
       setBusy(false);
     }
@@ -218,8 +222,17 @@ export function CsvTransferSheet({ visible, onDismiss }: CsvTransferSheetProps):
                 ]}
               >
                 <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMeta.fontSize }}>
-                  {`Format: ${previewResult.preview.format.toUpperCase()}  /  ${previewResult.preview.counts.newWorkouts} new  /  ${previewResult.preview.counts.duplicateWorkouts} duplicate`}
+                  {`Format: ${previewResult.preview.format.toUpperCase()}   ${previewResult.preview.counts.newWorkouts} new   ${previewResult.preview.counts.duplicateWorkouts} duplicate`}
                 </Text>
+                {previewResult.preview.issues.slice(0, 3).map((issue, wIdx) => (
+                  <Text
+                    key={`cw-${wIdx}`}
+                    testID={`csv-parse-warning-${wIdx}`}
+                    style={{ color: palette.danger, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}
+                  >
+                    {issue.message}
+                  </Text>
+                ))}
                 {previewResult.preview.dateRange ? (
                   <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
                     {`${formatDateShort(previewResult.preview.dateRange.from)} – ${formatDateShort(previewResult.preview.dateRange.to)}`}

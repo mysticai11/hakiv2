@@ -1,13 +1,14 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import Animated, { Easing, FadeInDown, useReducedMotion } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { programStudio } from '../../src/domain';
 import { EXERCISE_CATALOG } from '../../src/domain/exercises/catalog';
+import { plural } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
-import { TactileButton } from '../../src/kit';
+import { ScreenHeader, TactileButton, useBottomOverlayHeight } from '../../src/kit';
+import { subscribeTabScrollToTop } from '../../src/navigation/tabScrollEvents';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
@@ -32,7 +33,15 @@ export function ProgramsScreen({
 }: ProgramsScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
-  const insets = useSafeAreaInsets();
+  const bottomOverlayPadding = useBottomOverlayHeight({ hasTabBar: true });
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  useEffect(() => {
+    return subscribeTabScrollToTop('Programs', () => {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    });
+  }, []);
+
   const profile = useActiveSessionStore((s) => s.profile);
   const mesocycles = useV3EnginesStore((s) => s.mesocycles);
   const rollingCycle = useV3EnginesStore((s) => s.rollingCycle);
@@ -52,7 +61,9 @@ export function ProgramsScreen({
 
   const programName = profile?.program?.name ?? '5-Day Prime Hypertrophy';
   const scheduledWeekdays = profile?.program?.weekSchedule
-    ? Object.values(profile.program.weekSchedule).filter(Boolean).length
+    ? Object.values(profile.program.weekSchedule).filter(
+        (slot) => slot && !slot.rest && Boolean(slot.dayId)
+      ).length
     : 0;
   const daysPerWeek =
     scheduledWeekdays > 0 ? scheduledWeekdays : profile?.program?.days.length ?? 5;
@@ -68,35 +79,19 @@ export function ProgramsScreen({
   return (
     <>
       <ScrollView
+        ref={scrollRef}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.md),
           paddingHorizontal: spacing.xl,
-          paddingBottom: spacing.xxl * 2,
+          paddingBottom: bottomOverlayPadding,
           gap: spacing.lg,
         }}
       >
         <Animated.View entering={enterAnim(0)}>
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.displayMedium,
-              fontSize: typeScale.heroTitle.fontSize,
-              lineHeight: typeScale.heroTitle.lineHeight,
-            }}
-          >
-            Programs
-          </Text>
-          <Text
-            style={{
-              color: palette.inkSecondary,
-              fontFamily: fonts.sansRegular,
-              fontSize: typeScale.body.fontSize,
-              marginTop: spacing.xxs,
-            }}
-          >
-            Your weekly routine, muscle balance, and training blocks.
-          </Text>
+          <ScreenHeader
+            title="Programs"
+            subtitle="Your weekly routine, muscle balance, and training blocks."
+          />
         </Animated.View>
 
         {/* Active Plan Card */}
@@ -144,8 +139,8 @@ export function ProgramsScreen({
               }}
             >
               {activeBlockProgress?.week
-                ? `${activeBlockProgress.week.label}  /  ${activeBlockProgress.week.targetRir} target reps left in tank`
-                : `${daysPerWeek} planned workouts per cycle`}
+                ? `${activeBlockProgress.week.label}   ${activeBlockProgress.week.targetRir} target reps left in tank`
+                : `${plural(daysPerWeek, 'planned workout')} per cycle`}
             </Text>
           </View>
 

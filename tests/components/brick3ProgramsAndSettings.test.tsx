@@ -312,10 +312,11 @@ describe('Brick 3: Programs/Split Studio, Notes/CSV, Library, Dossier, Body/Tape
     expect(screen.getByText('Beta — review mappings before importing')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('csv-close-btn'));
 
-    // 2-step Reset
+    // Danger Zone RESET typed confirmation (`T4`)
     await act(async () => {
       await fireEvent.press(screen.getByTestId('settings-reset-data-btn'));
     });
+    await fireEvent.changeText(screen.getByTestId('settings-reset-confirm-input'), 'RESET');
     await act(async () => {
       await fireEvent.press(screen.getByTestId('settings-reset-data-btn'));
     });

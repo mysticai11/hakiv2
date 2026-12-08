@@ -1,17 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bodyTrend } from '../../src/domain';
 import {
   formatBodyweight,
   formatBodyweightDelta,
+  formatBodyweightNumber,
   formatDateShort,
   formatLoadNumber,
   kgToUnit,
   unitToKg,
 } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
-import { EditorialSurface, SlidingTrackSelector, TactileButton, WeightConeChart } from '../../src/kit';
+import {
+  EditorialSurface,
+  ScreenHeader,
+  SlidingTrackSelector,
+  TactileButton,
+  useBottomOverlayHeight,
+  WeightConeChart,
+} from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -29,8 +36,8 @@ export interface BodyTrendScreenProps {
  * - Includes body weight log management (Delete + Undo) AND Tape Measurements logger (Waist / Chest / Arms / Thighs).
  */
 export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
   const updateProfile = useActiveSessionStore((s) => s.updateProfile);
@@ -48,7 +55,7 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
 
   const [weighInOpen, setWeighInOpen] = useState(false);
   const [goalDraft, setGoalDraft] = useState(() =>
-    goalKg ? formatLoadNumber(goalKg, unit) : ''
+    goalKg ? formatBodyweightNumber(goalKg, unit) : ''
   );
 
   // Tape measurement unit & full 7-site draft inputs (stored canonically in cm)
@@ -178,54 +185,31 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
     <EditorialSurface>
       <ScrollView
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.sm),
           paddingHorizontal: spacing.xl,
-          paddingBottom: Math.max(insets.bottom, spacing.xxl * 2),
+          paddingBottom: bottomOverlayPadding,
           gap: spacing.md,
         }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.topRow}>
-          <Pressable
-            testID="body-trend-back-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Back to History"
-            onPress={() => {
-              haptics.lightTick();
-              onBack();
-            }}
-            style={[styles.backBtn, { minHeight: targets.min }]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-              ‹ History
-            </Text>
-          </Pressable>
-
-          <TactileButton
-            testID="body-trend-weigh-in-btn"
-            label="+ Log Weight"
-            variant="primary"
-            onPress={() => setWeighInOpen(true)}
-          />
-        </View>
-
-        <View>
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.displayMedium,
-              fontSize: typeScale.heroTitle.fontSize,
-              lineHeight: typeScale.heroTitle.lineHeight,
-            }}
-          >
-            Body &amp; Tape
-          </Text>
-          <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMeta.fontSize, marginTop: 2 }]}>
-            {trendResult.trendKg !== null
-              ? `Smoothed average: ${formatBodyweight(trendResult.trendKg, unit)}  /  ${formatBodyweightDelta(trendResult.weeklyRateKg, unit)}`
-              : trendResult.message}
-          </Text>
-        </View>
+        <ScreenHeader
+          title="Body & Tape"
+          subtitle={
+            trendResult.trendKg !== null
+              ? `Smoothed average ${formatBodyweight(trendResult.trendKg, unit)}   ${formatBodyweightDelta(trendResult.weeklyRateKg, unit)}`
+              : trendResult.message
+          }
+          backLabel="History"
+          backTestID="body-trend-back-btn"
+          onBack={onBack}
+          rightActions={
+            <TactileButton
+              testID="body-trend-weigh-in-btn"
+              label="+ Log Weight"
+              variant="primary"
+              onPress={() => setWeighInOpen(true)}
+            />
+          }
+        />
 
         <WeightConeChart
           headline="Smoothed weight trend"

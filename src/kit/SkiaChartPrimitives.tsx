@@ -309,7 +309,11 @@ export function LineCurveChart({
     return Gesture.Pan()
       .enabled(count >= 2)
       .activeOffsetX([-6, 6])
+      .failOffsetY([-12, 12])
       .onUpdate((e) => {
+        if (e.x < 16 || e.x > chartWidth - 16) {
+          return;
+        }
         const t = Math.max(0, Math.min(1, (e.x - padX) / innerW));
         const nearest = Math.round(t * (count - 1));
         if (nearest !== lastScrubShared.value) {
@@ -376,7 +380,10 @@ export function LineCurveChart({
       </View>
 
       <GestureDetector gesture={panGesture}>
-        <View onLayout={handleLayout} style={{ marginTop: spacing.xs, position: 'relative' }}>
+        <View
+          onLayout={handleLayout}
+          style={{ marginTop: spacing.xs, marginHorizontal: spacing.sm, position: 'relative' }}
+        >
           {geometry ? (
             <>
               <Svg width={chartWidth} height={plotHeight}>

@@ -9,6 +9,7 @@ import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useReadinessStore } from '../../src/state/readinessStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
+import { ToastProvider } from '../../src/kit';
 import { ThemeProvider } from '../../src/theme';
 
 function seedReadyProfile() {
@@ -157,19 +158,24 @@ describe('Brick 1: Today telemetry, Weigh-In, Quick Fresh, LiftMenu & FinishWork
     await render(
       <SafeAreaProvider>
         <ThemeProvider mode="dark">
-          <ActiveWorkoutScreen
-            onMinimize={onMinimize}
-            onWorkoutFinished={onWorkoutFinished}
-            onOpenLiftDossier={() => {}}
-            onShareDayPoster={() => {}}
-          />
+          <ToastProvider>
+            <ActiveWorkoutScreen
+              onMinimize={onMinimize}
+              onWorkoutFinished={onWorkoutFinished}
+              onOpenLiftDossier={() => {}}
+              onShareDayPoster={() => {}}
+            />
+          </ToastProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     );
 
-    // Log 1 working set & pause/resume clock
+    // Weighted bench with no prior load starts blank (`B6`) -> step weight before logging (`T1` Toast Undo)
+    expect(screen.getByTestId('log-active-set-btn').props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByTestId('weight-step-plus'));
     await fireEvent.press(screen.getByTestId('log-active-set-btn'));
-    expect(screen.getByTestId('undo-log-btn')).toBeTruthy();
+    expect(screen.queryByTestId('undo-log-btn')).toBeNull();
+    expect(screen.getByTestId('global-toast-action-btn')).toBeTruthy();
     await act(async () => {
       await fireEvent.press(screen.getByTestId('workout-pause-toggle-btn'));
     });

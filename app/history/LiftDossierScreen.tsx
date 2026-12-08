@@ -1,14 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { dossier } from '../../src/domain';
-import { formatDateShort, formatLoadWithUnit } from '../../src/domain/formatters';
+import { formatDateShort, formatLoadWithUnit, formatSessionCount } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
 import {
   EditorialSurface,
   LineCurveChart,
+  ScreenHeader,
   SlidingTrackSelector,
   TactileButton,
+  useBottomOverlayHeight,
 } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -28,8 +29,8 @@ export interface LiftDossierScreenProps {
  * - Persistent sticky lift note saved across future workouts.
  */
 export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
   const stickyNotes = useActiveSessionStore((s) => s.exerciseStickyNotes);
@@ -70,47 +71,23 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
     <EditorialSurface>
       <ScrollView
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.sm),
           paddingHorizontal: spacing.xl,
-          paddingBottom: Math.max(insets.bottom, spacing.xxl * 2),
+          paddingBottom: bottomOverlayPadding,
           gap: spacing.md,
         }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.topRow}>
-          <Pressable
-            testID="dossier-back-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Back to Exercises"
-            onPress={() => {
-              haptics.lightTick();
-              onBack();
-            }}
-            style={[styles.backBtn, { minHeight: targets.min }]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-              ‹ Back
-            </Text>
-          </Pressable>
-        </View>
-
-        <View>
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.displayMedium,
-              fontSize: typeScale.heroTitle.fontSize,
-              lineHeight: typeScale.heroTitle.lineHeight,
-            }}
-          >
-            {dossierModel.name}
-          </Text>
-          <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMeta.fontSize, marginTop: 2 }]}>
-            {dossierModel.currentE1rmKg !== null
-              ? `Est. 1-Rep Max: ${formatLoadWithUnit(dossierModel.currentE1rmKg, unit)}  /  ${dossierModel.sessionCount} sessions`
-              : `${dossierModel.sessionCount} recorded sessions`}
-          </Text>
-        </View>
+        <ScreenHeader
+          title={dossierModel.name}
+          subtitle={
+            dossierModel.currentE1rmKg !== null
+              ? `Est. 1-Rep Max ${formatLoadWithUnit(dossierModel.currentE1rmKg, unit)}   ${formatSessionCount(dossierModel.sessionCount)}`
+              : formatSessionCount(dossierModel.sessionCount)
+          }
+          backLabel="Back"
+          backTestID="dossier-back-btn"
+          onBack={onBack}
+        />
 
         <SlidingTrackSelector
           testID="dossier-range-track"

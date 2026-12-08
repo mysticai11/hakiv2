@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
   Easing,
@@ -6,10 +6,9 @@ import Animated, {
   LinearTransition,
   useReducedMotion,
 } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { programStudio, splitSimulator } from '../../src/domain';
 import { EXERCISE_CATALOG, getExerciseById, searchExercises } from '../../src/domain/exercises/catalog';
-import { formatMuscleLabel } from '../../src/domain/formatters';
+import { formatMuscleLabel, plural } from '../../src/domain/formatters';
 import {
   addLiftToProgramDay,
   addProgramDay,
@@ -29,11 +28,16 @@ import {
 } from '../../src/domain/program';
 import type { CanonicalMuscleId, ProgramDay, TrainingProgram } from '../../src/domain/types';
 import {
+  DragHandleIcon,
   EditorialSheet,
   EditorialSurface,
+  MoreDotsIcon,
+  ScreenHeader,
   SlidingTrackSelector,
   SplitRadarChart,
   TactileButton,
+  useBottomOverlayHeight,
+  useToast,
 } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -88,23 +92,33 @@ const REP_RANGES: readonly { readonly min: number; readonly max: number; readonl
 export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
-  const insets = useSafeAreaInsets();
+  const bottomOverlayPadding = useBottomOverlayHeight();
+  const { showToast } = useToast();
   const preset = usePreferencesStore((s) => s.volumeLandmarkPreset);
   const profile = useActiveSessionStore((s) => s.profile);
   const updateProgram = useActiveSessionStore((s) => s.updateProgram);
   const excludedMuscles = useV3EnginesStore((s) => s.excludedMuscles);
   const toggleExcludedMuscle = useV3EnginesStore((s) => s.toggleExcludedMuscle);
 
-  const addLiftScrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const addLiftScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const customExercises = useMemo(() => profile?.customExercises ?? [], [profile?.customExercises]);
   const [draftProgram, setDraftProgram] = useState<TrainingProgram>(() =>
     profile?.program ?? createProgramFromPreset('prime_hypertrophy_5d', getLocalDateKey(Date.now()), customExercises)
   );
+  const [savedSnapshotJson, setSavedSnapshotJson] = useState(() => JSON.stringify(draftProgram));
   const [selectedWeekdayKey, setSelectedWeekdayKey] = useState<string>('1');
+  const [openLiftMenuIdx, setOpenLiftMenuIdx] = useState<number | null>(null);
+  const [confirmDeleteDay, setConfirmDeleteDay] = useState(false);
+  const [confirmLeaveUnsaved, setConfirmLeaveUnsaved] = useState(false);
   const [addLiftSheetOpen, setAddLiftSheetOpen] = useState(false);
   const [liftSearch, setLiftSearch] = useState('');
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
   const [calibrationOpen, setCalibrationOpen] = useState(false);
+
+  const isDirty = useMemo(
+    () => JSON.stringify(draftProgram) !== savedSnapshotJson,
+    [draftProgram, savedSnapshotJson]
+  );
 
   const simulation = useMemo(() => {
     const draftSplit = splitSimulator.draftFromProgram(draftProgram, customExercises);
@@ -137,6 +151,8 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
 
   const commitDraftProgram = (nextProg: TrainingProgram) => {
     setSaveBanner(null);
+    setConfirmLeaveUnsaved(false);
+    setConfirmDeleteDay(false);
     setDraftProgram({
       ...nextProg,
       targets: deriveProgramTargets(nextProg, customExercises),
@@ -203,8 +219,24 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
 
   const handleDeleteDay = () => {
     if (!activeDay || draftProgram.days.length <= 1) return;
-    haptics.lightTick();
+    if (!confirmDeleteDay) {
+      haptics.warning();
+      setConfirmDeleteDay(true);
+      return;
+    }
+    const prevSnapshot = draftProgram;
+    const removedTitle = activeDay.title;
+    haptics.destructiveConfirm();
+    setConfirmDeleteDay(false);
     commitDraftProgram(deleteProgramDay(draftProgram, activeDay.id, customExercises));
+    showToast({
+      message: `Removed "${removedTitle}"`,
+      actionLabel: 'Undo',
+      tone: 'danger',
+      onAction: () => {
+        commitDraftProgram(prevSnapshot);
+      },
+    });
   };
 
   const handleRenameDay = (title: string) => {
@@ -230,12 +262,30 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
     if (!activeDay) return;
     haptics.lightTick();
     commitDraftProgram(reorderLiftInProgramDay(draftProgram, activeDay.id, liftIdx, direction));
+    const targetIdx = liftIdx + direction;
+    if (targetIdx >= 0 && targetIdx < activeDay.lifts.length) {
+      setOpenLiftMenuIdx(targetIdx);
+    }
   };
 
   const handleRemoveLift = (liftIdx: number) => {
     if (!activeDay) return;
+    const prevSnapshot = draftProgram;
+    const liftItem = activeDay.lifts[liftIdx];
+    const liftName = liftItem
+      ? getExerciseById(liftItem.exerciseId, customExercises)?.name ?? liftItem.exerciseId
+      : 'Exercise';
     haptics.lightTick();
+    setOpenLiftMenuIdx(null);
     commitDraftProgram(removeLiftFromProgramDay(draftProgram, activeDay.id, liftIdx, customExercises));
+    showToast({
+      message: `Removed ${liftName}`,
+      actionLabel: 'Undo',
+      tone: 'neutral',
+      onAction: () => {
+        commitDraftProgram(prevSnapshot);
+      },
+    });
   };
 
   const handleCycleReps = (liftIdx: number, curMin: number, curMax: number) => {
@@ -304,10 +354,22 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
   };
 
   const handleSaveProgram = async () => {
+    if (!isDirty) return;
     await updateProgram(draftProgram);
+    setSavedSnapshotJson(JSON.stringify(draftProgram));
     haptics.confirm();
     setSaveBanner('Weekly plan saved and calibrated.');
     setCalibrationOpen(true);
+  };
+
+  const handleRequestBack = () => {
+    if (isDirty && !confirmLeaveUnsaved) {
+      haptics.warning();
+      setConfirmLeaveUnsaved(true);
+      return;
+    }
+    haptics.lightTick();
+    onBack();
   };
 
   const catalogMatches = useMemo(() => {
@@ -329,62 +391,89 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
     <EditorialSurface>
       <ScrollView
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.sm),
           paddingHorizontal: spacing.xl,
-          paddingBottom: Math.max(insets.bottom, spacing.xxl * 2),
+          paddingBottom: bottomOverlayPadding,
           gap: spacing.md,
         }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
-        <View style={styles.topRow}>
-          <Pressable
-            testID="split-back-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Back to Programs"
-            onPress={() => {
-              haptics.lightTick();
-              onBack();
-            }}
-            style={[styles.backBtn, { minHeight: targets.min }]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-              ‹ Programs
-            </Text>
-          </Pressable>
+        <ScreenHeader
+          title="Split Balance"
+          subtitle={`${plural(simulation.trainingDays, 'training day')}   ${Math.round(simulation.totalWeeklySets)} planned weekly sets`}
+          backLabel="Programs"
+          backTestID="split-back-btn"
+          onBack={handleRequestBack}
+          rightActions={
+            <Pressable
+              testID="split-save-btn"
+              accessibilityRole="button"
+              accessibilityLabel="Save and calibrate weekly plan"
+              accessibilityState={{ disabled: !isDirty }}
+              disabled={!isDirty}
+              onPress={() => void handleSaveProgram()}
+              style={[
+                styles.savePill,
+                {
+                  minHeight: targets.min,
+                  backgroundColor: isDirty ? palette.ctaFill : palette.well,
+                  borderColor: isDirty ? 'transparent' : palette.wellBorder,
+                  borderWidth: isDirty ? 0 : 1,
+                  borderRadius: radii.pill,
+                  paddingHorizontal: spacing.md,
+                  opacity: isDirty ? 1 : 0.6,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: isDirty ? palette.ctaInk : palette.inkTertiary,
+                  fontFamily: fonts.sansSemiBold,
+                  fontSize: typeScale.meta.fontSize,
+                }}
+              >
+                {isDirty ? 'Save Plan' : 'Saved'}
+              </Text>
+            </Pressable>
+          }
+        />
 
-          <Pressable
-            testID="split-save-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Save and calibrate weekly plan"
-            onPress={() => void handleSaveProgram()}
+        {confirmLeaveUnsaved ? (
+          <View
+            testID="split-unsaved-banner"
             style={[
-              styles.savePill,
+              styles.card,
               {
-                minHeight: targets.min,
-                backgroundColor: palette.ctaFill,
-                borderRadius: radii.pill,
-                paddingHorizontal: spacing.md,
+                backgroundColor: palette.dangerSoft,
+                borderColor: palette.danger,
+                borderRadius: radii.md,
+                padding: spacing.md,
+                gap: spacing.sm,
               },
             ]}
           >
-            <Text style={{ color: palette.ctaInk, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
-              Save Plan
+            <Text style={{ color: palette.danger, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
+              You have unsaved changes to your plan.
             </Text>
-          </Pressable>
-        </View>
+            <View style={[styles.twoUp, { gap: spacing.sm }]}>
+              <TactileButton
+                testID="split-keep-editing-btn"
+                label="Keep Editing"
+                variant="secondary"
+                style={{ flex: 1 }}
+                onPress={() => setConfirmLeaveUnsaved(false)}
+              />
+              <TactileButton
+                testID="split-discard-leave-btn"
+                label="Discard & Leave"
+                variant="danger"
+                style={{ flex: 1 }}
+                onPress={onBack}
+              />
+            </View>
+          </View>
+        ) : null}
 
         <Animated.View entering={cardEnter(0)} style={{ gap: spacing.xs }}>
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.displayMedium,
-              fontSize: typeScale.heroTitle.fontSize,
-              lineHeight: typeScale.heroTitle.lineHeight,
-            }}
-          >
-            Split Balance
-          </Text>
           <TextInput
             testID="split-name-input"
             accessibilityLabel="Weekly plan name"
@@ -405,15 +494,6 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
               },
             ]}
           />
-          <Text
-            style={{
-              color: palette.inkSecondary,
-              fontFamily: fonts.sansRegular,
-              fontSize: typeScale.meta.fontSize,
-            }}
-          >
-            {`${simulation.trainingDays} training days  /  ${Math.round(simulation.totalWeeklySets)} planned weekly sets`}
-          </Text>
         </Animated.View>
 
         {/* Live Analysis Ribbon */}
@@ -670,7 +750,11 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
           >
             SPLIT PRESETS
           </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingEnd: spacing.lg }}
+          >
             <View style={[styles.presetRow, { gap: spacing.xs }]}>
               {PRESET_OPTIONS.map((opt) => {
                 const active = activePresetId === opt.id || draftProgram.name === opt.label;
@@ -817,8 +901,12 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
               </Pressable>
             </View>
 
-            {/* Day Management Row: Assign Existing Day / New Day / Duplicate / Delete */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {/* Day Management Row: Assign Existing Day / New Day */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingEnd: spacing.lg }}
+            >
               <View style={[styles.presetRow, { gap: spacing.xs }]}>
                 {draftProgram.days.map((d) => {
                   const assignedHere = activeDay?.id === d.id;
@@ -883,29 +971,15 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                     ]}
                   >
                     <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
-                      Duplicate Day
+                      Duplicate Workout
                     </Text>
                   </Pressable>
-                  {draftProgram.days.length > 1 ? (
-                    <Pressable
-                      testID="split-delete-day-btn"
-                      accessibilityRole="button"
-                      accessibilityLabel="Delete selected workout day"
-                      onPress={handleDeleteDay}
-                      style={[
-                        styles.dayToolBtn,
-                        { minHeight: targets.min, backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md },
-                      ]}
-                    >
-                      <Text style={{ color: palette.danger, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
-                        Remove Day
-                      </Text>
-                    </Pressable>
-                  ) : null}
                 </View>
 
                 {activeDay.lifts.map((lift, lIdx) => {
                   const cat = getExerciseById(lift.exerciseId, customExercises);
+                  const liftDisplayName = cat?.name ?? lift.exerciseId;
+                  const menuOpen = openLiftMenuIdx === lIdx;
                   return (
                     <Animated.View
                       key={`${lift.exerciseId}-${lIdx}`}
@@ -914,7 +988,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                         styles.liftEditCard,
                         {
                           backgroundColor: palette.well,
-                          borderColor: palette.wellBorder,
+                          borderColor: menuOpen ? palette.accentBorder : palette.wellBorder,
                           borderRadius: radii.md,
                           padding: spacing.sm,
                           gap: spacing.xs,
@@ -922,16 +996,28 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                       ]}
                     >
                       <View style={styles.liftTopRow}>
+                        <Pressable
+                          testID={`split-lift-drag-${lIdx}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Reorder ${liftDisplayName}`}
+                          onPress={() => {
+                            haptics.lightTick();
+                            setOpenLiftMenuIdx((curr) => (curr === lIdx ? null : lIdx));
+                          }}
+                          style={[styles.stepMini, { minWidth: 36, backgroundColor: 'transparent', borderColor: 'transparent' }]}
+                        >
+                          <DragHandleIcon size={16} color={palette.inkTertiary} />
+                        </Pressable>
                         <View style={{ flex: 1 }}>
                           <Text
-                            numberOfLines={1}
+                            numberOfLines={2}
                             style={{
                               color: palette.inkPrimary,
                               fontFamily: fonts.sansSemiBold,
                               fontSize: typeScale.meta.fontSize,
                             }}
                           >
-                            {cat?.name ?? lift.exerciseId}
+                            {liftDisplayName}
                           </Text>
                           <Text
                             style={[
@@ -943,37 +1029,83 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                               },
                             ]}
                           >
-                            {`${lift.sets} sets × ${lift.repMin}–${lift.repMax}  /  ${lift.restSec}s rest  /  ${lift.targetRir ?? 2} reps left`}
+                            {`${plural(lift.sets, 'set')} × ${lift.repMin}–${lift.repMax}   ${lift.restSec}s rest   ${lift.targetRir ?? 2} reps left`}
                           </Text>
                         </View>
                         <Pressable
-                          testID={`split-lift-up-${lIdx}`}
+                          testID={`split-lift-more-${lIdx}`}
                           accessibilityRole="button"
-                          accessibilityLabel={`Move ${cat?.name ?? lift.exerciseId} earlier`}
-                          onPress={() => handleMoveLift(lIdx, -1)}
+                          accessibilityLabel={`Options for ${liftDisplayName}`}
+                          onPress={() => {
+                            haptics.lightTick();
+                            setOpenLiftMenuIdx((curr) => (curr === lIdx ? null : lIdx));
+                          }}
                           style={[styles.stepMini, { backgroundColor: palette.surface, borderColor: palette.hairline }]}
                         >
-                          <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoBold }}>↑</Text>
-                        </Pressable>
-                        <Pressable
-                          testID={`split-lift-down-${lIdx}`}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Move ${cat?.name ?? lift.exerciseId} later`}
-                          onPress={() => handleMoveLift(lIdx, 1)}
-                          style={[styles.stepMini, { backgroundColor: palette.surface, borderColor: palette.hairline }]}
-                        >
-                          <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoBold }}>↓</Text>
-                        </Pressable>
-                        <Pressable
-                          testID={`split-lift-remove-${lIdx}`}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove ${cat?.name ?? lift.exerciseId}`}
-                          onPress={() => handleRemoveLift(lIdx)}
-                          style={[styles.stepMini, { backgroundColor: palette.surface, borderColor: palette.hairline }]}
-                        >
-                          <Text style={{ color: palette.danger, fontFamily: fonts.monoBold }}>×</Text>
+                          <MoreDotsIcon size={16} color={palette.inkPrimary} />
                         </Pressable>
                       </View>
+
+                      {menuOpen ? (
+                        <View
+                          testID={`split-lift-menu-${lIdx}`}
+                          style={[
+                            styles.liftControlsRow,
+                            {
+                              gap: spacing.xs,
+                              paddingTop: spacing.xxs,
+                              borderTopWidth: 1,
+                              borderTopColor: palette.hairline,
+                            },
+                          ]}
+                        >
+                          <Pressable
+                            testID={`split-lift-up-${lIdx}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Move ${liftDisplayName} earlier`}
+                            disabled={lIdx === 0}
+                            onPress={() => handleMoveLift(lIdx, -1)}
+                            style={[
+                              styles.stepWide,
+                              { backgroundColor: palette.surface, borderColor: palette.hairline, opacity: lIdx === 0 ? 0.4 : 1 },
+                            ]}
+                          >
+                            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                              ↑ Move up
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            testID={`split-lift-down-${lIdx}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Move ${liftDisplayName} later`}
+                            disabled={lIdx === activeDay.lifts.length - 1}
+                            onPress={() => handleMoveLift(lIdx, 1)}
+                            style={[
+                              styles.stepWide,
+                              {
+                                backgroundColor: palette.surface,
+                                borderColor: palette.hairline,
+                                opacity: lIdx === activeDay.lifts.length - 1 ? 0.4 : 1,
+                              },
+                            ]}
+                          >
+                            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                              ↓ Move down
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            testID={`split-lift-remove-${lIdx}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${liftDisplayName}`}
+                            onPress={() => handleRemoveLift(lIdx)}
+                            style={[styles.stepWide, { backgroundColor: palette.dangerSoft, borderColor: palette.danger }]}
+                          >
+                            <Text style={{ color: palette.danger, fontFamily: fonts.sansSemiBold, fontSize: typeScale.monoMicro.fontSize }}>
+                              Remove
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
 
                       <View style={[styles.liftControlsRow, { gap: spacing.xs }]}>
                         <Pressable
@@ -1027,10 +1159,28 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
 
                 <TactileButton
                   testID="split-add-lift-btn"
-                  label="+ Add Lift to Day"
+                  label="+ Add Exercise to Workout"
                   variant="secondary"
                   onPress={() => setAddLiftSheetOpen(true)}
                 />
+
+                {draftProgram.days.length > 1 ? (
+                  <View
+                    style={{
+                      borderTopWidth: 1,
+                      borderTopColor: palette.hairline,
+                      marginTop: spacing.md,
+                      paddingTop: spacing.md,
+                    }}
+                  >
+                    <TactileButton
+                      testID="split-delete-day-btn"
+                      label={confirmDeleteDay ? `Tap again to remove "${activeDay.title}"` : 'Remove Workout Day'}
+                      variant="danger"
+                      onPress={handleDeleteDay}
+                    />
+                  </View>
+                ) : null}
               </View>
             ) : null}
           </Animated.View>

@@ -33,22 +33,22 @@ const STARTER_PLANS = [
   {
     id: 'prime_hypertrophy_5',
     title: '5-Day Prime Hypertrophy (Recommended)',
-    subtitle: 'Chest & Back / Legs & Shoulders / Arms  /  Science baseline',
+    subtitle: 'Chest, Back, Legs, Shoulders, Arms — balanced growth',
   },
   {
     id: 'full_body_3',
     title: 'Full Body (3 Days)',
-    subtitle: 'Mix A & B workouts  /  Great starting pace',
+    subtitle: 'Mix A and B workouts — steady starting pace',
   },
   {
     id: 'upper_lower_4',
     title: 'Upper & Lower (4 Days)',
-    subtitle: 'Split upper and lower body  /  4 days a week',
+    subtitle: 'Alternate upper and lower body across 4 sessions',
   },
   {
     id: 'ppl_6',
     title: 'Push, Pull & Legs (6 Days)',
-    subtitle: 'Dedicated focus per workout  /  High frequency',
+    subtitle: 'Dedicated focus per session — high weekly frequency',
   },
 ] as const;
 
@@ -85,9 +85,12 @@ export function OnboardingScreen({
   const [importPickerOpen, setImportPickerOpen] = useState(false);
   const [notesImportOpen, setNotesImportOpen] = useState(false);
   const [csvImportOpen, setCsvImportOpen] = useState(false);
+  const [importedSummary, setImportedSummary] = useState<string | null>(null);
+  const [calibrationError, setCalibrationError] = useState<string | null>(null);
   const ringProgress = useSharedValue(0);
   const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const finishingRef = useRef(false);
+  const completedRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -116,9 +119,21 @@ export function OnboardingScreen({
   const handleFinishCalibration = async () => {
     if (finishingRef.current) return;
     finishingRef.current = true;
+    completedRef.current = false;
+    setCalibrationError(null);
+    for (const t of timersRef.current) clearTimeout(t);
+    timersRef.current = [];
     haptics.confirm();
     setStep(3);
     setRevealStage(1);
+
+    const watchdogId = setTimeout(() => {
+      if (mountedRef.current && !completedRef.current) {
+        finishingRef.current = false;
+        setCalibrationError('Building your plan took longer than expected.');
+      }
+    }, 15000);
+    timersRef.current.push(watchdogId);
 
     try {
       const templateProgram = programStudio.createProgramFromTemplate(selectedPlanId);
@@ -126,7 +141,11 @@ export function OnboardingScreen({
         await updateProgram(templateProgram);
       }
     } catch {
-      // Never block calibration completion if SQLite persistence hits a transient error
+      if (mountedRef.current) {
+        finishingRef.current = false;
+        setCalibrationError('Could not save your selected training plan.');
+      }
+      return;
     }
 
     if (reducedMotion) {
@@ -134,9 +153,11 @@ export function OnboardingScreen({
       try {
         await setOnboardingPersisted(true);
       } catch {
-        // Handled safely via local store flag below
+        // Local completion still proceeds safely
       }
       setOnboardingLocal(true);
+      completedRef.current = true;
+      clearTimeout(watchdogId);
       if (mountedRef.current) {
         onComplete();
       }
@@ -166,6 +187,8 @@ export function OnboardingScreen({
           // Local completion still proceeds cleanly
         }
         setOnboardingLocal(true);
+        completedRef.current = true;
+        clearTimeout(watchdogId);
         if (mountedRef.current) {
           onComplete();
         }
@@ -180,8 +203,8 @@ export function OnboardingScreen({
     transform: [{ rotate: `${-90 + ringProgress.value * 360}deg` }],
   }));
 
-  const kgStepLabel = `${formatLoadNumber(1.25, 'kg')} / ${formatLoadNumber(2.5, 'kg')} steps`;
-  const lbStepLabel = `${formatLoadNumber(1.134, 'lb')} / ${formatLoadNumber(2.268, 'lb')} steps`;
+  const kgStepLabel = `${formatLoadNumber(1.25, 'kg')} and ${formatLoadNumber(2.5, 'kg')} steps`;
+  const lbStepLabel = `${formatLoadNumber(1.134, 'lb')} and ${formatLoadNumber(2.268, 'lb')} steps`;
 
   return (
     <EditorialSurface spotX={0.5} spotY={0.34}>
@@ -464,7 +487,12 @@ export function OnboardingScreen({
 
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: spacing.xl, paddingTop: spacing.lg, gap: spacing.md }}
+              contentContainerStyle={{
+                paddingHorizontal: spacing.xl,
+                paddingTop: spacing.lg,
+                paddingBottom: spacing.xl,
+                gap: spacing.md,
+              }}
             >
               <View style={{ marginBottom: spacing.xs }}>
                 <Text
@@ -588,13 +616,32 @@ export function OnboardingScreen({
                 </View>
                 <Text style={{ color: palette.inkSecondary, fontFamily: fonts.monoMedium }}>›</Text>
               </Pressable>
+
+              {importedSummary ? (
+                <View
+                  testID="onboarding-import-summary"
+                  style={[
+                    styles.planRow,
+                    {
+                      backgroundColor: palette.sageSoft,
+                      borderColor: palette.sage,
+                      borderWidth: 1,
+                      borderRadius: radii.lg,
+                      padding: spacing.md,
+                    },
+                  ]}
+                >
+                  <Text style={{ flex: 1, color: palette.sage, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+                    {importedSummary}
+                  </Text>
+                </View>
+              ) : null}
             </ScrollView>
 
             <View style={{ paddingHorizontal: spacing.xl, paddingTop: spacing.sm }}>
               <TactileButton
                 testID="onboarding-finish-btn"
-                label="Prepare My Plan"
-                secondaryMeta="Finish"
+                label="Build my plan"
                 variant="primary"
                 onPress={() => void handleFinishCalibration()}
               />
@@ -654,48 +701,79 @@ export function OnboardingScreen({
               Building your plan
             </Text>
 
-            <View style={{ marginTop: spacing.lg, gap: spacing.sm }}>
-              <View style={[styles.statusLine, { gap: spacing.sm }]}>
-                <View style={[styles.statusDot, { backgroundColor: palette.sage }]} />
-                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-                  Private offline log saved
-                </Text>
-              </View>
-              <View style={[styles.statusLine, { gap: spacing.sm }]}>
-                <View
-                  style={[
-                    styles.statusDot,
-                    { backgroundColor: revealStage >= 2 ? palette.sage : palette.hairlineStrong },
-                  ]}
-                />
+            {calibrationError ? (
+              <View style={{ marginTop: spacing.lg, width: '100%', gap: spacing.sm }} testID="onboarding-calibration-error">
                 <Text
                   style={{
-                    color: revealStage >= 2 ? palette.inkPrimary : palette.inkTertiary,
+                    color: palette.danger,
                     fontFamily: fonts.sansMedium,
                     fontSize: typeScale.body.fontSize,
+                    textAlign: 'center',
                   }}
                 >
-                  Full body muscle map ready
+                  {calibrationError}
                 </Text>
-              </View>
-              <View style={[styles.statusLine, { gap: spacing.sm }]}>
-                <View
-                  style={[
-                    styles.statusDot,
-                    { backgroundColor: revealStage >= 3 ? palette.sage : palette.accent },
-                  ]}
+                <TactileButton
+                  testID="onboarding-retry-btn"
+                  label="Try Again"
+                  variant="primary"
+                  onPress={() => void handleFinishCalibration()}
                 />
-                <Text
-                  style={{
-                    color: revealStage >= 3 ? palette.inkPrimary : palette.inkSecondary,
-                    fontFamily: fonts.sansMedium,
-                    fontSize: typeScale.body.fontSize,
+                <TactileButton
+                  testID="onboarding-choose-another-btn"
+                  label="Choose Another Plan"
+                  variant="secondary"
+                  onPress={() => {
+                    finishingRef.current = false;
+                    setCalibrationError(null);
+                    setStep(2);
                   }}
-                >
-                  Weekly schedule active
-                </Text>
+                />
               </View>
-            </View>
+            ) : (
+              <View style={{ marginTop: spacing.lg, gap: spacing.sm }}>
+                <View style={[styles.statusLine, { gap: spacing.sm }]}>
+                  <View style={[styles.statusDot, { backgroundColor: palette.sage }]} />
+                  <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
+                    Private offline log saved
+                  </Text>
+                </View>
+                <View style={[styles.statusLine, { gap: spacing.sm }]}>
+                  <View
+                    style={[
+                      styles.statusDot,
+                      { backgroundColor: revealStage >= 2 ? palette.sage : palette.hairlineStrong },
+                    ]}
+                  />
+                  <Text
+                    style={{
+                      color: revealStage >= 2 ? palette.inkPrimary : palette.inkTertiary,
+                      fontFamily: fonts.sansMedium,
+                      fontSize: typeScale.body.fontSize,
+                    }}
+                  >
+                    Full body muscle map ready
+                  </Text>
+                </View>
+                <View style={[styles.statusLine, { gap: spacing.sm }]}>
+                  <View
+                    style={[
+                      styles.statusDot,
+                      { backgroundColor: revealStage >= 3 ? palette.sage : palette.accent },
+                    ]}
+                  />
+                  <Text
+                    style={{
+                      color: revealStage >= 3 ? palette.inkPrimary : palette.inkSecondary,
+                      fontFamily: fonts.sansMedium,
+                      fontSize: typeScale.body.fontSize,
+                    }}
+                  >
+                    Weekly schedule active
+                  </Text>
+                </View>
+              </View>
+            )}
           </Animated.View>
         ) : null}
       </View>
@@ -739,8 +817,24 @@ export function OnboardingScreen({
         </View>
       </EditorialSheet>
 
-      <NotesImportSheet visible={notesImportOpen} onDismiss={() => setNotesImportOpen(false)} />
-      <CsvTransferSheet visible={csvImportOpen} onDismiss={() => setCsvImportOpen(false)} />
+      <NotesImportSheet
+        visible={notesImportOpen}
+        onDismiss={() => setNotesImportOpen(false)}
+        onImported={(count) => {
+          setImportedSummary(
+            `Imported ${count} workout${count === 1 ? '' : 's'} into your offline history.`
+          );
+        }}
+      />
+      <CsvTransferSheet
+        visible={csvImportOpen}
+        onDismiss={() => setCsvImportOpen(false)}
+        onImported={(count) => {
+          setImportedSummary(
+            `Imported ${count} CSV workout${count === 1 ? '' : 's'} into your offline history.`
+          );
+        }}
+      />
     </EditorialSurface>
   );
 }

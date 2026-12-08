@@ -1,8 +1,7 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle } from 'react-native-svg';
 import { scheduler } from '../../src/domain';
 import { buildExerciseSummaryIndex, getExerciseHistorySeries } from '../../src/domain/analytics';
 import { EXERCISE_CATALOG } from '../../src/domain/exercises/catalog';
@@ -19,25 +18,21 @@ import {
 import {
   BrandMark,
   MuscleDiveSheet,
+  ScaleIcon,
   SculptedAnatomyStage,
+  SettingsIcon,
   TactileButton,
+  useBottomOverlayHeight,
 } from '../../src/kit';
+import { subscribeTabScrollToTop } from '../../src/navigation/tabScrollEvents';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
-import { useReadinessStore, type ReadinessMode } from '../../src/state/readinessStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
 import { useTheme } from '../../src/theme';
 import { WeighInSheet } from '../history/WeighInSheet';
 import { CatchUpSheet } from './CatchUpSheet';
 import { TrainFreshSheet } from './TrainFreshSheet';
-
-const READINESS_ORDER: readonly ReadinessMode[] = ['recover', 'steady', 'push'];
-const READINESS_LABELS: Readonly<Record<ReadinessMode, string>> = {
-  recover: 'Take it easy',
-  steady: 'Steady',
-  push: 'Push today',
-};
 
 export interface TrainScreenProps {
   readonly onStartWorkout: () => void;
@@ -64,6 +59,14 @@ export function TrainScreen({
 }: TrainScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
   const insets = useSafeAreaInsets();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const bottomOverlayPadding = useBottomOverlayHeight({ hasTabBar: true });
+
+  useEffect(() => {
+    return subscribeTabScrollToTop('Train', () => {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    });
+  }, []);
 
   const unit = usePreferencesStore((s) => s.unit);
   const volumeLandmarkPreset = usePreferencesStore((s) => s.volumeLandmarkPreset);
@@ -72,8 +75,6 @@ export function TrainScreen({
   const activeSession = useActiveSessionStore((s) => s.activeSession);
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
   const startEmptySession = useActiveSessionStore((s) => s.startEmptySession);
-  const readinessMode = useReadinessStore((s) => s.mode);
-  const setReadinessMode = useReadinessStore((s) => s.setMode);
   const scheduleOverrides = useV3EnginesStore((s) => s.scheduleOverrides);
   const resolvedMisses = useV3EnginesStore((s) => s.resolvedMisses);
   const rollingCycle = useV3EnginesStore((s) => s.rollingCycle);
@@ -241,30 +242,23 @@ export function TrainScreen({
   };
 
   const handleEmptyLaunch = async () => {
-    if (launchingRef.current) return;
+    if (launchingRef.current || activeSession) return;
     launchingRef.current = true;
     try {
-      await startEmptySession('Freestyle Workout', todayKey, Date.now());
+      await startEmptySession('Empty Workout', todayKey, Date.now());
       onStartWorkout();
     } finally {
       launchingRef.current = false;
     }
   };
 
-  const cycleReadiness = () => {
-    const idx = READINESS_ORDER.indexOf(readinessMode);
-    const next = READINESS_ORDER[(idx + 1) % READINESS_ORDER.length] ?? 'steady';
-    haptics.lightTick();
-    setReadinessMode(next);
-  };
-
   const sessionTitle = activeSession?.name ?? plannedDay?.title ?? 'Today';
   const liftsCount = plannedDay?.lifts.length ?? activeSession?.exercises.length ?? 0;
   const primaryLabel = activeSession ? `Resume ${sessionTitle}` : `Start ${sessionTitle}`;
   const primaryMeta = dashboard?.activeSessionProgress
-    ? `${dashboard.activeSessionProgress.completed}/${dashboard.activeSessionProgress.total} sets`
+    ? `${dashboard.activeSessionProgress.completed} of ${dashboard.activeSessionProgress.total} sets`
     : liftsCount > 0
-      ? `${liftsCount} exercises`
+      ? `${liftsCount} ${liftsCount === 1 ? 'exercise' : 'exercises'}`
       : 'Empty session';
 
   const latestWeightKg = profile?.weights[0]?.weightKg ?? null;
@@ -274,7 +268,7 @@ export function TrainScreen({
         dashboard?.weightProgress.weeklyDeltaKg !== undefined
         ? `${formatBodyweight(latestWeightKg, unit)} (${formatLoadDelta(dashboard.weightProgress.weeklyDeltaKg, unit)})`
         : formatBodyweight(latestWeightKg, unit)
-      : 'Weigh-In';
+      : 'Body weight';
 
   const streakWeeks = dashboard?.streakWeeks ?? 0;
   const weeklyDone = dashboard?.weeklySessionCount ?? 0;
@@ -282,8 +276,17 @@ export function TrainScreen({
   const sevenDayLoad = dashboard?.sevenDayTonnage.compact ?? `0 ${unit}`;
 
   return (
-    <View style={[styles.root, { paddingTop: Math.max(insets.top, spacing.sm) }]}>
-      {/* Top Instrument Header Bar: Brand + Weigh-In Pill + Quiet Settings Orb */}
+    <ScrollView
+      ref={scrollRef}
+      style={styles.root}
+      contentContainerStyle={{
+        flexGrow: 1,
+        paddingTop: Math.max(insets.top, spacing.sm),
+        paddingBottom: bottomOverlayPadding,
+      }}
+      showsVerticalScrollIndicator={false}
+    >
+      {/* Top Instrument Header Bar: Brand + Body weight Pill + Quiet Settings Orb */}
       <View style={[styles.headerBar, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
         <View style={styles.brandGroup}>
           <BrandMark size={18} />
@@ -323,6 +326,7 @@ export function TrainScreen({
               },
             ]}
           >
+            <ScaleIcon size={15} color={palette.inkSecondary} />
             <Text
               numberOfLines={1}
               style={[
@@ -357,17 +361,7 @@ export function TrainScreen({
               },
             ]}
           >
-            <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-              <Circle cx="9" cy="9" r="3" stroke={palette.inkPrimary} strokeWidth="1.5" />
-              <Circle
-                cx="9"
-                cy="9"
-                r="6.5"
-                stroke={palette.inkSecondary}
-                strokeWidth="1.3"
-                strokeDasharray="2.5 2.5"
-              />
-            </Svg>
+            <SettingsIcon size={18} color={palette.inkPrimary} />
           </Pressable>
         </View>
       </View>
@@ -410,7 +404,7 @@ export function TrainScreen({
             }}
           >
             <Text
-              numberOfLines={1}
+              numberOfLines={2}
               style={[
                 styles.tabnum,
                 {
@@ -420,7 +414,7 @@ export function TrainScreen({
                 },
               ]}
             >
-              {`${streakWeeks}w streak  /  ${weeklyDone} of ${weeklyTarget} wk  /  ${sevenDayLoad} 7d`}
+              {`${streakWeeks}w streak   ${weeklyDone} of ${weeklyTarget} workouts\n${sevenDayLoad} past 7 days`}
             </Text>
           </Pressable>
           {firstMissedSession ? (
@@ -477,7 +471,7 @@ export function TrainScreen({
       <View
         style={{
           paddingHorizontal: spacing.xl,
-          paddingBottom: spacing.md,
+          paddingBottom: spacing.sm,
           gap: spacing.sm,
         }}
       >
@@ -489,22 +483,13 @@ export function TrainScreen({
           onPress={() => void handlePrimaryLaunch()}
         />
 
-        <View style={[styles.secondaryRow, { gap: spacing.sm }]}>
-          <TactileButton
-            testID="train-quick-fresh-btn"
-            label="Quick Fresh Workout"
-            variant="secondary"
-            style={styles.secondaryCol}
-            onPress={() => setFreshSheetVisible(true)}
-          />
-          <TactileButton
-            testID="train-readiness-cycle-btn"
-            label={`Energy: ${READINESS_LABELS[readinessMode]}`}
-            variant="secondary"
-            style={styles.secondaryCol}
-            onPress={cycleReadiness}
-          />
-        </View>
+        <TactileButton
+          testID="train-quick-fresh-btn"
+          label="Quick Fresh Workout"
+          secondaryMeta={activeSession ? 'Active workout running' : 'Tailored to recovery'}
+          variant="secondary"
+          onPress={() => setFreshSheetVisible(true)}
+        />
 
         {!activeSession ? (
           <TactileButton
@@ -582,7 +567,7 @@ export function TrainScreen({
         onDismiss={() => setCatchUpVisible(false)}
         onRunTodayStarted={onStartWorkout}
       />
-    </View>
+    </ScrollView>
   );
 }
 
@@ -608,10 +593,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   weighInPill: {
+    flexDirection: 'row',
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    maxWidth: 185,
+    gap: 6,
+    maxWidth: 196,
   },
   settingsBtn: {
     borderWidth: 1,
@@ -635,12 +622,6 @@ const styles = StyleSheet.create({
   },
   atlasStage: {
     flex: 1,
-  },
-  secondaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  secondaryCol: {
-    flex: 1,
+    minHeight: 260,
   },
 });

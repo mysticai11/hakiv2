@@ -174,7 +174,7 @@ const dynamicDouble: ProgressionStrategy = {
       strategyId: 'dynamic_double',
       status: anyLoadJump ? 'progress_load' : 'progress_reps',
       sets,
-      summary: `Per set: ${parts.join(' · ')}.`,
+      summary: `Per set: ${parts.join(', ')}.`,
       reason: 'Every set moves on its own: top-of-range sets gain weight, others gain a rep.',
     };
   },

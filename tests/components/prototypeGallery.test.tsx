@@ -1,6 +1,8 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PrototypeGallery } from '../../app/dev/PrototypeGallery';
+import { ToastProvider } from '../../src/kit';
 import { ThemeProvider } from '../../src/theme';
 
 describe('Phase 2 Gate G2 PrototypeGallery', () => {
@@ -31,9 +33,13 @@ describe('Phase 2 Gate G2 PrototypeGallery', () => {
 
   it('executes effortless step increment, 1-tap Log Set auto-advance, inline Rest Timer, and Undo', async () => {
     await render(
-      <ThemeProvider mode="light">
-        <PrototypeGallery unit="kg" />
-      </ThemeProvider>
+      <SafeAreaProvider>
+        <ThemeProvider mode="light">
+          <ToastProvider>
+            <PrototypeGallery unit="kg" />
+          </ToastProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
     );
 
     await fireEvent.press(screen.getByTestId('gallery-tab-log'));
@@ -48,16 +54,21 @@ describe('Phase 2 Gate G2 PrototypeGallery', () => {
     expect(screen.getByTestId('logger-set-pill-2').props.accessibilityState.selected).toBe(true);
     expect(screen.getByTestId('rest-timer-readout').props.children).toBe('02:00');
 
-    // Undo restores Set 2 focus cleanly
-    await fireEvent.press(screen.getByTestId('undo-log-btn'));
+    // Permanent inline Undo is replaced by shared 5s ToastSnackbar (`T1`)
+    expect(screen.queryByTestId('undo-log-btn')).toBeNull();
+    await fireEvent.press(screen.getByTestId('global-toast-action-btn'));
     expect(screen.getByTestId('logger-set-pill-1').props.accessibilityState.selected).toBe(true);
   });
 
   it('drives EditorialToggle auto-rest control and EarnedVfxBurst sakuga spark inside Lab', async () => {
     await render(
-      <ThemeProvider mode="dark">
-        <PrototypeGallery unit="kg" />
-      </ThemeProvider>
+      <SafeAreaProvider>
+        <ThemeProvider mode="dark">
+          <ToastProvider>
+            <PrototypeGallery unit="kg" />
+          </ToastProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
     );
 
     await fireEvent.press(screen.getByTestId('gallery-tab-lab'));

@@ -8,6 +8,7 @@ import {
   formatDuration,
   formatLoadNumber,
   formatTonnage,
+  plural,
   unitToKg,
 } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
@@ -15,7 +16,9 @@ import type { WorkoutRecord } from '../../src/domain/types';
 import {
   EditorialSurface,
   RestPacingStrip,
+  ScreenHeader,
   TactileButton,
+  useBottomOverlayHeight,
 } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -45,6 +48,7 @@ export function WorkoutDetailScreen({
 }: WorkoutDetailScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const insets = useSafeAreaInsets();
+  const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
 
   const profile = useActiveSessionStore((s) => s.profile);
@@ -185,81 +189,45 @@ export function WorkoutDetailScreen({
     <EditorialSurface>
       <ScrollView
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.sm),
           paddingHorizontal: spacing.xl,
-          paddingBottom: Math.max(insets.bottom, spacing.xxl * 2),
+          paddingBottom: bottomOverlayPadding,
           gap: spacing.md,
         }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Top Nav */}
-        <View style={styles.topRow}>
-          <Pressable
-            testID="detail-back-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Back to History"
-            onPress={() => {
-              haptics.lightTick();
-              onBack();
-            }}
-            style={[styles.backBtn, { minHeight: targets.min }]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-              ‹ History
-            </Text>
-          </Pressable>
-
-          <Pressable
-            testID="detail-share-poster-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Share Day Poster"
-            onPress={() => {
-              haptics.keyTap();
-              onShareDayPoster(workout.id);
-            }}
-            style={[
-              styles.sharePill,
-              {
-                minHeight: targets.min,
-                backgroundColor: palette.surface,
-                borderColor: palette.hairlineStrong,
-                borderTopColor: palette.bevelTop,
-                borderRadius: radii.pill,
-                paddingHorizontal: spacing.md,
-              },
-            ]}
-          >
-            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
-              Share Poster
-            </Text>
-          </Pressable>
-        </View>
-
-        {/* Session Title & Hero Telemetry */}
-        <View style={{ gap: spacing.xxs }}>
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.displayMedium,
-              fontSize: typeScale.heroTitle.fontSize,
-              lineHeight: typeScale.heroTitle.lineHeight,
-            }}
-          >
-            {workout.name}
-          </Text>
-          <Text
-            style={[
-              styles.tabnum,
-              {
-                color: palette.inkSecondary,
-                fontFamily: fonts.monoRegular,
-                fontSize: typeScale.monoMeta.fontSize,
-              },
-            ]}
-          >
-            {`${formatDateShort(workout.dateKey)}  /  ${totalSets} sets  /  ${formatTonnage(totalVolumeKg, unit).compact}  /  ${formatDuration(workout.durationMinutes)}`}
-          </Text>
-        </View>
+        <ScreenHeader
+          title={workout.name}
+          subtitle={`${formatDateShort(workout.dateKey)}   ${plural(totalSets, 'set')}   ${formatTonnage(totalVolumeKg, unit).compact}   ${formatDuration(workout.durationMinutes)}`}
+          backLabel="History"
+          backTestID="detail-back-btn"
+          onBack={onBack}
+          rightActions={
+            <Pressable
+              testID="detail-share-poster-btn"
+              accessibilityRole="button"
+              accessibilityLabel="Share Day Poster"
+              onPress={() => {
+                haptics.keyTap();
+                onShareDayPoster(workout.id);
+              }}
+              style={[
+                styles.sharePill,
+                {
+                  minHeight: targets.min,
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairlineStrong,
+                  borderTopColor: palette.bevelTop,
+                  borderRadius: radii.pill,
+                  paddingHorizontal: spacing.md,
+                },
+              ]}
+            >
+              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
+                Share Poster
+              </Text>
+            </Pressable>
+          }
+        />
 
         <TactileButton
           testID="detail-repeat-workout-btn"
@@ -598,12 +566,14 @@ export function WorkoutDetailScreen({
           ))}
         </View>
 
-        <TactileButton
-          testID="detail-delete-workout-btn"
-          label={confirmDeleteWorkout ? 'Tap again to permanently delete session' : 'Delete Workout'}
-          variant="secondary"
-          onPress={() => void handleDeleteWorkout()}
-        />
+        <View style={{ marginTop: spacing.lg }}>
+          <TactileButton
+            testID="detail-delete-workout-btn"
+            label={confirmDeleteWorkout ? 'Tap again to permanently delete session' : 'Delete Workout'}
+            variant="danger"
+            onPress={() => void handleDeleteWorkout()}
+          />
+        </View>
       </ScrollView>
     </EditorialSurface>
   );

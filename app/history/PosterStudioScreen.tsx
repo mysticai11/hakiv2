@@ -1,10 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import frontDarkImg from '../../assets/anatomy/front_dark.png';
 import frontLightImg from '../../assets/anatomy/front_light.png';
 import {
@@ -20,8 +19,10 @@ import {
   ArchivalPixelSeal,
   BrandMark,
   EditorialSurface,
+  ScreenHeader,
   SlidingTrackSelector,
   TactileButton,
+  useBottomOverlayHeight,
 } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -55,8 +56,8 @@ export function PosterStudioScreen({
   monthKey,
   onBack,
 }: PosterStudioScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, elevation, mode } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { palette, fonts, typeScale, radii, spacing, elevation, mode } = useTheme();
+  const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
   const barWeightKg = usePreferencesStore((s) => s.barWeightKg);
   const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
@@ -68,6 +69,7 @@ export function PosterStudioScreen({
   const [frameMode, setFrameMode] = useState<PosterFrameMode>('framed');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [needsPhotoPermission, setNeedsPhotoPermission] = useState(false);
   const [busyExport, setBusyExport] = useState(false);
 
   const canvasCaptureRef = useRef<SkiaSnapshotRef | null>(null);
@@ -205,23 +207,29 @@ export function PosterStudioScreen({
   const handleSaveToLibrary = async () => {
     if (busyExport) return;
     setBusyExport(true);
+    setNeedsPhotoPermission(false);
     haptics.keyTap();
     try {
       const uri = await capturePosterFileUri();
       if (!uri) {
-        setExportNote('PNG save-to-gallery runs on native Android Skia GPU.');
+        setExportNote(
+          Platform.OS === 'web'
+            ? 'PNG gallery export requires native Android Skia GPU; use Share Poster.'
+            : 'Canvas PNG capture is unavailable on this simulator; try Share Poster.'
+        );
         return;
       }
       const perm = await MediaLibrary.requestPermissionsAsync();
       if (!perm.granted) {
-        setExportNote('Photos permission is required to save PNG.');
+        setNeedsPhotoPermission(true);
+        setExportNote('Allow photo library access in Settings to save posters directly.');
         return;
       }
       await MediaLibrary.saveToLibraryAsync(uri);
       haptics.confirm();
       setExportNote('Saved PNG to photo library.');
     } catch {
-      setExportNote('Could not save PNG to library.');
+      setExportNote('Unable to write PNG to gallery. Try Share Poster instead.');
     } finally {
       setBusyExport(false);
     }
@@ -269,39 +277,18 @@ export function PosterStudioScreen({
     <EditorialSurface>
       <ScrollView
         contentContainerStyle={{
-          paddingTop: Math.max(insets.top, spacing.sm),
           paddingHorizontal: spacing.xl,
-          paddingBottom: Math.max(insets.bottom, spacing.xxl),
+          paddingBottom: bottomOverlayPadding,
           gap: spacing.md,
         }}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.topBar}>
-          <Pressable
-            testID="poster-back-btn"
-            accessibilityRole="button"
-            accessibilityLabel="Return to previous screen"
-            onPress={() => {
-              haptics.lightTick();
-              onBack();
-            }}
-            style={[styles.backBtn, { minHeight: targets.min }]}
-          >
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
-              ‹ History
-            </Text>
-          </Pressable>
-          <Text
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.displayMedium,
-              fontSize: typeScale.rowTitle.fontSize,
-            }}
-          >
-            Poster Studio
-          </Text>
-          <View style={styles.topSpacer} />
-        </View>
+        <ScreenHeader
+          title="Poster Studio"
+          backLabel="Back"
+          backTestID="poster-back-btn"
+          onBack={onBack}
+        />
 
         <SlidingTrackSelector
           testID="poster-scope-track"
@@ -407,7 +394,7 @@ export function PosterStudioScreen({
                             marginTop: 2,
                           }}
                         >
-                          {dayModel.topMuscles.join('  /  ')}
+                          {dayModel.topMuscles.join(', ')}
                         </Text>
                       ) : null}
                     </View>
@@ -503,8 +490,8 @@ export function PosterStudioScreen({
                   ) : null}
 
                   {/* Lifts Ledger */}
-                  <View style={{ gap: 4, flex: 1 }}>
-                    {dayModel.rows.map((row) => (
+                  <View style={{ gap: 4, flex: 1, minHeight: 0, overflow: 'hidden' }}>
+                    {dayModel.rows.slice(0, aspect === '9:16' ? 6 : 4).map((row) => (
                       <View key={row.id} style={styles.ledgerRow}>
                         <Text
                           numberOfLines={1}
@@ -527,7 +514,7 @@ export function PosterStudioScreen({
                             },
                           ]}
                         >
-                          {`${row.workingSetsCount} sets  /  ${row.topSetLabel}`}
+                          {`${row.workingSetsCount} sets   ${row.topSetLabel}`}
                         </Text>
                       </View>
                     ))}
@@ -588,7 +575,7 @@ export function PosterStudioScreen({
                       fontSize: typeScale.meta.fontSize,
                     }}
                   >
-                    {weekModel.topMuscles.length > 0 ? weekModel.topMuscles.join('  /  ') : 'Training week recap'}
+                    {weekModel.topMuscles.length > 0 ? weekModel.topMuscles.join(', ') : 'Training week recap'}
                   </Text>
                 </View>
 
@@ -669,7 +656,7 @@ export function PosterStudioScreen({
                       fontSize: typeScale.monoMicro.fontSize,
                     }}
                   >
-                    {`${weekModel.activeDays} ACTIVE DAYS  /  ${weekModel.totalPRs} PRs`}
+                    {`${weekModel.activeDays} ACTIVE DAYS   ${weekModel.totalPRs} PRs`}
                   </Text>
                 </View>
               </View>
@@ -692,7 +679,7 @@ export function PosterStudioScreen({
                       fontSize: typeScale.meta.fontSize,
                     }}
                   >
-                    {monthModel.topMuscles.length > 0 ? monthModel.topMuscles.join('  /  ') : 'Monthly training log'}
+                    {monthModel.topMuscles.length > 0 ? monthModel.topMuscles.join(', ') : 'Monthly training log'}
                   </Text>
                 </View>
 
@@ -744,7 +731,7 @@ export function PosterStudioScreen({
                       fontSize: typeScale.monoMicro.fontSize,
                     }}
                   >
-                    {`${monthModel.totalDurationLabel} TOTAL TIME  /  ${monthModel.totalPRs} PRs`}
+                    {`${monthModel.totalDurationLabel} TOTAL TIME   ${monthModel.totalPRs} PRs`}
                   </Text>
                 </View>
               </View>
@@ -772,8 +759,8 @@ export function PosterStudioScreen({
                 selectedValue={posterTheme}
                 onChange={(val) => setPosterTheme(val as ThemeMode)}
                 options={[
-                  { value: 'dark', label: 'Dark', testID: 'poster-theme-dark' },
-                  { value: 'light', label: 'Light', testID: 'poster-theme-light' },
+                  { value: 'dark', label: 'Dark Carbon', testID: 'poster-theme-dark' },
+                  { value: 'light', label: 'Daylight Paper', testID: 'poster-theme-light' },
                 ]}
               />
             </View>
@@ -830,17 +817,27 @@ export function PosterStudioScreen({
           </View>
 
           {exportNote ? (
-            <Text
-              testID="poster-export-note"
-              style={{
-                color: palette.inkSecondary,
-                fontFamily: fonts.sansRegular,
-                fontSize: typeScale.meta.fontSize,
-                textAlign: 'center',
-              }}
-            >
-              {exportNote}
-            </Text>
+            <View style={{ gap: spacing.xs }}>
+              <Text
+                testID="poster-export-note"
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansRegular,
+                  fontSize: typeScale.meta.fontSize,
+                  textAlign: 'center',
+                }}
+              >
+                {exportNote}
+              </Text>
+              {needsPhotoPermission ? (
+                <TactileButton
+                  testID="poster-open-settings-btn"
+                  label="Open App Permissions"
+                  variant="secondary"
+                  onPress={() => void Linking.openSettings()}
+                />
+              ) : null}
+            </View>
           ) : null}
         </View>
       </ScrollView>
@@ -928,6 +925,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingTop: 6,
+    flexShrink: 0,
   },
   emptyPoster: {
     flex: 1,

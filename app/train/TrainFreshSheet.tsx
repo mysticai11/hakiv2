@@ -98,7 +98,7 @@ export function TrainFreshSheet({
               lineHeight: typeScale.sheetTitle.lineHeight,
             }}
           >
-            Quick Fresh Session
+            Quick Fresh Workout
           </Text>
           <Text
             style={{
@@ -179,7 +179,7 @@ export function TrainFreshSheet({
               },
             ]}
           >
-            {`${generated.exercises.length} LIFTS  /  ~${generated.estimatedMinutes} MIN  /  ${generated.freshMuscles
+            {`${generated.exercises.length} exercises   ~${generated.estimatedMinutes} min   ${generated.freshMuscles
               .slice(0, 3)
               .map((m) => formatMuscleLabel(m.muscle))
               .join(', ')}`}

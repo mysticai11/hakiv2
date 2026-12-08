@@ -9,6 +9,7 @@ import {
   isWorkingSet,
   matchesExerciseKey,
 } from '../analytics';
+import { defaultLoad } from '../core/load';
 import { getExerciseById, normalizeExerciseName } from '../exercises/catalog';
 import { computeSessionDurationMinutes } from '../timers';
 import type {
@@ -117,12 +118,13 @@ export function createActiveSessionFromProgramDay(params: {
 
     const sets: WorkoutSet[] = Array.from({ length: setCount }, (_, sIdx) => {
       const prev = prevSets[sIdx] ?? prevSets[prevSets.length - 1] ?? null;
+      const initialLoadKg = defaultLoad(cat ?? { bodyweight: false }, prev);
       return {
         id: `${params.sessionId}_e${exIdx}_s${sIdx + 1}`,
         setNumber: sIdx + 1,
-        weightKg: prev?.weightKg ?? null,
+        weightKg: initialLoadKg,
         reps: prev?.reps ?? lift.repMin,
-        plannedWeightKg: prev?.weightKg ?? null,
+        plannedWeightKg: initialLoadKg,
         plannedReps: prev?.reps ?? lift.repMin,
         setType: 'working',
         isCompleted: false,

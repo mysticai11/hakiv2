@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { scheduler } from '../../src/domain';
 import { formatDateShort } from '../../src/domain/formatters';
-import { EditorialSheet, TactileButton } from '../../src/kit';
+import { EditorialSheet, TactileButton, showGlobalToast } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
@@ -32,7 +32,9 @@ export function CatchUpSheet({
   const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
   const rollingCycle = useV3EnginesStore((s) => s.rollingCycle);
   const scheduleOverrides = useV3EnginesStore((s) => s.scheduleOverrides);
+  const resolvedMisses = useV3EnginesStore((s) => s.resolvedMisses);
   const applyCatchUpOption = useV3EnginesStore((s) => s.applyCatchUpOption);
+  const restoreCatchUpSnapshot = useV3EnginesStore((s) => s.restoreCatchUpSnapshot);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<string | null>(null);
 
@@ -63,6 +65,11 @@ export function CatchUpSheet({
       return;
     }
     setBusyAction(opt.action);
+    const snapshot = {
+      scheduleOverrides,
+      resolvedMisses,
+      rollingCycle,
+    };
     try {
       await applyCatchUpOption(opt);
       haptics.confirm();
@@ -74,6 +81,15 @@ export function CatchUpSheet({
           await startProgramDaySession(targetDay, todayKey, Date.now(), false);
           onRunTodayStarted?.();
         }
+      } else {
+        showGlobalToast({
+          message: `Updated: ${opt.label}`,
+          actionLabel: 'Undo',
+          tone: 'neutral',
+          onAction: () => {
+            void restoreCatchUpSnapshot(snapshot);
+          },
+        });
       }
     } finally {
       setBusyAction(null);

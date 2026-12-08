@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { computeBodyWeightProgress } from '../../src/domain/analytics';
-import { formatBodyweight, formatLoadDelta, formatLoadNumber, unitToKg } from '../../src/domain/formatters';
+import { stepBodyweightInDisplayUnit } from '../../src/domain/core/load';
+import { formatBodyweight, formatBodyweightNumber, formatLoadDelta, unitToKg } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
 import { EditorialSheet, TactileButton } from '../../src/kit';
 import { haptics } from '../../src/native/haptics';
@@ -37,12 +38,14 @@ export function WeighInSheet({
   const [editingText, setEditingText] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   useEffect(() => {
     if (visible) {
       setDraftKg(weights[0]?.weightKg ?? 72.0);
       setEditingText(null);
       setNote('');
+      setConfirmDiscard(false);
     }
   }, [visible, weights]);
 
@@ -51,13 +54,24 @@ export function WeighInSheet({
     [weights, profile?.weightGoal]
   );
 
-  const stepKg = unit === 'lb' ? unitToKg(0.2, 'lb') : 0.1;
-  const displayValue = formatLoadNumber(Math.round(draftKg * 10) / 10, unit);
+  const displayValue = formatBodyweightNumber(draftKg, unit);
+  const isDirty = Math.abs(draftKg - latestWeightKg) >= 0.05 || note.trim().length > 0;
+
+  const handleRequestDismiss = () => {
+    if (isDirty && !confirmDiscard) {
+      haptics.warning();
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    onDismiss();
+  };
 
   const handleStep = (dir: -1 | 1) => {
     setEditingText(null);
+    setConfirmDiscard(false);
     haptics.clockTick();
-    setDraftKg((prev) => Math.max(25, Math.min(300, Math.round((prev + dir * stepKg) * 100) / 100)));
+    setDraftKg((prev) => stepBodyweightInDisplayUnit({ currentKg: prev, direction: dir, unit }).nextKg);
   };
 
   const commitDraftText = (raw: string) => {
@@ -65,6 +79,7 @@ export function WeighInSheet({
     const parsed = Number.parseFloat(raw.replace(',', '.'));
     if (Number.isFinite(parsed) && parsed > 20 && parsed < 700) {
       setDraftKg(unitToKg(parsed, unit));
+      setConfirmDiscard(false);
     }
   };
 
@@ -73,10 +88,11 @@ export function WeighInSheet({
     setSaving(true);
     try {
       await logWeightEntry({
-        weightKg: Math.round(draftKg * 10) / 10,
+        weightKg: Math.round(draftKg * 1000) / 1000,
         dateKey: getLocalDateKey(Date.now()),
         note: note.trim() || undefined,
       });
+      setConfirmDiscard(false);
       haptics.confirm();
       onDismiss();
     } finally {
@@ -88,7 +104,7 @@ export function WeighInSheet({
     <EditorialSheet
       sheetId="weigh-in-sheet"
       visible={visible}
-      onDismiss={onDismiss}
+      onDismiss={handleRequestDismiss}
       detents={['auto', 0.62]}
       testID="weigh-in-sheet"
     >
@@ -113,7 +129,7 @@ export function WeighInSheet({
             }}
           >
             {progress.weeklyDeltaKg !== null
-              ? `7-day trend: ${formatLoadDelta(progress.weeklyDeltaKg, unit)}  /  Last: ${formatBodyweight(latestWeightKg, unit)}`
+              ? `7-day trend: ${formatLoadDelta(progress.weeklyDeltaKg, unit)}   Last: ${formatBodyweight(latestWeightKg, unit)}`
               : `Tap number to type or adjust by ${unit === 'lb' ? '0.2 lb' : '0.1 kg'}`}
           </Text>
         </View>
@@ -152,6 +168,7 @@ export function WeighInSheet({
             <TextInput
               testID="weigh-in-input"
               accessibilityLabel={`Body weight in ${unit}`}
+              accessibilityHint="Tap to type body weight directly"
               keyboardType="decimal-pad"
               returnKeyType="done"
               value={editingText ?? displayValue}
@@ -204,6 +221,41 @@ export function WeighInSheet({
             },
           ]}
         />
+
+        {confirmDiscard ? (
+          <View
+            testID="weigh-in-discard-banner"
+            style={[
+              styles.actionsRow,
+              {
+                backgroundColor: palette.dangerSoft,
+                borderRadius: radii.md,
+                paddingHorizontal: spacing.md,
+                paddingVertical: spacing.sm,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <Text style={{ flex: 1, color: palette.danger, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+              Discard unsaved weigh-in?
+            </Text>
+            <TactileButton
+              testID="weigh-in-keep-btn"
+              label="Keep"
+              variant="secondary"
+              onPress={() => setConfirmDiscard(false)}
+            />
+            <TactileButton
+              testID="weigh-in-discard-btn"
+              label="Discard"
+              variant="danger"
+              onPress={() => {
+                setConfirmDiscard(false);
+                onDismiss();
+              }}
+            />
+          </View>
+        ) : null}
 
         <View style={[styles.actionsRow, { gap: spacing.sm }]}>
           <TactileButton

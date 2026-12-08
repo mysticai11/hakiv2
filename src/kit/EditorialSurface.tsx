@@ -177,8 +177,8 @@ export function EditorialSurface({
               x2="100"
               y2={y}
               stroke={palette.castShadow}
-              strokeWidth={0.16}
-              strokeOpacity={0.32}
+              strokeWidth={0.14}
+              strokeOpacity={0.055}
             />
           ))}
           {PAPER_FIBER_FLECKS.map((fleck, idx) => (
@@ -188,7 +188,7 @@ export function EditorialSurface({
               cy={fleck.y}
               r={fleck.r}
               fill={palette.inkTertiary}
-              fillOpacity={0.22}
+              fillOpacity={0.05}
             />
           ))}
         </Svg>

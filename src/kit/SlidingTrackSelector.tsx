@@ -195,7 +195,7 @@ export function SlidingTrackSelector({
               backgroundColor: thumbBg,
               borderColor: thumbBorder,
               borderTopColor: thumbTopRim,
-              borderRadius: radii.sm,
+              borderRadius: Math.max(4, radii.md - TRACK_INSET),
             },
           ]}
         />

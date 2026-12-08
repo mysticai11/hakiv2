@@ -49,6 +49,7 @@ export function FinishWorkoutChainSheet({
   const [sessionNotes, setSessionNotes] = useState('');
   const [durationOffsetMin, setDurationOffsetMin] = useState(0);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [confirmNotesClose, setConfirmNotesClose] = useState(false);
   const [saving, setSaving] = useState(false);
   const [vfxCount, setVfxCount] = useState(0);
 
@@ -56,6 +57,7 @@ export function FinishWorkoutChainSheet({
     if (visible) {
       setDurationOffsetMin(0);
       setConfirmDiscard(false);
+      setConfirmNotesClose(false);
     }
   }, [visible]);
 
@@ -153,9 +155,15 @@ export function FinishWorkoutChainSheet({
         if (showCelebration) {
           clearCompletedSummary();
           onCompletedDone();
-        } else {
-          onDismiss();
+          return;
         }
+        if (sessionNotes.trim().length > 0 && !confirmNotesClose) {
+          haptics.warning();
+          setConfirmNotesClose(true);
+          return;
+        }
+        setConfirmNotesClose(false);
+        onDismiss();
       }}
       detents={['auto', 0.86]}
       testID="finish-workout-chain-sheet"
@@ -312,7 +320,7 @@ export function FinishWorkoutChainSheet({
                 marginTop: 2,
               }}
             >
-              {`${draftStats.sets} completed working sets  /  ${formatTonnage(draftStats.volumeKg, unit).compact}  /  ${formatDuration(resolvedDurationMinutes)}`}
+              {`${draftStats.sets} completed working sets   ${formatTonnage(draftStats.volumeKg, unit).compact}   ${formatDuration(resolvedDurationMinutes)}`}
             </Text>
           </View>
 
@@ -387,6 +395,42 @@ export function FinishWorkoutChainSheet({
             ]}
           />
 
+          {confirmNotesClose ? (
+            <View
+              testID="finish-notes-discard-banner"
+              style={[
+                styles.twoUp,
+                {
+                  backgroundColor: palette.dangerSoft,
+                  borderRadius: radii.md,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.sm,
+                  gap: spacing.sm,
+                },
+              ]}
+            >
+              <Text style={{ flex: 1, color: palette.danger, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+                Discard unsaved session notes?
+              </Text>
+              <TactileButton
+                testID="finish-keep-notes-btn"
+                label="Keep"
+                variant="secondary"
+                onPress={() => setConfirmNotesClose(false)}
+              />
+              <TactileButton
+                testID="finish-discard-notes-btn"
+                label="Close"
+                variant="danger"
+                onPress={() => {
+                  setSessionNotes('');
+                  setConfirmNotesClose(false);
+                  onDismiss();
+                }}
+              />
+            </View>
+          ) : null}
+
           <TactileButton
             testID="finish-confirm-save-btn"
             label={saving ? 'Saving…' : 'Save & Review Workout'}
@@ -395,12 +439,25 @@ export function FinishWorkoutChainSheet({
             onPress={() => void handleSaveWorkout()}
           />
 
-          <TactileButton
-            testID="finish-discard-btn"
-            label={confirmDiscard ? 'Tap again to permanently discard session' : 'Discard Workout'}
-            variant="secondary"
-            onPress={() => void handleDiscard()}
-          />
+          <View
+            style={{
+              borderTopWidth: 1,
+              borderTopColor: palette.hairline,
+              marginTop: spacing.sm,
+              paddingTop: spacing.lg,
+            }}
+          >
+            <TactileButton
+              testID="finish-discard-btn"
+              label={
+                confirmDiscard
+                  ? `Tap again to discard ${draftStats.sets} ${draftStats.sets === 1 ? 'set' : 'sets'}`
+                  : 'Discard Workout'
+              }
+              variant="danger"
+              onPress={() => void handleDiscard()}
+            />
+          </View>
         </View>
       )}
     </EditorialSheet>

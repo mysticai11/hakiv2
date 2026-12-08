@@ -65,6 +65,11 @@ export interface V3EnginesState {
   hydrateFromRepository: (repo: VaultRepository, todayKey: string) => Promise<void>;
   setStrategyAssignment: (exerciseId: string, strategyId: strategies.StrategyId | null) => Promise<void>;
   applyCatchUpOption: (option: scheduler.CatchUpOption) => Promise<void>;
+  restoreCatchUpSnapshot: (snapshot: {
+    readonly scheduleOverrides: readonly scheduler.ScheduleOverride[];
+    readonly resolvedMisses: readonly scheduler.ResolvedMiss[];
+    readonly rollingCycle: scheduler.RollingCycle | null;
+  }) => Promise<void>;
   setRollingCycle: (cycle: scheduler.RollingCycle | null) => Promise<void>;
   pruneCatchUpHistory: (todayKey: string, keepDays?: number) => Promise<void>;
   saveMesocycle: (mesocycle: programStudio.Mesocycle) => Promise<void>;
@@ -251,6 +256,21 @@ export const useV3EnginesStore = create<V3EnginesState>((set, get) => ({
         boundRepo.setSetting('schedule_overrides', updated.overrides),
         boundRepo.setSetting('resolved_misses', updated.resolved),
         ...(updated.cycle ? [boundRepo.setSetting('rolling_cycle', updated.cycle)] : []),
+      ]);
+    }
+  },
+
+  restoreCatchUpSnapshot: async (snapshot) => {
+    set({
+      scheduleOverrides: snapshot.scheduleOverrides,
+      resolvedMisses: snapshot.resolvedMisses,
+      rollingCycle: snapshot.rollingCycle,
+    });
+    if (boundRepo) {
+      await Promise.all([
+        boundRepo.setSetting('schedule_overrides', snapshot.scheduleOverrides),
+        boundRepo.setSetting('resolved_misses', snapshot.resolvedMisses),
+        boundRepo.setSetting('rolling_cycle', snapshot.rollingCycle),
       ]);
     }
   },
