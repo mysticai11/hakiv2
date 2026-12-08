@@ -4,7 +4,6 @@ import {
   computeE1RM,
   getIsoWeekStartKey,
   getWorkingSetsCount,
-  hasCompletedWorkingSets,
   isWorkingSet,
 } from '../analytics';
 import { getExerciseById, normalizeExerciseName } from '../exercises/catalog';
@@ -30,12 +29,20 @@ export function selectWeeklyHardSetSeries(
 ): WeeklyHardSetSeriesPoint[] {
   const currentWeek = getIsoWeekStartKey(todayKey);
   const safeWeeks = Math.max(1, weeksCount);
+  const earliestWeek = addDaysToDateKey(currentWeek, -(safeWeeks - 1) * 7);
   const countsByWeek = new Map<string, number>();
+  const weekCache = new Map<string, string>();
 
   for (const workout of workouts) {
-    if (!hasCompletedWorkingSets(workout)) continue;
-    const wk = getIsoWeekStartKey(workout.dateKey);
-    countsByWeek.set(wk, (countsByWeek.get(wk) ?? 0) + getWorkingSetsCount(workout));
+    if (workout.dateKey < earliestWeek) continue;
+    const sets = getWorkingSetsCount(workout);
+    if (sets === 0) continue;
+    let wk = weekCache.get(workout.dateKey);
+    if (wk === undefined) {
+      wk = getIsoWeekStartKey(workout.dateKey);
+      weekCache.set(workout.dateKey, wk);
+    }
+    countsByWeek.set(wk, (countsByWeek.get(wk) ?? 0) + sets);
   }
 
   return Array.from({ length: safeWeeks }, (_, index) => {

@@ -21,7 +21,8 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    maxWorkers: 2,
+    maxWorkers: process.env.CI ? 1 : 2,
+    fileParallelism: !process.env.CI,
     include: ['tests/**/*.test.ts'],
     exclude: ['legacy-reference/**', 'node_modules/**', 'android/**'],
     globals: false,
