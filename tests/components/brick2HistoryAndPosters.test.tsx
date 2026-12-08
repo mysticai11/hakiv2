@@ -174,7 +174,7 @@ describe('Brick 2: Rich History, WorkoutDetail & PosterStudio', () => {
 
     // Switch to PRs tab and open dossier
     await fireEvent.press(screen.getByTestId('history-tab-prs'));
-    expect(screen.getByText('BEST LIFTS (ESTIMATED 1-REP MAX)')).toBeTruthy();
+    expect(screen.getByText('BEST EXERCISES (ESTIMATED 1-REP MAX)')).toBeTruthy();
   });
 
   it('allows editing a historical set & Repeating Workout inside WorkoutDetailScreen', async () => {

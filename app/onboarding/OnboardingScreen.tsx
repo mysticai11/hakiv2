@@ -1,25 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Pressable,
+  BackHandler,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  type GestureResponderEvent,
 } from 'react-native';
 import Animated, {
-  Easing,
-  FadeIn,
+  FadeInDown,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withTiming,
+  withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { programStudio } from '../../src/domain';
 import { formatLoadNumber } from '../../src/domain/formatters';
 import { BrandMark, EarnedVfxBurst, EditorialSheet, EditorialSurface, SlidingTrackSelector, TactileButton } from '../../src/kit';
+import { AnimatedProgressBar, DirectionPanel, Press, haptic, press, spring } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -79,6 +78,7 @@ export function OnboardingScreen({
   const updateProgram = useActiveSessionStore((s) => s.updateProgram);
 
   const [step, setStep] = useState<OnboardingStep>(1);
+  const [stepDirection, setStepDirection] = useState<1 | -1>(1);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('prime_hypertrophy_5');
   const [revealStage, setRevealStage] = useState<1 | 2 | 3>(1);
   const [vfxCount, setVfxCount] = useState(0);
@@ -102,12 +102,19 @@ export function OnboardingScreen({
     };
   }, []);
 
+  // N1: Disable Android hardware back button while building plan on Step 3
+  useEffect(() => {
+    if (step !== 3 || calibrationError) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => sub.remove();
+  }, [step, calibrationError]);
+
   const ringCircumference = 2 * Math.PI * 52;
 
-  const handleSelectSurface = (nextMode: 'dark' | 'light', event?: GestureResponderEvent) => {
+  const handleSelectSurface = (nextMode: 'dark' | 'light', ox?: number, oy?: number) => {
     if (mode === nextMode) return;
-    haptics.lightTick();
-    toggleThemeWithWipe(event?.nativeEvent?.pageX ?? 180, event?.nativeEvent?.pageY ?? 220);
+    haptic.tick();
+    toggleThemeWithWipe(ox ?? (nextMode === 'light' ? 110 : 270), oy ?? 240);
   };
 
   const handleSelectUnit = (nextUnit: 'kg' | 'lb') => {
@@ -124,6 +131,7 @@ export function OnboardingScreen({
     for (const t of timersRef.current) clearTimeout(t);
     timersRef.current = [];
     haptics.confirm();
+    setStepDirection(1);
     setStep(3);
     setRevealStage(1);
 
@@ -165,17 +173,18 @@ export function OnboardingScreen({
     }
 
     ringProgress.value = 0.08;
-    ringProgress.value = withTiming(1, {
-      duration: motion.durationMs.wipe * 3,
-      easing: Easing.out(Easing.cubic),
-    });
+    ringProgress.value = withSpring(0.42, spring.progress);
 
     const t1 = setTimeout(() => {
-      if (mountedRef.current) setRevealStage(2);
+      if (mountedRef.current) {
+        setRevealStage(2);
+        ringProgress.value = withSpring(0.76, spring.progress);
+      }
     }, motion.durationMs.normal);
     const t2 = setTimeout(() => {
       if (!mountedRef.current) return;
       setRevealStage(3);
+      ringProgress.value = withSpring(1, spring.progress);
       setVfxCount((prev) => prev + 1);
       haptics.prPulse();
     }, motion.durationMs.wipe * 2);
@@ -214,12 +223,19 @@ export function OnboardingScreen({
           { paddingTop: Math.max(insets.top, spacing.md), paddingBottom: Math.max(insets.bottom, spacing.md) },
         ]}
       >
+        <View style={{ paddingHorizontal: spacing.xl, paddingBottom: spacing.xs }}>
+          <AnimatedProgressBar
+            testID="onboarding-progress-bar"
+            progress={step / 3}
+            tone={step === 3 ? 'sage' : 'accent'}
+            height={4}
+          />
+        </View>
+
         {step === 1 ? (
-          <Animated.View
-            key="onb-step-1"
-            entering={
-              reducedMotion ? undefined : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
-            }
+          <DirectionPanel
+            activeKey="onb-step-1"
+            direction={stepDirection}
             style={styles.flex}
           >
             <View style={[styles.topBar, { paddingHorizontal: spacing.xl }]}>
@@ -275,12 +291,15 @@ export function OnboardingScreen({
                   LOOK &amp; FEEL
                 </Text>
                 <View style={[styles.twoUp, { gap: spacing.sm }]}>
-                  <Pressable
+                  <Press
                     testID="onboarding-theme-light"
+                    depth={press.card}
+                    tilt={press.tiltCard}
+                    haptics={false}
                     accessibilityRole="radio"
                     accessibilityLabel="Daylight Paper light mode"
                     accessibilityState={{ selected: mode === 'light' }}
-                    onPress={(e) => handleSelectSurface('light', e)}
+                    onPressWithOrigin={(ox, oy) => handleSelectSurface('light', ox, oy)}
                     style={[
                       styles.choiceCard,
                       elevation.surface,
@@ -288,6 +307,7 @@ export function OnboardingScreen({
                         minHeight: targets.primary * 2,
                         backgroundColor: palette.surface,
                         borderColor: mode === 'light' ? palette.accent : palette.hairline,
+                        borderTopColor: mode === 'light' ? palette.accent : palette.bevelTop,
                         borderWidth: mode === 'light' ? 1.5 : 1,
                         borderRadius: radii.lg,
                         padding: spacing.md,
@@ -323,14 +343,17 @@ export function OnboardingScreen({
                     >
                       Bright studio look
                     </Text>
-                  </Pressable>
+                  </Press>
 
-                  <Pressable
+                  <Press
                     testID="onboarding-theme-dark"
+                    depth={press.card}
+                    tilt={press.tiltCard}
+                    haptics={false}
                     accessibilityRole="radio"
                     accessibilityLabel="Dark Carbon mode"
                     accessibilityState={{ selected: mode === 'dark' }}
-                    onPress={(e) => handleSelectSurface('dark', e)}
+                    onPressWithOrigin={(ox, oy) => handleSelectSurface('dark', ox, oy)}
                     style={[
                       styles.choiceCard,
                       elevation.surface,
@@ -338,6 +361,7 @@ export function OnboardingScreen({
                         minHeight: targets.primary * 2,
                         backgroundColor: palette.surface,
                         borderColor: mode === 'dark' ? palette.accent : palette.hairline,
+                        borderTopColor: mode === 'dark' ? palette.accent : palette.bevelTop,
                         borderWidth: mode === 'dark' ? 1.5 : 1,
                         borderRadius: radii.lg,
                         padding: spacing.md,
@@ -373,7 +397,7 @@ export function OnboardingScreen({
                     >
                       Low-glare gym mode
                     </Text>
-                  </Pressable>
+                  </Press>
                 </View>
               </View>
 
@@ -439,27 +463,28 @@ export function OnboardingScreen({
                 label="Continue"
                 secondaryMeta="Next: Plan"
                 variant="primary"
-                onPress={() => setStep(2)}
+                onPress={() => {
+                  setStepDirection(1);
+                  setStep(2);
+                }}
               />
             </View>
-          </Animated.View>
+          </DirectionPanel>
         ) : null}
 
         {step === 2 ? (
-          <Animated.View
-            key="onb-step-2"
-            entering={
-              reducedMotion ? undefined : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
-            }
+          <DirectionPanel
+            activeKey="onb-step-2"
+            direction={stepDirection}
             style={styles.flex}
           >
             <View style={[styles.topBar, { paddingHorizontal: spacing.xl }]}>
-              <Pressable
+              <Press
                 accessibilityRole="button"
                 accessibilityLabel="Back to look and weight step"
                 hitSlop={8}
                 onPress={() => {
-                  haptics.lightTick();
+                  setStepDirection(-1);
                   setStep(1);
                 }}
                 style={{ minHeight: targets.min, justifyContent: 'center' }}
@@ -473,7 +498,7 @@ export function OnboardingScreen({
                 >
                   ‹ Back
                 </Text>
-              </Pressable>
+              </Press>
               <Text
                 style={{
                   color: palette.inkTertiary,
@@ -520,29 +545,33 @@ export function OnboardingScreen({
               {STARTER_PLANS.map((plan) => {
                 const selected = selectedPlanId === plan.id;
                 return (
-                  <Pressable
+                  <Press
                     key={plan.id}
                     testID={`onboarding-plan-${plan.id}`}
+                    depth={press.card}
+                    tilt={press.tiltCard}
+                    haptics={false}
                     accessibilityRole="radio"
                     accessibilityLabel={plan.title}
                     accessibilityState={{ selected }}
                     onPress={() => {
-                      haptics.keyTap();
+                      haptic.light();
                       setSelectedPlanId(plan.id);
                     }}
-                    style={[
-                      styles.planRow,
-                      elevation.surface,
-                      {
-                        minHeight: targets.primary * 1.5,
-                        backgroundColor: palette.surface,
-                        borderColor: selected ? palette.accent : palette.hairline,
-                        borderWidth: selected ? 1.5 : 1,
-                        borderRadius: radii.lg,
-                        padding: spacing.md,
-                        gap: spacing.md,
-                      },
-                    ]}
+                      style={[
+                        styles.planRow,
+                        elevation.surface,
+                        {
+                          minHeight: targets.primary * 1.5,
+                          backgroundColor: palette.surface,
+                          borderColor: selected ? palette.accent : palette.hairline,
+                          borderTopColor: selected ? palette.accent : palette.bevelTop,
+                          borderWidth: selected ? 1.5 : 1,
+                          borderRadius: radii.lg,
+                          padding: spacing.md,
+                          gap: spacing.md,
+                        },
+                      ]}
                   >
                     <View style={styles.planCopy}>
                       <Text
@@ -565,19 +594,31 @@ export function OnboardingScreen({
                         {plan.subtitle}
                       </Text>
                     </View>
-                    {selected ? (
-                      <View style={[styles.radioDot, { backgroundColor: palette.accent }]} />
-                    ) : null}
-                  </Pressable>
+                    {/* B2: Always render 20dp circular radio ring on every plan card */}
+                    <View
+                      testID={`onboarding-plan-radio-${plan.id}`}
+                      style={[
+                        styles.radioRing,
+                        {
+                          borderColor: selected ? palette.accent : palette.hairlineStrong,
+                        },
+                      ]}
+                    >
+                      {selected ? (
+                        <View style={[styles.radioDot, { backgroundColor: palette.accent }]} />
+                      ) : null}
+                    </View>
+                  </Press>
                 );
               })}
 
-              <Pressable
+              <Press
                 testID="onboarding-import-btn"
+                depth={press.card}
+                tilt={press.tiltCard}
                 accessibilityRole="button"
                 accessibilityLabel="Bring workouts from Notes or CSV"
                 onPress={() => {
-                  haptics.keyTap();
                   setImportPickerOpen(true);
                 }}
                 style={[
@@ -615,7 +656,7 @@ export function OnboardingScreen({
                   </Text>
                 </View>
                 <Text style={{ color: palette.inkSecondary, fontFamily: fonts.monoMedium }}>›</Text>
-              </Pressable>
+              </Press>
 
               {importedSummary ? (
                 <View
@@ -646,14 +687,19 @@ export function OnboardingScreen({
                 onPress={() => void handleFinishCalibration()}
               />
             </View>
-          </Animated.View>
+          </DirectionPanel>
         ) : null}
 
         {step === 3 ? (
           <Animated.View
             key="onb-step-3"
             entering={
-              reducedMotion ? undefined : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
+              reducedMotion
+                ? undefined
+                : FadeInDown.springify()
+                    .damping(spring.screen.damping)
+                    .stiffness(spring.screen.stiffness)
+                    .mass(spring.screen.mass)
             }
             style={[styles.revealCenter, { paddingHorizontal: spacing.xl }]}
           >
@@ -875,9 +921,17 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  radioRing: {
+    width: 20,
+    height: 20,
+    borderRadius: 99,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   radioDot: {
-    width: 14,
-    height: 14,
+    width: 10,
+    height: 10,
     borderRadius: 99,
   },
   revealCenter: {

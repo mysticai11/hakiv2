@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { loadModes, tapeReview } from '../../src/domain';
 import { getWorkingSetsCount } from '../../src/domain/analytics';
@@ -20,6 +21,15 @@ import {
   TactileButton,
   useBottomOverlayHeight,
 } from '../../src/kit';
+import {
+  ExpandableSection,
+  LIST_LAYOUT_SPRING,
+  MotionInput,
+  Press,
+  StaggerSection,
+  press,
+  useScrollDepth,
+} from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -47,6 +57,8 @@ export function WorkoutDetailScreen({
   onRepeatWorkout,
 }: WorkoutDetailScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const reducedMotion = Boolean(useReducedMotion());
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.65, baseSpotY: 0.32 });
   const insets = useSafeAreaInsets();
   const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
@@ -188,6 +200,10 @@ export function WorkoutDetailScreen({
   return (
     <EditorialSurface>
       <ScrollView
+        onScroll={scrollDepth.onScroll}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
           paddingBottom: bottomOverlayPadding,
@@ -201,9 +217,12 @@ export function WorkoutDetailScreen({
           backLabel="History"
           backTestID="detail-back-btn"
           onBack={onBack}
+          scrollDividerStyle={scrollDepth.headerDividerStyle}
           rightActions={
-            <Pressable
+            <Press
               testID="detail-share-poster-btn"
+              depth={press.button}
+              haptics={false}
               accessibilityRole="button"
               accessibilityLabel="Share Day Poster"
               onPress={() => {
@@ -225,48 +244,52 @@ export function WorkoutDetailScreen({
               <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
                 Share Poster
               </Text>
-            </Pressable>
+            </Press>
           }
         />
 
-        <TactileButton
-          testID="detail-repeat-workout-btn"
-          label={
-            repeating
-              ? 'Starting…'
-              : confirmReplaceActive && activeSession
-                ? `Replace "${activeSession.name}" & Repeat`
-                : 'Repeat Workout'
-          }
-          secondaryMeta={
-            confirmReplaceActive && activeSession
-              ? 'Tap again to replace in-progress workout'
-              : 'Start again today'
-          }
-          variant="primary"
-          disabled={repeating}
-          onPress={() => {
-            if (repeating) return;
-            if (activeSession && !confirmReplaceActive) {
-              haptics.lightTick();
-              setConfirmReplaceActive(true);
-              return;
+        <StaggerSection index={0}>
+          <TactileButton
+            testID="detail-repeat-workout-btn"
+            label={
+              repeating
+                ? 'Starting…'
+                : confirmReplaceActive && activeSession
+                  ? `Replace "${activeSession.name}" & Repeat`
+                  : 'Repeat Workout'
             }
-            setRepeating(true);
-            void repeatWorkoutSession(workout, getLocalDateKey(Date.now()), Date.now())
-              .then(() => {
-                setConfirmReplaceActive(false);
-                onRepeatWorkout?.();
-              })
-              .finally(() => {
-                setRepeating(false);
-              });
-          }}
-        />
+            secondaryMeta={
+              confirmReplaceActive && activeSession
+                ? 'Tap again to replace in-progress workout'
+                : 'Start again today'
+            }
+            variant="primary"
+            loading={repeating}
+            disabled={repeating}
+            onPress={() => {
+              if (repeating) return;
+              if (activeSession && !confirmReplaceActive) {
+                haptics.lightTick();
+                setConfirmReplaceActive(true);
+                return;
+              }
+              setRepeating(true);
+              void repeatWorkoutSession(workout, getLocalDateKey(Date.now()), Date.now())
+                .then(() => {
+                  setConfirmReplaceActive(false);
+                  onRepeatWorkout?.();
+                })
+                .finally(() => {
+                  setRepeating(false);
+                });
+            }}
+          />
+        </StaggerSection>
 
         {/* Tape Review Card */}
         {review ? (
-          <View
+          <StaggerSection
+            index={1}
             testID="detail-tape-review-card"
             style={[
               styles.card,
@@ -339,11 +362,13 @@ export function WorkoutDetailScreen({
                 ))}
               </View>
             ) : null}
-          </View>
+          </StaggerSection>
         ) : null}
 
         {restBars.length > 0 ? (
-          <RestPacingStrip title="Rest interval pacing" intervals={restBars} />
+          <StaggerSection index={2}>
+            <RestPacingStrip title="Rest interval pacing" intervals={restBars} />
+          </StaggerSection>
         ) : null}
 
         {workout.notes ? (
@@ -383,8 +408,10 @@ export function WorkoutDetailScreen({
         {/* Exercise & Set Ledger (with inline B6 edit/delete) */}
         <View style={{ gap: spacing.md }}>
           {workout.exercises.map((ex, eIdx) => (
-            <View
+            <StaggerSection
               key={ex.id}
+              index={Math.min(5, eIdx + 2)}
+              layoutSpring
               style={[
                 styles.card,
                 elevation.surface,
@@ -398,7 +425,9 @@ export function WorkoutDetailScreen({
                 },
               ]}
             >
-              <Pressable
+              <Press
+                depth={press.card}
+                haptics={false}
                 accessibilityRole="button"
                 accessibilityLabel={`Open progress for ${ex.name}`}
                 onPress={() => {
@@ -426,7 +455,7 @@ export function WorkoutDetailScreen({
                 >
                   Progress ›
                 </Text>
-              </Pressable>
+              </Press>
 
               {ex.sets.map((s, sIdx) => {
                 const rowKey = `${ex.id}-${s.id}`;
@@ -434,8 +463,9 @@ export function WorkoutDetailScreen({
                 const displayWeight = s.weightKg !== null ? formatLoadNumber(s.weightKg, unit) : 'BW';
 
                 return (
-                  <View
+                  <Animated.View
                     key={s.id}
+                    layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
                     style={[
                       styles.setItem,
                       {
@@ -457,8 +487,8 @@ export function WorkoutDetailScreen({
                         ]}
                       >
                         {s.setType === 'warmup'
-                          ? `W  /  ${displayWeight} ${unit} × ${s.reps}`
-                          : `Set ${s.setNumber}  /  ${displayWeight} ${unit} × ${s.reps}${typeof s.rir === 'number' ? `  (${s.rir} left)` : ''}`}
+                          ? `W   ${displayWeight} ${unit} × ${s.reps}`
+                          : `Set ${s.setNumber}   ${displayWeight} ${unit} × ${s.reps}${typeof s.rir === 'number' ? `  (${s.rir} left)` : ''}`}
                       </Text>
 
                       <View style={styles.rowActions}>
@@ -473,9 +503,11 @@ export function WorkoutDetailScreen({
                             PR
                           </Text>
                         ) : null}
-                        <Pressable
+                        <Press
                           testID={`detail-edit-set-${eIdx}-${sIdx}`}
+                          depth={press.button}
                           accessibilityRole="button"
+                          accessibilityState={{ expanded: isEditing }}
                           accessibilityLabel={`Edit set ${s.setNumber} of ${ex.name}`}
                           onPress={() => {
                             if (isEditing) {
@@ -499,13 +531,13 @@ export function WorkoutDetailScreen({
                           >
                             {isEditing ? 'Cancel' : 'Edit'}
                           </Text>
-                        </Pressable>
+                        </Press>
                       </View>
                     </View>
 
-                    {isEditing ? (
+                    <ExpandableSection expanded={isEditing}>
                       <View style={[styles.editDrawer, { gap: spacing.xs, marginTop: spacing.xs }]}>
-                        <TextInput
+                        <MotionInput
                           testID={`detail-weight-input-${eIdx}-${sIdx}`}
                           accessibilityLabel={`Set ${s.setNumber} weight`}
                           accessibilityHint={`Enter weight in ${unit}`}
@@ -513,19 +545,10 @@ export function WorkoutDetailScreen({
                           value={editWeightStr}
                           onChangeText={setEditWeightStr}
                           placeholder={unit}
-                          placeholderTextColor={palette.inkTertiary}
-                          style={[
-                            styles.editInput,
-                            {
-                              backgroundColor: palette.well,
-                              borderColor: palette.wellBorder,
-                              borderRadius: radii.sm,
-                              color: palette.inkPrimary,
-                              fontFamily: fonts.monoRegular,
-                            },
-                          ]}
+                          containerStyle={styles.editField}
+                          inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 44, paddingHorizontal: 10 }}
                         />
-                        <TextInput
+                        <MotionInput
                           testID={`detail-reps-input-${eIdx}-${sIdx}`}
                           accessibilityLabel={`Set ${s.setNumber} reps`}
                           accessibilityHint="Enter completed repetitions"
@@ -533,17 +556,8 @@ export function WorkoutDetailScreen({
                           value={editRepsStr}
                           onChangeText={setEditRepsStr}
                           placeholder="Reps"
-                          placeholderTextColor={palette.inkTertiary}
-                          style={[
-                            styles.editInput,
-                            {
-                              backgroundColor: palette.well,
-                              borderColor: palette.wellBorder,
-                              borderRadius: radii.sm,
-                              color: palette.inkPrimary,
-                              fontFamily: fonts.monoRegular,
-                            },
-                          ]}
+                          containerStyle={styles.editField}
+                          inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 44, paddingHorizontal: 10 }}
                         />
                         <TactileButton
                           testID={`detail-save-set-${eIdx}-${sIdx}`}
@@ -558,11 +572,11 @@ export function WorkoutDetailScreen({
                           onPress={() => void handleDeleteSet(eIdx, sIdx)}
                         />
                       </View>
-                    ) : null}
-                  </View>
+                    </ExpandableSection>
+                  </Animated.View>
                 );
               })}
-            </View>
+            </StaggerSection>
           ))}
         </View>
 
@@ -634,11 +648,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
   },
-  editInput: {
-    borderWidth: 1,
-    minWidth: 72,
-    minHeight: 44,
-    paddingHorizontal: 10,
+  editField: {
+    width: 84,
   },
   tabnum: {
     fontVariant: ['tabular-nums'],

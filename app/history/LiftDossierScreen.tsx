@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { dossier } from '../../src/domain';
 import { formatDateShort, formatLoadWithUnit, formatSessionCount } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
@@ -11,6 +11,12 @@ import {
   TactileButton,
   useBottomOverlayHeight,
 } from '../../src/kit';
+import {
+  AnimatedProgressBar,
+  MotionInput,
+  StaggerSection,
+  useScrollDepth,
+} from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -30,6 +36,7 @@ export interface LiftDossierScreenProps {
  */
 export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.62, baseSpotY: 0.3 });
   const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
@@ -41,6 +48,7 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
   const [range, setRange] = useState<dossier.DossierRange>('All');
   const [noteDraft, setNoteDraft] = useState(() => stickyNotes[exerciseId] ?? '');
   const [noteSaved, setNoteSaved] = useState(false);
+  const [noteSavedFlash, setNoteSavedFlash] = useState(0);
 
   const dossierModel = useMemo(
     () =>
@@ -67,9 +75,20 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
     [dossierModel.curve, unit]
   );
 
+  const benchmarkProgress =
+    dossierModel.standards && dossierModel.currentE1rmKg !== null
+      ? dossierModel.standards.nextTargetKg && dossierModel.standards.nextTargetKg > 0
+        ? Math.min(1, dossierModel.currentE1rmKg / dossierModel.standards.nextTargetKg)
+        : 1
+      : 0;
+
   return (
     <EditorialSurface>
       <ScrollView
+        onScroll={scrollDepth.onScroll}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
           paddingBottom: bottomOverlayPadding,
@@ -87,6 +106,7 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
           backLabel="Back"
           backTestID="dossier-back-btn"
           onBack={onBack}
+          scrollDividerStyle={scrollDepth.headerDividerStyle}
         />
 
         <SlidingTrackSelector
@@ -96,27 +116,31 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
           options={dossier.DOSSIER_RANGES.map((r) => ({ value: r, label: r, testID: `dossier-range-${r}` }))}
         />
 
-        <LineCurveChart
-          headline="Estimated 1-Rep Max curve"
-          points={curvePoints}
-          referenceValue={dossierModel.peakE1rmKg}
-          referenceLabel="All-time peak"
-          unitLabel={unit}
-          accessibilitySummary={
-            dossierModel.rangeChange
-              ? `Changed ${dossierModel.rangeChange.deltaPct >= 0 ? '+' : ''}${Math.round(dossierModel.rangeChange.deltaPct)}% over ${range}`
-              : 'Estimated strength trend'
-          }
-        />
+        <StaggerSection index={0}>
+          <LineCurveChart
+            headline="Estimated 1-Rep Max curve"
+            points={curvePoints}
+            referenceValue={dossierModel.peakE1rmKg}
+            referenceLabel="All-time peak"
+            unitLabel={unit}
+            accessibilitySummary={
+              dossierModel.rangeChange
+                ? `Changed ${dossierModel.rangeChange.deltaPct >= 0 ? '+' : ''}${Math.round(dossierModel.rangeChange.deltaPct)}% over ${range}`
+                : 'Estimated strength trend'
+            }
+          />
+        </StaggerSection>
 
         {/* Plateau & Momentum Note */}
-        <View
+        <StaggerSection
+          index={1}
           style={[
             styles.card,
             elevation.surface,
             {
               backgroundColor: palette.surface,
               borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
               borderRadius: radii.lg,
               padding: spacing.md,
               gap: 4,
@@ -129,11 +153,12 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
           <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
             {dossierModel.plateau.message}
           </Text>
-        </View>
+        </StaggerSection>
 
         {/* Estimated Rep-Max Matrix */}
         {dossierModel.repMaxMatrix.length > 0 ? (
-          <View
+          <StaggerSection
+            index={2}
             testID="dossier-repmax-card"
             style={[
               styles.card,
@@ -141,6 +166,7 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
               {
                 backgroundColor: palette.surface,
                 borderColor: palette.hairline,
+                borderTopColor: palette.bevelTop,
                 borderRadius: radii.lg,
                 padding: spacing.md,
                 gap: spacing.xs,
@@ -163,11 +189,12 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
                 </Text>
               </View>
             ))}
-          </View>
+          </StaggerSection>
         ) : null}
 
         {/* Approximate Strength Standards */}
-        <View
+        <StaggerSection
+          index={3}
           testID="dossier-standards-card"
           style={[
             styles.card,
@@ -175,6 +202,7 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
             {
               backgroundColor: palette.surface,
               borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
               borderRadius: radii.lg,
               padding: spacing.md,
               gap: spacing.sm,
@@ -195,10 +223,15 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
             ]}
           />
           {dossierModel.standards ? (
-            <View style={{ gap: 4 }}>
+            <View style={{ gap: spacing.xs }}>
               <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.rowTitle.fontSize }}>
                 {`${dossierModel.standards.level.toUpperCase()} (${dossierModel.standards.bodyweightRatio}× body weight)`}
               </Text>
+              <AnimatedProgressBar
+                progress={benchmarkProgress}
+                tone={benchmarkProgress >= 1 ? 'sage' : 'accent'}
+                height={7}
+              />
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
                 {dossierModel.standards.nextTargetKg && dossierModel.standards.nextLevel
                   ? `Approximate guide toward ${dossierModel.standards.nextLevel}: ${formatLoadWithUnit(dossierModel.standards.nextTargetKg, unit)}`
@@ -210,16 +243,18 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
               Approximate guide available once bodyweight weigh-ins and compound sets are logged.
             </Text>
           )}
-        </View>
+        </StaggerSection>
 
         {/* Persistent Lift Cue Note */}
-        <View
+        <StaggerSection
+          index={4}
           style={[
             styles.card,
             elevation.surface,
             {
               backgroundColor: palette.surface,
               borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
               borderRadius: radii.lg,
               padding: spacing.md,
               gap: spacing.sm,
@@ -227,42 +262,33 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
           ]}
         >
           <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
-            LIFT SETUP CUE (PERSISTS ACROSS SESSIONS)
+            EXERCISE SETUP CUE (PERSISTS ACROSS SESSIONS)
           </Text>
-          <TextInput
+          <MotionInput
             testID="dossier-note-input"
             accessibilityLabel="Persistent cue note for this exercise"
             accessibilityHint="Shown automatically during workouts"
             placeholder="Pin height, bench angle, grip width…"
-            placeholderTextColor={palette.inkTertiary}
             value={noteDraft}
+            savedFlashCount={noteSavedFlash}
             onChangeText={(t) => {
               setNoteDraft(t);
               setNoteSaved(false);
             }}
-            style={[
-              styles.noteInput,
-              {
-                backgroundColor: palette.well,
-                borderColor: palette.wellBorder,
-                borderRadius: radii.md,
-                color: palette.inkPrimary,
-                fontFamily: fonts.sansRegular,
-                paddingHorizontal: spacing.md,
-              },
-            ]}
           />
           <TactileButton
             testID="dossier-save-note-btn"
             label={noteSaved ? 'Cue Saved' : 'Save Setup Cue'}
+            completed={noteSaved}
             variant="secondary"
             onPress={() => {
               void saveExerciseStickyNote(exerciseId, noteDraft);
               haptics.confirm();
               setNoteSaved(true);
+              setNoteSavedFlash((c) => c + 1);
             }}
           />
-        </View>
+        </StaggerSection>
       </ScrollView>
     </EditorialSurface>
   );

@@ -1,5 +1,6 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { Press } from '../src/motion';
 import { BLANK_SLATE_SURFACE } from '../src/theme/blankSlatePalette';
 import { useTheme } from '../src/theme';
 
@@ -53,7 +54,7 @@ export function BlankSlateRoot({
       </Text>
 
       {vaultStatus === 'error' && onRetry ? (
-        <Pressable
+        <Press
           testID="vault-retry-btn"
           accessibilityRole="button"
           accessibilityLabel="Retry loading your training log"
@@ -78,7 +79,7 @@ export function BlankSlateRoot({
           >
             Try Again
           </Text>
-        </Pressable>
+        </Press>
       ) : null}
     </View>
   );

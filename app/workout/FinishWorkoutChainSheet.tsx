@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { loadModes, tapeReview } from '../../src/domain';
 import { getWorkingSetsCount } from '../../src/domain/analytics';
-import { formatDuration, formatTonnage } from '../../src/domain/formatters';
+import { formatDuration, formatTonnage, plural } from '../../src/domain/formatters';
 import type { WorkoutRecord } from '../../src/domain/types';
 import {
   ArchivalPixelSeal,
@@ -11,6 +11,7 @@ import {
   RestPacingStrip,
   TactileButton,
 } from '../../src/kit';
+import { Press } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -37,7 +38,7 @@ export function FinishWorkoutChainSheet({
   onCompletedDone,
   onShareDayPoster,
 }: FinishWorkoutChainSheetProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
@@ -320,7 +321,7 @@ export function FinishWorkoutChainSheet({
                 marginTop: 2,
               }}
             >
-              {`${draftStats.sets} completed working sets   ${formatTonnage(draftStats.volumeKg, unit).compact}   ${formatDuration(resolvedDurationMinutes)}`}
+              {`${plural(draftStats.sets, 'completed working set')}   ${formatTonnage(draftStats.volumeKg, unit).compact}   ${formatDuration(resolvedDurationMinutes)}`}
             </Text>
           </View>
 
@@ -439,24 +440,38 @@ export function FinishWorkoutChainSheet({
             onPress={() => void handleSaveWorkout()}
           />
 
-          <View
-            style={{
-              borderTopWidth: 1,
-              borderTopColor: palette.hairline,
-              marginTop: spacing.sm,
-              paddingTop: spacing.lg,
-            }}
-          >
-            <TactileButton
+          <View style={{ marginTop: spacing.xl, alignItems: 'center' }}>
+            <Press
               testID="finish-discard-btn"
-              label={
+              haptics={false}
+              accessibilityRole="button"
+              accessibilityLabel={
                 confirmDiscard
-                  ? `Tap again to discard ${draftStats.sets} ${draftStats.sets === 1 ? 'set' : 'sets'}`
-                  : 'Discard Workout'
+                  ? `Confirm discarding ${plural(draftStats.sets, 'set')}`
+                  : 'Discard workout'
               }
-              variant="danger"
               onPress={() => void handleDiscard()}
-            />
+              style={[
+                styles.discardLink,
+                {
+                  minHeight: targets.stepper,
+                  paddingHorizontal: spacing.lg,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: palette.danger,
+                  fontFamily: confirmDiscard ? fonts.sansSemiBold : fonts.sansMedium,
+                  fontSize: typeScale.meta.fontSize,
+                  textAlign: 'center',
+                }}
+              >
+                {confirmDiscard
+                  ? `Discard ${plural(draftStats.sets, 'set')}? This cannot be undone.`
+                  : 'Discard Workout'}
+              </Text>
+            </Press>
           </View>
         </View>
       )}
@@ -494,6 +509,10 @@ const styles = StyleSheet.create({
   },
   flexCol: {
     flex: 1,
+  },
+  discardLink: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabnum: {
     fontVariant: ['tabular-nums'],

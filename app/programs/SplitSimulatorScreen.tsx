@@ -1,11 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, {
-  Easing,
-  FadeInDown,
-  LinearTransition,
-  useReducedMotion,
-} from 'react-native-reanimated';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { programStudio, splitSimulator } from '../../src/domain';
 import { EXERCISE_CATALOG, getExerciseById, searchExercises } from '../../src/domain/exercises/catalog';
 import { formatMuscleLabel, plural } from '../../src/domain/formatters';
@@ -39,6 +35,16 @@ import {
   useBottomOverlayHeight,
   useToast,
 } from '../../src/kit';
+import {
+  ExpandableSection,
+  LIST_LAYOUT_SPRING,
+  MotionInput,
+  Press,
+  RollingNumber,
+  StaggerSection,
+  press,
+  useScrollDepth,
+} from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -90,8 +96,9 @@ const REP_RANGES: readonly { readonly min: number; readonly max: number; readonl
  * - Calibrated `Save Plan` reveal (`PlanCalibrationSheet` + Tier-3 `<Atlas>` burst).
  */
 export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.34, baseSpotY: 0.3 });
   const bottomOverlayPadding = useBottomOverlayHeight();
   const { showToast } = useToast();
   const preset = usePreferencesStore((s) => s.volumeLandmarkPreset);
@@ -359,6 +366,10 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
     setSavedSnapshotJson(JSON.stringify(draftProgram));
     haptics.confirm();
     setSaveBanner('Weekly plan saved and calibrated.');
+    showToast({
+      message: 'Weekly plan saved and calibrated',
+      tone: 'success',
+    });
     setCalibrationOpen(true);
   };
 
@@ -378,18 +389,15 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
     return searchExercises(q, '', customExercises).slice(0, 16);
   }, [liftSearch, customExercises]);
 
-  const cardEnter = (idx: number) =>
-    reducedMotion
-      ? undefined
-      : FadeInDown.delay(idx * 45)
-          .duration(motion.durationMs.normal)
-          .easing(Easing.out(Easing.cubic));
-
-  const layoutAnim = reducedMotion ? undefined : LinearTransition.springify().damping(22).stiffness(280);
+  const layoutAnim = reducedMotion ? undefined : LIST_LAYOUT_SPRING;
 
   return (
     <EditorialSurface>
       <ScrollView
+        onScroll={scrollDepth.onScroll}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
           paddingBottom: bottomOverlayPadding,
@@ -403,9 +411,11 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
           backLabel="Programs"
           backTestID="split-back-btn"
           onBack={handleRequestBack}
+          scrollDividerStyle={scrollDepth.headerDividerStyle}
           rightActions={
-            <Pressable
+            <Press
               testID="split-save-btn"
+              haptics={false}
               accessibilityRole="button"
               accessibilityLabel="Save and calibrate weekly plan"
               accessibilityState={{ disabled: !isDirty }}
@@ -433,11 +443,11 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
               >
                 {isDirty ? 'Save Plan' : 'Saved'}
               </Text>
-            </Pressable>
+            </Press>
           }
         />
 
-        {confirmLeaveUnsaved ? (
+        <ExpandableSection expanded={confirmLeaveUnsaved}>
           <View
             testID="split-unsaved-banner"
             style={[
@@ -471,34 +481,23 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
               />
             </View>
           </View>
-        ) : null}
+        </ExpandableSection>
 
-        <Animated.View entering={cardEnter(0)} style={{ gap: spacing.xs }}>
-          <TextInput
+        <StaggerSection index={0} style={{ gap: spacing.xs }}>
+          <MotionInput
             testID="split-name-input"
             accessibilityLabel="Weekly plan name"
             accessibilityHint="Rename your custom or active workout split"
             value={draftProgram.name}
             onChangeText={(name) => commitDraftProgram({ ...draftProgram, name })}
             placeholder="Custom Split Name"
-            placeholderTextColor={palette.inkTertiary}
-            style={[
-              styles.planNameInput,
-              {
-                backgroundColor: palette.well,
-                borderColor: palette.wellBorder,
-                borderRadius: radii.md,
-                color: palette.inkPrimary,
-                fontFamily: fonts.sansSemiBold,
-                paddingHorizontal: spacing.md,
-              },
-            ]}
+            inputStyle={{ fontFamily: fonts.sansSemiBold }}
           />
-        </Animated.View>
+        </StaggerSection>
 
         {/* Live Analysis Ribbon */}
-        <Animated.View
-          entering={cardEnter(1)}
+        <StaggerSection
+          index={1}
           testID="split-analysis-ribbon"
           style={[
             styles.ribbon,
@@ -506,6 +505,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
             {
               backgroundColor: palette.surface,
               borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
               borderRadius: radii.lg,
               padding: spacing.md,
               gap: spacing.sm,
@@ -532,11 +532,14 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
             <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
               WEEKLY SETS
             </Text>
-            <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
-              {Math.round(simulation.totalWeeklySets)}
-            </Text>
+            <RollingNumber
+              value={String(Math.round(simulation.totalWeeklySets))}
+              numeric={Math.round(simulation.totalWeeklySets)}
+              lineHeight={typeScale.rowTitle.lineHeight}
+              textStyle={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}
+            />
           </View>
-        </Animated.View>
+        </StaggerSection>
 
         {saveBanner ? (
           <Text
@@ -559,9 +562,9 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
 
         {/* Science-Backed Suggestions + Non-Punitive Skip Controls */}
         {addMissingSuggestions.length > 0 ? (
-          <Animated.View
-            entering={cardEnter(2)}
-            layout={layoutAnim}
+          <StaggerSection
+            index={2}
+            layoutSpring
             testID="split-gaps-card"
             style={[
               styles.card,
@@ -569,6 +572,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
               {
                 backgroundColor: palette.surface,
                 borderColor: palette.accentBorder,
+                borderTopColor: palette.bevelTop,
                 borderRadius: radii.lg,
                 padding: spacing.md,
                 gap: spacing.sm,
@@ -597,7 +601,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                   {addMissingSuggestions
                     .slice(0, 3)
                     .map((s) => `${formatMuscleLabel(s.muscle)} (needs +${s.setsDelta} sets)`)
-                    .join('  /  ')}
+                    .join('   ')}
                 </Text>
               </View>
               <TactileButton
@@ -633,8 +637,9 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                   </Text>
                   <View style={[styles.twoUp, { gap: spacing.xs, marginTop: spacing.xxs }]}>
                     {pickDef ? (
-                      <Pressable
+                      <Press
                         testID={`split-suggest-add-${s.muscle}`}
+                        haptics={false}
                         accessibilityRole="button"
                         accessibilityLabel={`Add ${pickDef.name} for ${formatMuscleLabel(s.muscle)}`}
                         onPress={() => handleAddSuggestionForMuscle(pickDef.id)}
@@ -652,10 +657,11 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                         <Text style={{ color: palette.accent, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
                           {`+ Add ${pickDef.name}`}
                         </Text>
-                      </Pressable>
+                      </Press>
                     ) : null}
-                    <Pressable
+                    <Press
                       testID={`split-suggest-skip-${s.muscle}`}
+                      haptics={false}
                       accessibilityRole="button"
                       accessibilityLabel={`Skip ${formatMuscleLabel(s.muscle)} from this split without penalty`}
                       onPress={() => void handleSkipMuscle(s.muscle)}
@@ -673,12 +679,12 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                       <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
                         Skip Muscle
                       </Text>
-                    </Pressable>
+                    </Press>
                   </View>
                 </View>
               );
             })}
-          </Animated.View>
+          </StaggerSection>
         ) : (
           <Text
             style={{
@@ -713,9 +719,10 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
             </Text>
             <View style={[styles.skippedWrap, { gap: spacing.xs }]}>
               {excludedMuscles.map((muscle) => (
-                <Pressable
+                <Press
                   key={muscle}
                   testID={`split-restore-muscle-${muscle}`}
+                  haptics={false}
                   accessibilityRole="button"
                   accessibilityLabel={`Restore ${formatMuscleLabel(muscle)} to split tracking`}
                   onPress={() => void handleSkipMuscle(muscle)}
@@ -733,13 +740,13 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                   <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
                     {`Restore ${formatMuscleLabel(muscle)}`}
                   </Text>
-                </Pressable>
+                </Press>
               ))}
             </View>
           </View>
         ) : null}
 
-        {/* Preset Switcher */}
+        {/* Preset Switcher with Edge Fade + Snap (`B4`) */}
         <View style={{ gap: spacing.xs }}>
           <Text
             style={{
@@ -750,46 +757,62 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
           >
             SPLIT PRESETS
           </Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingEnd: spacing.lg }}
-          >
-            <View style={[styles.presetRow, { gap: spacing.xs }]}>
-              {PRESET_OPTIONS.map((opt) => {
-                const active = activePresetId === opt.id || draftProgram.name === opt.label;
-                return (
-                  <Pressable
-                    key={opt.id}
-                    testID={`split-preset-${opt.id}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => handleLoadPreset(opt.id)}
-                    style={[
-                      styles.presetChip,
-                      {
-                        minHeight: targets.min,
-                        backgroundColor: active ? palette.ctaFill : palette.well,
-                        borderColor: active ? palette.accentBorder : palette.wellBorder,
-                        borderRadius: radii.pill,
-                        paddingHorizontal: spacing.md,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        color: active ? palette.ctaInk : palette.inkPrimary,
-                        fontFamily: fonts.sansMedium,
-                        fontSize: typeScale.meta.fontSize,
-                      }}
+          <View style={styles.chipScrollWrap}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              snapToAlignment="start"
+              decelerationRate="fast"
+              contentContainerStyle={{ paddingEnd: spacing.xxl }}
+            >
+              <View style={[styles.presetRow, { gap: spacing.xs }]}>
+                {PRESET_OPTIONS.map((opt) => {
+                  const active = activePresetId === opt.id || draftProgram.name === opt.label;
+                  return (
+                    <Press
+                      key={opt.id}
+                      testID={`split-preset-${opt.id}`}
+                      haptics={false}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => handleLoadPreset(opt.id)}
+                      style={[
+                        styles.presetChip,
+                        {
+                          minHeight: targets.min,
+                          backgroundColor: active ? palette.ctaFill : palette.well,
+                          borderColor: active ? palette.accentBorder : palette.wellBorder,
+                          borderRadius: radii.pill,
+                          paddingHorizontal: spacing.md,
+                        },
+                      ]}
                     >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                      <Text
+                        style={{
+                          color: active ? palette.ctaInk : palette.inkPrimary,
+                          fontFamily: fonts.sansMedium,
+                          fontSize: typeScale.meta.fontSize,
+                        }}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Press>
+                  );
+                })}
+              </View>
+            </ScrollView>
+            <View pointerEvents="none" style={styles.chipEdgeFade}>
+              <Svg width={28} height={48} viewBox="0 0 28 48">
+                <Defs>
+                  <LinearGradient id="presetFade" x1="0" y1="0" x2="1" y2="0">
+                    <Stop offset="0" stopColor={palette.ground} stopOpacity="0" />
+                    <Stop offset="1" stopColor={palette.ground} stopOpacity="0.96" />
+                  </LinearGradient>
+                </Defs>
+                <Rect x={0} y={0} width={28} height={48} fill="url(#presetFade)" />
+              </Svg>
             </View>
-          </ScrollView>
+          </View>
         </View>
 
         {/* Mon-Sun Editable Schedule */}
@@ -832,23 +855,18 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
             <View style={styles.dayHead}>
               <View style={{ flex: 1 }}>
                 {activeDay ? (
-                  <TextInput
+                  <MotionInput
                     testID="split-day-title-input"
                     accessibilityLabel="Workout day title"
                     accessibilityHint="Rename the selected workout day"
                     value={activeDay.title}
                     onChangeText={handleRenameDay}
-                    style={[
-                      styles.dayTitleInput,
-                      {
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.displayMedium,
-                        fontSize: typeScale.rowTitle.fontSize,
-                        borderColor: palette.hairline,
-                        borderRadius: radii.sm,
-                        paddingHorizontal: spacing.xs,
-                      },
-                    ]}
+                    inputStyle={{
+                      fontFamily: fonts.displayMedium,
+                      fontSize: typeScale.rowTitle.fontSize,
+                      minHeight: 44,
+                      paddingVertical: 6,
+                    }}
                   />
                 ) : (
                   <Text
@@ -869,12 +887,13 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                     marginTop: 2,
                   }}
                 >
-                  {activeDay ? `${activeDay.lifts.length} planned lifts` : 'Scheduled rest day'}
+                  {activeDay ? plural(activeDay.lifts.length, 'planned exercise') : 'Scheduled rest day'}
                 </Text>
               </View>
 
-              <Pressable
+              <Press
                 testID="split-toggle-rest-btn"
+                haptics={false}
                 accessibilityRole="button"
                 accessibilityLabel={activeDay ? 'Mark day as rest day' : 'Assign training day'}
                 onPress={handleToggleDayRest}
@@ -898,70 +917,88 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                 >
                   {activeDay ? 'Set Rest Day' : 'Make Workout Day'}
                 </Text>
-              </Pressable>
+              </Press>
             </View>
 
-            {/* Day Management Row: Assign Existing Day / New Day */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingEnd: spacing.lg }}
-            >
-              <View style={[styles.presetRow, { gap: spacing.xs }]}>
-                {draftProgram.days.map((d) => {
-                  const assignedHere = activeDay?.id === d.id;
-                  return (
-                    <Pressable
-                      key={d.id}
-                      testID={`split-assign-day-${d.id}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: assignedHere }}
-                      onPress={() => handleAssignExistingDay(d.id)}
-                      style={[
-                        styles.presetChip,
-                        {
-                          minHeight: targets.min,
-                          backgroundColor: assignedHere ? palette.surfaceElevated : palette.well,
-                          borderColor: assignedHere ? palette.accentBorder : palette.wellBorder,
-                          borderRadius: radii.pill,
-                          paddingHorizontal: spacing.md,
-                        },
-                      ]}
-                    >
-                      <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
-                        {d.title}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-                <Pressable
-                  testID="split-new-day-btn"
-                  accessibilityRole="button"
-                  accessibilityLabel="Add new custom training day"
-                  onPress={handleAddNewDay}
-                  style={[
-                    styles.presetChip,
-                    {
-                      minHeight: targets.min,
-                      backgroundColor: palette.well,
-                      borderColor: palette.accentBorder,
-                      borderRadius: radii.pill,
-                      paddingHorizontal: spacing.md,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: palette.accent, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
-                    + New Day
-                  </Text>
-                </Pressable>
+            {/* Day Management Row with Edge Fade + Snap (`B4`) */}
+            <View style={styles.chipScrollWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                snapToAlignment="start"
+                decelerationRate="fast"
+                contentContainerStyle={{ paddingEnd: spacing.xxl }}
+              >
+                <View style={[styles.presetRow, { gap: spacing.xs }]}>
+                  {draftProgram.days.map((d) => {
+                    const assignedHere = activeDay?.id === d.id;
+                    return (
+                      <Press
+                        key={d.id}
+                        testID={`split-assign-day-${d.id}`}
+                        haptics={false}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: assignedHere }}
+                        onPress={() => handleAssignExistingDay(d.id)}
+                        style={[
+                          styles.presetChip,
+                          {
+                            minHeight: targets.min,
+                            backgroundColor: assignedHere ? palette.surfaceElevated : palette.well,
+                            borderColor: assignedHere ? palette.accentBorder : palette.wellBorder,
+                            borderRadius: radii.pill,
+                            paddingHorizontal: spacing.md,
+                          },
+                        ]}
+                      >
+                        <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+                          {d.title}
+                        </Text>
+                      </Press>
+                    );
+                  })}
+                  <Press
+                    testID="split-new-day-btn"
+                    haptics={false}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add new custom training day"
+                    onPress={handleAddNewDay}
+                    style={[
+                      styles.presetChip,
+                      {
+                        minHeight: targets.min,
+                        backgroundColor: palette.well,
+                        borderColor: palette.accentBorder,
+                        borderRadius: radii.pill,
+                        paddingHorizontal: spacing.md,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: palette.accent, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
+                      + New Day
+                    </Text>
+                  </Press>
+                </View>
+              </ScrollView>
+              <View pointerEvents="none" style={styles.chipEdgeFade}>
+                <Svg width={28} height={48} viewBox="0 0 28 48">
+                  <Defs>
+                    <LinearGradient id="dayChipFade" x1="0" y1="0" x2="1" y2="0">
+                      <Stop offset="0" stopColor={palette.surface} stopOpacity="0" />
+                      <Stop offset="1" stopColor={palette.surface} stopOpacity="0.96" />
+                    </LinearGradient>
+                  </Defs>
+                  <Rect x={0} y={0} width={28} height={48} fill="url(#dayChipFade)" />
+                </Svg>
               </View>
-            </ScrollView>
+            </View>
 
             {activeDay ? (
               <View style={{ gap: spacing.xs }}>
                 <View style={[styles.twoUp, { gap: spacing.xs }]}>
-                  <Pressable
+                  <Press
                     testID="split-dup-day-btn"
+                    haptics={false}
                     accessibilityRole="button"
                     accessibilityLabel="Duplicate selected workout day"
                     onPress={handleDuplicateDay}
@@ -973,7 +1010,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                     <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
                       Duplicate Workout
                     </Text>
-                  </Pressable>
+                  </Press>
                 </View>
 
                 {activeDay.lifts.map((lift, lIdx) => {
@@ -996,8 +1033,9 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                       ]}
                     >
                       <View style={styles.liftTopRow}>
-                        <Pressable
+                        <Press
                           testID={`split-lift-drag-${lIdx}`}
+                          haptics={false}
                           accessibilityRole="button"
                           accessibilityLabel={`Reorder ${liftDisplayName}`}
                           onPress={() => {
@@ -1007,7 +1045,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                           style={[styles.stepMini, { minWidth: 36, backgroundColor: 'transparent', borderColor: 'transparent' }]}
                         >
                           <DragHandleIcon size={16} color={palette.inkTertiary} />
-                        </Pressable>
+                        </Press>
                         <View style={{ flex: 1 }}>
                           <Text
                             numberOfLines={2}
@@ -1032,8 +1070,9 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                             {`${plural(lift.sets, 'set')} × ${lift.repMin}–${lift.repMax}   ${lift.restSec}s rest   ${lift.targetRir ?? 2} reps left`}
                           </Text>
                         </View>
-                        <Pressable
+                        <Press
                           testID={`split-lift-more-${lIdx}`}
+                          haptics={false}
                           accessibilityRole="button"
                           accessibilityLabel={`Options for ${liftDisplayName}`}
                           onPress={() => {
@@ -1043,10 +1082,10 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                           style={[styles.stepMini, { backgroundColor: palette.surface, borderColor: palette.hairline }]}
                         >
                           <MoreDotsIcon size={16} color={palette.inkPrimary} />
-                        </Pressable>
+                        </Press>
                       </View>
 
-                      {menuOpen ? (
+                      <ExpandableSection expanded={menuOpen}>
                         <View
                           testID={`split-lift-menu-${lIdx}`}
                           style={[
@@ -1059,8 +1098,9 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                             },
                           ]}
                         >
-                          <Pressable
+                          <Press
                             testID={`split-lift-up-${lIdx}`}
+                            haptics={false}
                             accessibilityRole="button"
                             accessibilityLabel={`Move ${liftDisplayName} earlier`}
                             disabled={lIdx === 0}
@@ -1073,9 +1113,10 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                             <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.monoMicro.fontSize }}>
                               ↑ Move up
                             </Text>
-                          </Pressable>
-                          <Pressable
+                          </Press>
+                          <Press
                             testID={`split-lift-down-${lIdx}`}
+                            haptics={false}
                             accessibilityRole="button"
                             accessibilityLabel={`Move ${liftDisplayName} later`}
                             disabled={lIdx === activeDay.lifts.length - 1}
@@ -1092,9 +1133,10 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                             <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.monoMicro.fontSize }}>
                               ↓ Move down
                             </Text>
-                          </Pressable>
-                          <Pressable
+                          </Press>
+                          <Press
                             testID={`split-lift-remove-${lIdx}`}
+                            haptics={false}
                             accessibilityRole="button"
                             accessibilityLabel={`Remove ${liftDisplayName}`}
                             onPress={() => handleRemoveLift(lIdx)}
@@ -1103,31 +1145,34 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                             <Text style={{ color: palette.danger, fontFamily: fonts.sansSemiBold, fontSize: typeScale.monoMicro.fontSize }}>
                               Remove
                             </Text>
-                          </Pressable>
+                          </Press>
                         </View>
-                      ) : null}
+                      </ExpandableSection>
 
                       <View style={[styles.liftControlsRow, { gap: spacing.xs }]}>
-                        <Pressable
+                        <Press
                           testID={`split-lift-minus-${lIdx}`}
+                          haptics={false}
                           accessibilityRole="button"
                           accessibilityLabel={`Decrease sets for ${cat?.name ?? lift.exerciseId}`}
                           onPress={() => handleAdjustLift(lIdx, { sets: Math.max(1, lift.sets - 1) })}
                           style={[styles.stepMini, { backgroundColor: palette.surface, borderColor: palette.hairline }]}
                         >
                           <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoBold }}>− Set</Text>
-                        </Pressable>
-                        <Pressable
+                        </Press>
+                        <Press
                           testID={`split-lift-plus-${lIdx}`}
+                          haptics={false}
                           accessibilityRole="button"
                           accessibilityLabel={`Increase sets for ${cat?.name ?? lift.exerciseId}`}
                           onPress={() => handleAdjustLift(lIdx, { sets: Math.min(8, lift.sets + 1) })}
                           style={[styles.stepMini, { backgroundColor: palette.surface, borderColor: palette.hairline }]}
                         >
                           <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoBold }}>+ Set</Text>
-                        </Pressable>
-                        <Pressable
+                        </Press>
+                        <Press
                           testID={`split-lift-reps-${lIdx}`}
+                          haptics={false}
                           accessibilityRole="button"
                           accessibilityLabel={`Cycle target rep range for ${cat?.name ?? lift.exerciseId}`}
                           onPress={() => handleCycleReps(lIdx, lift.repMin, lift.repMax)}
@@ -1136,9 +1181,10 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                           <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
                             {`${lift.repMin}–${lift.repMax} reps`}
                           </Text>
-                        </Pressable>
-                        <Pressable
+                        </Press>
+                        <Press
                           testID={`split-lift-rest-${lIdx}`}
+                          haptics={false}
                           accessibilityRole="button"
                           accessibilityLabel={`Adjust rest timer for ${cat?.name ?? lift.exerciseId}`}
                           onPress={() =>
@@ -1151,7 +1197,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                           <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
                             {`${lift.restSec}s`}
                           </Text>
-                        </Pressable>
+                        </Press>
                       </View>
                     </Animated.View>
                   );
@@ -1198,9 +1244,12 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
             PROVEN TEMPLATES
           </Text>
           {programStudio.PROGRAM_TEMPLATES.map((tpl) => (
-            <Pressable
+            <Press
               key={tpl.id}
               testID={`split-template-${tpl.id}`}
+              depth={press.card}
+              tilt={press.tiltCard}
+              haptics={false}
               accessibilityRole="button"
               accessibilityLabel={`Load ${tpl.name}`}
               onPress={() => handleApplyCommunityTemplate(tpl.id)}
@@ -1210,6 +1259,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                   minHeight: targets.min,
                   backgroundColor: palette.surface,
                   borderColor: palette.hairline,
+                  borderTopColor: palette.bevelTop,
                   borderRadius: radii.md,
                   padding: spacing.md,
                   gap: 2,
@@ -1222,7 +1272,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
                 {tpl.credit}
               </Text>
-            </Pressable>
+            </Press>
           ))}
         </View>
       </ScrollView>
@@ -1240,37 +1290,27 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
           <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.sheetTitle.fontSize }}>
             Add Exercise
           </Text>
-          <TextInput
+          <MotionInput
             testID="split-lift-search-input"
             accessibilityLabel="Search exercises to add to split day"
             accessibilityHint="Type an exercise or muscle name"
-            placeholder="Search 90+ lifts…"
-            placeholderTextColor={palette.inkTertiary}
+            placeholder="Search 90+ exercises…"
             value={liftSearch}
             onChangeText={setLiftSearch}
-            style={[
-              styles.searchInput,
-              {
-                backgroundColor: palette.well,
-                borderColor: palette.wellBorder,
-                borderRadius: radii.md,
-                color: palette.inkPrimary,
-                fontFamily: fonts.sansRegular,
-                paddingHorizontal: spacing.md,
-              },
-            ]}
           />
           <ScrollView
             ref={addLiftScrollRef}
             nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             style={{ maxHeight: 340 }}
           >
             <View style={{ gap: spacing.xs }}>
               {catalogMatches.map((ex) => (
-                <Pressable
+                <Press
                   key={ex.id}
                   testID={`split-pick-lift-${ex.id}`}
+                  haptics={false}
                   accessibilityRole="button"
                   accessibilityLabel={`Add ${ex.name}`}
                   onPress={() => {
@@ -1296,7 +1336,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                   <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
                     {formatMuscleLabel(ex.primaryMuscle)}
                   </Text>
-                </Pressable>
+                </Press>
               ))}
             </View>
           </ScrollView>
@@ -1363,6 +1403,16 @@ const styles = StyleSheet.create({
   skippedWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+  },
+  chipScrollWrap: {
+    position: 'relative',
+  },
+  chipEdgeFade: {
+    position: 'absolute',
+    end: 0,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
   },
   presetRow: {
     flexDirection: 'row',

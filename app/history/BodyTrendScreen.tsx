@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { bodyTrend } from '../../src/domain';
 import {
   formatBodyweight,
@@ -19,6 +20,14 @@ import {
   useBottomOverlayHeight,
   WeightConeChart,
 } from '../../src/kit';
+import {
+  LIST_LAYOUT_SPRING,
+  MotionInput,
+  Press,
+  StaggerSection,
+  press,
+  useScrollDepth,
+} from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -37,6 +46,8 @@ export interface BodyTrendScreenProps {
  */
 export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const reducedMotion = Boolean(useReducedMotion());
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.65, baseSpotY: 0.3 });
   const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
@@ -57,6 +68,8 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
   const [goalDraft, setGoalDraft] = useState(() =>
     goalKg ? formatBodyweightNumber(goalKg, unit) : ''
   );
+  const [goalSavedCount, setGoalSavedCount] = useState(0);
+  const [tapeSavedCount, setTapeSavedCount] = useState(0);
 
   // Tape measurement unit & full 7-site draft inputs (stored canonically in cm)
   const [tapeUnit, setTapeUnit] = useState<'cm' | 'in'>('cm');
@@ -115,6 +128,7 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
       },
     });
     haptics.confirm();
+    setGoalSavedCount((c) => c + 1);
   };
 
   const handleSaveTape = async () => {
@@ -164,6 +178,7 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
       note: note.length > 0 ? note : undefined,
     });
     haptics.confirm();
+    setTapeSavedCount((c) => c + 1);
     setWaistStr('');
     setChestStr('');
     setShouldersStr('');
@@ -184,6 +199,10 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
   return (
     <EditorialSurface>
       <ScrollView
+        onScroll={scrollDepth.onScroll}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
           paddingBottom: bottomOverlayPadding,
@@ -201,6 +220,7 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
           backLabel="History"
           backTestID="body-trend-back-btn"
           onBack={onBack}
+          scrollDividerStyle={scrollDepth.headerDividerStyle}
           rightActions={
             <TactileButton
               testID="body-trend-weigh-in-btn"
@@ -211,17 +231,21 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
           }
         />
 
-        <WeightConeChart
-          headline="Smoothed weight trend"
-          samples={chartSamples}
-          goalValue={goalKg ? kgToUnit(goalKg, unit) : null}
-          goalLabel={goalKg ? `Goal: ${formatBodyweight(goalKg, unit)}` : undefined}
-          unitLabel={unit}
-          accessibilitySummary={trendResult.message}
-        />
+        <StaggerSection index={0}>
+          <WeightConeChart
+            headline="Smoothed weight trend"
+            samples={chartSamples}
+            goalValue={goalKg ? kgToUnit(goalKg, unit) : null}
+            goalLabel={goalKg ? `Goal: ${formatBodyweight(goalKg, unit)}` : undefined}
+            unitLabel={unit}
+            accessibilitySummary={trendResult.message}
+          />
+        </StaggerSection>
 
         {/* Arrival Window & Goal Weight */}
-        <View
+        <StaggerSection
+          index={1}
+          layoutSpring
           testID="body-goal-card"
           style={[
             styles.card,
@@ -229,6 +253,7 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
             {
               backgroundColor: palette.surface,
               borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
               borderRadius: radii.lg,
               padding: spacing.md,
               gap: spacing.sm,
@@ -244,7 +269,7 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
               : trendResult.message}
           </Text>
           <View style={[styles.goalRow, { gap: spacing.xs }]}>
-            <TextInput
+            <MotionInput
               testID="body-goal-input"
               accessibilityLabel="Goal body weight"
               accessibilityHint={`Enter target body weight in ${unit}`}
@@ -252,26 +277,18 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
               value={goalDraft}
               onChangeText={setGoalDraft}
               placeholder={`Goal (${unit})`}
-              placeholderTextColor={palette.inkTertiary}
-              style={[
-                styles.smallInput,
-                {
-                  flex: 1,
-                  backgroundColor: palette.well,
-                  borderColor: palette.wellBorder,
-                  borderRadius: radii.md,
-                  color: palette.inkPrimary,
-                  fontFamily: fonts.monoRegular,
-                  paddingHorizontal: spacing.md,
-                },
-              ]}
+              savedFlashCount={goalSavedCount}
+              containerStyle={{ flex: 1 }}
+              inputStyle={{ fontFamily: fonts.monoRegular }}
             />
             <TactileButton testID="body-save-goal-btn" label="Set Goal" variant="secondary" onPress={() => void handleSaveGoal()} />
           </View>
-        </View>
+        </StaggerSection>
 
         {/* Tape Measurements Section */}
-        <View
+        <StaggerSection
+          index={2}
+          layoutSpring
           testID="tape-measurements-card"
           style={[
             styles.card,
@@ -279,6 +296,7 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
             {
               backgroundColor: palette.surface,
               borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
               borderRadius: radii.lg,
               padding: spacing.md,
               gap: spacing.sm,
@@ -300,104 +318,111 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
             ]}
           />
           <View style={[styles.tapeGrid, { gap: spacing.xs }]}>
-            <TextInput
+            <MotionInput
               testID="tape-waist-input"
               accessibilityLabel={`Waist circumference in ${tapeUnit}`}
               accessibilityHint={`Enter waist measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
               placeholder={`Waist ${tapeUnit}`}
-              placeholderTextColor={palette.inkTertiary}
               value={waistStr}
               onChangeText={setWaistStr}
-              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+              savedFlashCount={tapeSavedCount}
+              containerStyle={styles.tapeCell}
+              inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 46, paddingHorizontal: 12 }}
             />
-            <TextInput
+            <MotionInput
               testID="tape-chest-input"
               accessibilityLabel={`Chest circumference in ${tapeUnit}`}
               accessibilityHint={`Enter chest measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
               placeholder={`Chest ${tapeUnit}`}
-              placeholderTextColor={palette.inkTertiary}
               value={chestStr}
               onChangeText={setChestStr}
-              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+              savedFlashCount={tapeSavedCount}
+              containerStyle={styles.tapeCell}
+              inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 46, paddingHorizontal: 12 }}
             />
-            <TextInput
+            <MotionInput
               testID="tape-shoulders-input"
               accessibilityLabel={`Shoulders circumference in ${tapeUnit}`}
               accessibilityHint={`Enter shoulders measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
               placeholder={`Shoulders ${tapeUnit}`}
-              placeholderTextColor={palette.inkTertiary}
               value={shouldersStr}
               onChangeText={setShouldersStr}
-              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+              savedFlashCount={tapeSavedCount}
+              containerStyle={styles.tapeCell}
+              inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 46, paddingHorizontal: 12 }}
             />
-            <TextInput
+            <MotionInput
               testID="tape-arms-input"
               accessibilityLabel={`Arm circumference in ${tapeUnit}`}
               accessibilityHint={`Enter biceps/arm measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
               placeholder={`Arms ${tapeUnit}`}
-              placeholderTextColor={palette.inkTertiary}
               value={armsStr}
               onChangeText={setArmsStr}
-              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+              savedFlashCount={tapeSavedCount}
+              containerStyle={styles.tapeCell}
+              inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 46, paddingHorizontal: 12 }}
             />
-            <TextInput
+            <MotionInput
               testID="tape-thighs-input"
               accessibilityLabel={`Thigh circumference in ${tapeUnit}`}
               accessibilityHint={`Enter thigh measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
               placeholder={`Thighs ${tapeUnit}`}
-              placeholderTextColor={palette.inkTertiary}
               value={thighsStr}
               onChangeText={setThighsStr}
-              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+              savedFlashCount={tapeSavedCount}
+              containerStyle={styles.tapeCell}
+              inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 46, paddingHorizontal: 12 }}
             />
-            <TextInput
+            <MotionInput
               testID="tape-calves-input"
               accessibilityLabel={`Calves circumference in ${tapeUnit}`}
               accessibilityHint={`Enter calves measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
               placeholder={`Calves ${tapeUnit}`}
-              placeholderTextColor={palette.inkTertiary}
               value={calvesStr}
               onChangeText={setCalvesStr}
-              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+              savedFlashCount={tapeSavedCount}
+              containerStyle={styles.tapeCell}
+              inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 46, paddingHorizontal: 12 }}
             />
-            <TextInput
+            <MotionInput
               testID="tape-neck-input"
               accessibilityLabel={`Neck circumference in ${tapeUnit}`}
               accessibilityHint={`Enter neck measurement in ${tapeUnit}`}
               keyboardType="decimal-pad"
               placeholder={`Neck ${tapeUnit}`}
-              placeholderTextColor={palette.inkTertiary}
               value={neckStr}
               onChangeText={setNeckStr}
-              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+              savedFlashCount={tapeSavedCount}
+              containerStyle={styles.tapeCell}
+              inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 46, paddingHorizontal: 12 }}
             />
-            <TextInput
+            <MotionInput
               testID="tape-bodyfat-input"
               accessibilityLabel="Estimated body fat percentage"
               accessibilityHint="Optional body fat percentage"
               keyboardType="decimal-pad"
               placeholder="Body Fat %"
-              placeholderTextColor={palette.inkTertiary}
               value={bodyFatStr}
               onChangeText={setBodyFatStr}
-              style={[styles.tapeInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.monoRegular }]}
+              savedFlashCount={tapeSavedCount}
+              containerStyle={styles.tapeCell}
+              inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 46, paddingHorizontal: 12 }}
             />
           </View>
-          <TextInput
+          <MotionInput
             testID="tape-note-input"
             accessibilityLabel="Measurement session note"
             accessibilityHint="Optional context note such as morning fasted check-in"
             placeholder="Optional context note (fasted AM, hydrated…)"
-            placeholderTextColor={palette.inkTertiary}
             value={tapeNoteStr}
             onChangeText={setTapeNoteStr}
-            style={[styles.smallInput, { backgroundColor: palette.well, borderColor: palette.wellBorder, borderRadius: radii.md, color: palette.inkPrimary, fontFamily: fonts.sansRegular, paddingHorizontal: spacing.md }]}
+            savedFlashCount={tapeSavedCount}
           />
           <TactileButton testID="tape-save-btn" label="Save Measurements" variant="primary" onPress={() => void handleSaveTape()} />
 
@@ -406,7 +431,11 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
           ) : null}
 
           {measurements.slice(0, 6).map((m) => (
-            <View key={m.id} style={styles.logRow}>
+            <Animated.View
+              key={m.id}
+              layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
+              style={styles.logRow}
+            >
               <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMeta.fontSize, flex: 1 }]}>
                 {[
                   formatDateShort(m.dateKey),
@@ -421,10 +450,12 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
                   m.note ?? null,
                 ]
                   .filter(Boolean)
-                  .join('  /  ')}
+                  .join('   ')}
               </Text>
-              <Pressable
+              <Press
                 testID={`tape-delete-${m.id}`}
+                depth={press.button}
+                haptics={false}
                 accessibilityRole="button"
                 accessibilityLabel={`Delete measurement from ${formatDateShort(m.dateKey)}`}
                 onPress={() => {
@@ -436,19 +467,22 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
                 <Text style={{ color: palette.danger, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
                   Remove
                 </Text>
-              </Pressable>
-            </View>
+              </Press>
+            </Animated.View>
           ))}
-        </View>
+        </StaggerSection>
 
         {/* Recent Weigh-Ins */}
-        <View
+        <StaggerSection
+          index={3}
+          layoutSpring
           style={[
             styles.card,
             elevation.surface,
             {
               backgroundColor: palette.surface,
               borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
               borderRadius: radii.lg,
               padding: spacing.md,
               gap: spacing.xs,
@@ -467,12 +501,18 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
             </Text>
           ) : (
             weights.slice(0, 12).map((w) => (
-              <View key={w.id} style={styles.logRow}>
+              <Animated.View
+                key={w.id}
+                layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
+                style={styles.logRow}
+              >
                 <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMeta.fontSize }]}>
-                  {`${formatDateShort(w.dateKey)}  /  ${formatBodyweight(w.weightKg, unit)}`}
+                  {`${formatDateShort(w.dateKey)}   ${formatBodyweight(w.weightKg, unit)}`}
                 </Text>
-                <Pressable
+                <Press
                   testID={`weight-delete-${w.id}`}
+                  depth={press.button}
+                  haptics={false}
                   accessibilityRole="button"
                   accessibilityLabel={`Delete weigh-in ${formatBodyweight(w.weightKg, unit)}`}
                   onPress={() => {
@@ -484,11 +524,11 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
                   <Text style={{ color: palette.danger, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
                     Remove
                   </Text>
-                </Pressable>
-              </View>
+                </Press>
+              </Animated.View>
             ))
           )}
-        </View>
+        </StaggerSection>
       </ScrollView>
 
       <WeighInSheet visible={weighInOpen} onDismiss={() => setWeighInOpen(false)} />
@@ -520,11 +560,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
   },
-  tapeInput: {
+  tapeCell: {
     width: '48%',
-    borderWidth: 1,
-    minHeight: 46,
-    paddingHorizontal: 12,
   },
   logRow: {
     flexDirection: 'row',

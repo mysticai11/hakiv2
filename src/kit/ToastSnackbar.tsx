@@ -7,19 +7,26 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   FadeInDown,
   FadeOutDown,
+  useAnimatedStyle,
   useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { haptics } from '../native/haptics';
+import { scheduleOnRN } from 'react-native-worklets';
+import { Press, ease, haptic, spring } from '../motion';
 import { useActiveSessionStore } from '../state/activeSessionStore';
 import { useTheme } from '../theme';
 
 export type ToastTone = 'neutral' | 'success' | 'danger';
+export type ToastAnchorContext = 'tabs' | 'logger';
 
 export interface ToastRequest {
   readonly message: string;
@@ -27,23 +34,39 @@ export interface ToastRequest {
   readonly onAction?: () => void;
   readonly tone?: ToastTone;
   readonly durationMs?: number;
+  /** Optional exercise binding (`A2`): dismissed automatically if focused exercise changes. */
+  readonly exerciseId?: string;
+  readonly setId?: string;
 }
 
 interface ActiveToast extends ToastRequest {
   readonly id: number;
+  readonly resolvedHoldMs: number;
+}
+
+interface AnchorState {
+  readonly context: ToastAnchorContext;
+  readonly actionBarHeight: number;
 }
 
 export interface ToastContextValue {
   readonly showToast: (req: ToastRequest) => void;
   readonly hideToast: () => void;
+  readonly setToastAnchor: (context: ToastAnchorContext, actionBarHeight?: number) => void;
+  readonly dismissIfExerciseChanged: (activeExerciseId: string | null) => void;
+  readonly anchorContext: ToastAnchorContext;
   readonly isMounted?: boolean;
 }
 
 const DEFAULT_TOAST_HOLD_MS = 5000;
+const DEFAULT_LOGGER_BAR_HEIGHT = 112;
 
 const ToastContext = createContext<ToastContextValue>({
   showToast: () => {},
   hideToast: () => {},
+  setToastAnchor: () => {},
+  dismissIfExerciseChanged: () => {},
+  anchorContext: 'tabs',
   isMounted: false,
 });
 
@@ -58,9 +81,180 @@ export function useToast(): ToastContextValue {
   return useContext(ToastContext);
 }
 
+function InteractiveToastCard({
+  toast,
+  accentStripe,
+  reducedMotion,
+  onDismiss,
+}: {
+  readonly toast: ActiveToast;
+  readonly accentStripe: string;
+  readonly reducedMotion: boolean;
+  readonly onDismiss: () => void;
+}): React.JSX.Element {
+  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const dragY = useSharedValue(0);
+  const dragX = useSharedValue(0);
+  const countdown = useSharedValue(1);
+
+  useEffect(() => {
+    dragY.value = 0;
+    dragX.value = 0;
+    if (reducedMotion) {
+      countdown.value = 1;
+      return;
+    }
+    countdown.value = 1;
+    countdown.value = withTiming(0, {
+      duration: toast.resolvedHoldMs,
+      easing: Easing.linear,
+    });
+  }, [toast.id, toast.resolvedHoldMs, countdown, dragX, dragY, reducedMotion]);
+
+  const panDismiss = useMemo(
+    () =>
+      Gesture.Pan()
+        .onUpdate((e) => {
+          'worklet';
+          dragX.value = e.translationX;
+          if (e.translationY < 0) {
+            const over = Math.abs(e.translationY);
+            dragY.value = -(over / (1 + over * 0.08));
+          } else {
+            dragY.value = e.translationY;
+          }
+        })
+        .onEnd((e) => {
+          'worklet';
+          const dismissHorizontal = Math.abs(e.translationX) > 96 || Math.abs(e.velocityX) > 520;
+          const dismissDown = e.translationY > 36 || e.velocityY > 420;
+          if (dismissHorizontal || dismissDown) {
+            if (reducedMotion) {
+              scheduleOnRN(onDismiss);
+              return;
+            }
+            if (dismissHorizontal) {
+              const dirX = e.translationX === 0 ? (e.velocityX >= 0 ? 1 : -1) : e.translationX > 0 ? 1 : -1;
+              dragX.value = withSpring(
+                dirX * 320,
+                { ...spring.tactile, velocity: e.velocityX },
+                (finished) => {
+                  'worklet';
+                  if (finished) scheduleOnRN(onDismiss);
+                }
+              );
+            } else {
+              dragY.value = withSpring(
+                140,
+                { ...spring.tactile, velocity: e.velocityY },
+                (finished) => {
+                  'worklet';
+                  if (finished) scheduleOnRN(onDismiss);
+                }
+              );
+            }
+          } else {
+            dragX.value = reducedMotion ? 0 : withSpring(0, spring.settle);
+            dragY.value = reducedMotion ? 0 : withSpring(0, spring.settle);
+          }
+        }),
+    [dragX, dragY, onDismiss, reducedMotion]
+  );
+
+  const cardMotionStyle = useAnimatedStyle(() => {
+    const travel = Math.abs(dragX.value) / 140 + Math.max(0, dragY.value) / 90;
+    return {
+      opacity: Math.max(0.25, 1 - travel * 0.55),
+      transform: [{ translateX: dragX.value }, { translateY: dragY.value }],
+    };
+  });
+
+  const countdownStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: Math.max(0.001, countdown.value) }],
+    opacity: reducedMotion ? 0.35 : 0.72,
+  }));
+
+  return (
+    <GestureDetector gesture={panDismiss}>
+      <Animated.View
+        testID="global-toast-snackbar"
+        accessibilityLiveRegion="polite"
+        style={[
+          styles.bar,
+          elevation.floating,
+          {
+            backgroundColor: palette.surfaceElevated,
+            borderColor: palette.hairlineStrong,
+            borderTopColor: palette.bevelTop,
+            borderRadius: radii.md,
+            paddingStart: spacing.md,
+            paddingEnd: toast.actionLabel ? spacing.xs : spacing.md,
+            paddingVertical: spacing.xs,
+            gap: spacing.sm,
+          },
+          cardMotionStyle,
+        ]}
+      >
+        <View style={[styles.dot, { backgroundColor: accentStripe }]} />
+        <Text
+          numberOfLines={2}
+          style={{
+            flex: 1,
+            color: palette.inkPrimary,
+            fontFamily: fonts.sansMedium,
+            fontSize: typeScale.meta.fontSize,
+          }}
+        >
+          {toast.message}
+        </Text>
+        {toast.actionLabel && toast.onAction ? (
+          <Press
+            testID="global-toast-action-btn"
+            accessibilityRole="button"
+            accessibilityLabel={toast.actionLabel}
+            haptics={false}
+            onPress={() => {
+              haptic.light();
+              const fn = toast.onAction;
+              onDismiss();
+              fn?.();
+            }}
+            style={[
+              styles.actionBtn,
+              {
+                minHeight: targets.min,
+                paddingHorizontal: spacing.md,
+                borderRadius: radii.sm,
+                backgroundColor: palette.well,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                color: palette.accent,
+                fontFamily: fonts.monoBold,
+                fontSize: typeScale.monoMeta.fontSize,
+              }}
+            >
+              {toast.actionLabel}
+            </Text>
+          </Press>
+        ) : null}
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.countdownTrack, { backgroundColor: accentStripe }, countdownStyle]}
+        />
+      </Animated.View>
+    </GestureDetector>
+  );
+}
+
 /**
- * Single Root Toast / 5s Undo Snackbar (`T1`, `R3`, `C13`):
- * Clears tab rail, active resume strip, and gesture insets automatically.
+ * Single Root Toast / 5s Undo Snackbar (`A1`, `A2`, `T1`, `R3`, `C13`):
+ * - Swipe-to-dismiss with spring recovery and live UI-thread countdown hairline.
+ * - Inside Active Workout Logger (`anchorContext: 'logger'`): anchors strictly at
+ *   `bottom = insets.bottom + actionBarHeight + 8` so `"Reps left in tank"` stays 100% visible.
+ * - Inside Main Tabs (`anchorContext: 'tabs'`): clears tab rail + active resume strip cleanly.
  */
 export function ToastProvider({
   children,
@@ -79,12 +273,16 @@ function ToastProviderRoot({
 }: {
   readonly children: React.ReactNode;
 }): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
+  const { palette, spacing, motion } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
   const insets = useSafeAreaInsets();
   const hasActiveSession = useActiveSessionStore((s) => Boolean(s.activeSession));
 
   const [toast, setToast] = useState<ActiveToast | null>(null);
+  const [anchor, setAnchor] = useState<AnchorState>({
+    context: 'tabs',
+    actionBarHeight: DEFAULT_LOGGER_BAR_HEIGHT,
+  });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nextIdRef = useRef(1);
 
@@ -96,23 +294,45 @@ function ToastProviderRoot({
     setToast(null);
   }, []);
 
-  const showToast = useCallback(
-    (req: ToastRequest) => {
+  const showToast = useCallback((req: ToastRequest) => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const id = nextIdRef.current++;
+    const holdMs = Math.max(1500, req.durationMs ?? DEFAULT_TOAST_HOLD_MS);
+    setToast({ ...req, id, resolvedHoldMs: holdMs });
+    AccessibilityInfo.announceForAccessibility?.(req.message);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setToast((curr) => (curr?.id === id ? null : curr));
+    }, holdMs);
+  }, []);
+
+  const setToastAnchor = useCallback((context: ToastAnchorContext, actionBarHeight?: number) => {
+    setAnchor((prev) => {
+      const nextHeight =
+        actionBarHeight !== undefined && actionBarHeight > 0
+          ? Math.round(actionBarHeight)
+          : prev.actionBarHeight;
+      if (prev.context === context && prev.actionBarHeight === nextHeight) {
+        return prev;
+      }
+      return { context, actionBarHeight: nextHeight };
+    });
+  }, []);
+
+  const dismissIfExerciseChanged = useCallback((activeExerciseId: string | null) => {
+    setToast((curr) => {
+      if (!curr?.exerciseId) return curr;
+      if (activeExerciseId && curr.exerciseId === activeExerciseId) return curr;
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
-      const id = nextIdRef.current++;
-      setToast({ ...req, id });
-      AccessibilityInfo.announceForAccessibility?.(req.message);
-      const holdMs = Math.max(1500, req.durationMs ?? DEFAULT_TOAST_HOLD_MS);
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        setToast((curr) => (curr?.id === id ? null : curr));
-      }, holdMs);
-    },
-    []
-  );
+      return null;
+    });
+  }, []);
 
   useEffect(() => {
     globalToastHandler = showToast;
@@ -126,7 +346,17 @@ function ToastProviderRoot({
     };
   }, [showToast]);
 
-  const value = useMemo(() => ({ showToast, hideToast, isMounted: true }), [showToast, hideToast]);
+  const value = useMemo<ToastContextValue>(
+    () => ({
+      showToast,
+      hideToast,
+      setToastAnchor,
+      dismissIfExerciseChanged,
+      anchorContext: anchor.context,
+      isMounted: true,
+    }),
+    [showToast, hideToast, setToastAnchor, dismissIfExerciseChanged, anchor.context]
+  );
 
   const accentStripe =
     toast?.tone === 'danger'
@@ -136,7 +366,9 @@ function ToastProviderRoot({
         : palette.accent;
 
   const bottomOffset =
-    Math.max(insets.bottom, spacing.md) + (hasActiveSession ? 132 : 84);
+    anchor.context === 'logger'
+      ? Math.max(insets.bottom, spacing.sm) + anchor.actionBarHeight + spacing.xs
+      : Math.max(insets.bottom, spacing.md) + (hasActiveSession ? 132 : 84);
 
   return (
     <ToastContext.Provider value={value}>
@@ -148,13 +380,17 @@ function ToastProviderRoot({
             entering={
               reducedMotion
                 ? undefined
-                : FadeInDown.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
+                : FadeInDown.springify()
+                    .damping(spring.settle.damping)
+                    .stiffness(spring.settle.stiffness)
+                    .mass(spring.settle.mass)
             }
             exiting={
               reducedMotion
                 ? undefined
-                : FadeOutDown.duration(motion.durationMs.fast).easing(Easing.out(Easing.cubic))
+                : FadeOutDown.duration(motion.durationMs.fast).easing(ease.exit)
             }
+            testID="global-toast-host"
             style={[
               styles.host,
               {
@@ -164,69 +400,12 @@ function ToastProviderRoot({
             ]}
             pointerEvents="box-none"
           >
-            <View
-              testID="global-toast-snackbar"
-              accessibilityLiveRegion="polite"
-              style={[
-                styles.bar,
-                elevation.floating,
-                {
-                  backgroundColor: palette.surfaceElevated,
-                  borderColor: palette.hairlineStrong,
-                  borderTopColor: palette.bevelTop,
-                  borderRadius: radii.md,
-                  paddingStart: spacing.md,
-                  paddingEnd: toast.actionLabel ? spacing.xs : spacing.md,
-                  paddingVertical: spacing.xs,
-                  gap: spacing.sm,
-                },
-              ]}
-            >
-              <View style={[styles.dot, { backgroundColor: accentStripe }]} />
-              <Text
-                numberOfLines={2}
-                style={{
-                  flex: 1,
-                  color: palette.inkPrimary,
-                  fontFamily: fonts.sansMedium,
-                  fontSize: typeScale.meta.fontSize,
-                }}
-              >
-                {toast.message}
-              </Text>
-              {toast.actionLabel && toast.onAction ? (
-                <Pressable
-                  testID="global-toast-action-btn"
-                  accessibilityRole="button"
-                  accessibilityLabel={toast.actionLabel}
-                  onPress={() => {
-                    haptics.keyTap();
-                    const fn = toast.onAction;
-                    hideToast();
-                    fn?.();
-                  }}
-                  style={[
-                    styles.actionBtn,
-                    {
-                      minHeight: targets.min,
-                      paddingHorizontal: spacing.md,
-                      borderRadius: radii.sm,
-                      backgroundColor: palette.well,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: palette.accent,
-                      fontFamily: fonts.monoBold,
-                      fontSize: typeScale.monoMeta.fontSize,
-                    }}
-                  >
-                    {toast.actionLabel}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
+            <InteractiveToastCard
+              toast={toast}
+              accentStripe={accentStripe}
+              reducedMotion={reducedMotion}
+              onDismiss={hideToast}
+            />
           </Animated.View>
         ) : null}
       </View>
@@ -249,6 +428,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     minHeight: 48,
+    overflow: 'hidden',
+    position: 'relative',
   },
   dot: {
     width: 7,
@@ -258,5 +439,12 @@ const styles = StyleSheet.create({
   actionBtn: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  countdownTrack: {
+    position: 'absolute',
+    bottom: 0,
+    start: 0,
+    end: 0,
+    height: 2,
   },
 });

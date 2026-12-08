@@ -3,6 +3,7 @@ import {
   Easing,
   useReducedMotion,
   useSharedValue,
+  withSpring,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -12,7 +13,10 @@ export interface AmbientSurfaceContextValue {
   readonly spotXShared: SharedValue<number> | null;
   readonly spotYShared: SharedValue<number> | null;
   readonly rippleShared: SharedValue<number> | null;
+  /** Immediate spotlight update for continuous 120Hz drag tracking (e.g. 3D turntable). */
   readonly setLightSpot: (normX: number, normY?: number) => void;
+  /** Critically-damped spring glide for tab switches, focus shifts, and spatial continuity. */
+  readonly glideLightSpot: (normX: number, normY?: number) => void;
   readonly triggerRipple: () => void;
 }
 
@@ -21,6 +25,7 @@ const NOOP_AMBIENT: AmbientSurfaceContextValue = {
   spotYShared: null,
   rippleShared: null,
   setLightSpot: () => {},
+  glideLightSpot: () => {},
   triggerRipple: () => {},
 };
 
@@ -34,7 +39,7 @@ export interface AmbientSurfaceProviderProps {
 
 /**
  * Provides shared 120Hz Reanimated coordinates (`spotXShared`, `spotYShared`, `rippleShared`)
- * for a single outer `EditorialSurface` across tab switches and 3D turntable drags.
+ * for a single outer `EditorialSurface` across tab switches, scroll parallax, and 3D turntable drags.
  */
 export function AmbientSurfaceProvider({
   initialSpotX = 0.5,
@@ -42,7 +47,7 @@ export function AmbientSurfaceProvider({
   children,
 }: AmbientSurfaceProviderProps): React.JSX.Element {
   const { motion } = useTheme();
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = Boolean(useReducedMotion());
   const spotXShared = useSharedValue(initialSpotX);
   const spotYShared = useSharedValue(initialSpotY);
   const rippleShared = useSharedValue(0);
@@ -56,6 +61,23 @@ export function AmbientSurfaceProvider({
       }
     },
     [reducedMotion, spotXShared, spotYShared]
+  );
+
+  const glideLightSpot = useCallback(
+    (normX: number, normY?: number) => {
+      const clampedX = Math.max(0.15, Math.min(0.85, normX));
+      const clampedY = normY !== undefined ? Math.max(0.15, Math.min(0.85, normY)) : undefined;
+      if (reducedMotion) {
+        spotXShared.value = clampedX;
+        if (clampedY !== undefined) spotYShared.value = clampedY;
+        return;
+      }
+      spotXShared.value = withSpring(clampedX, motion.springs.ambient);
+      if (clampedY !== undefined) {
+        spotYShared.value = withSpring(clampedY, motion.springs.ambient);
+      }
+    },
+    [motion.springs.ambient, reducedMotion, spotXShared, spotYShared]
   );
 
   const triggerRipple = useCallback(() => {
@@ -73,9 +95,10 @@ export function AmbientSurfaceProvider({
       spotYShared,
       rippleShared,
       setLightSpot,
+      glideLightSpot,
       triggerRipple,
     }),
-    [spotXShared, spotYShared, rippleShared, setLightSpot, triggerRipple]
+    [spotXShared, spotYShared, rippleShared, setLightSpot, glideLightSpot, triggerRipple]
   );
 
   return <AmbientSurfaceContext.Provider value={value}>{children}</AmbientSurfaceContext.Provider>;

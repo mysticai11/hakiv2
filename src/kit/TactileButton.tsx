@@ -1,13 +1,15 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import React, { useEffect } from 'react';
+import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withSpring,
+  withRepeat,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
+import { Press, dur, press } from '../motion';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
 
@@ -21,6 +23,12 @@ export interface TactileButtonProps {
   readonly onLongPress?: () => void;
   readonly onPressOut?: () => void;
   readonly disabled?: boolean;
+  /** Displays a calm inline loading pulse and prevents duplicate taps. */
+  readonly loading?: boolean;
+  /** Shows a brief mineral-sage completion confirmation state (`✓`). */
+  readonly completed?: boolean;
+  /** Double-tap protection window in ms (defaults to 200ms on primary/danger, 0 on steppers). */
+  readonly debounceMs?: number;
   /** Suppresses built-in haptic when caller owns domain-specific impulse (e.g. `haptics.logSet`). */
   readonly silentHaptic?: boolean;
   readonly style?: ViewStyle;
@@ -29,57 +37,60 @@ export interface TactileButtonProps {
   readonly testID?: string;
 }
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-
 /**
- * 3-plane editorial action button (`>= 48 dp` steppers, `>= 54 dp` primary CTA) with
- * top specular bevel, directional shadow compression, zero forced truncation, and spring settle.
+ * 3-plane editorial action button (`>= 48 dp` steppers, `>= 54 dp` primary CTA) backed by
+ * `src/motion/Press` volume-preserving squash + physical depression physics, top specular bevel,
+ * loading & completion states, double-tap protection, and crisp disabled contrast.
  */
 export function TactileButton({
   label,
   secondaryMeta,
   variant = 'primary',
   onPress,
-  onLongPress,
   onPressOut,
   disabled = false,
+  loading = false,
+  completed = false,
+  debounceMs,
   silentHaptic = false,
   style,
   accessibilityLabel,
   accessibilityHint,
   testID,
 }: TactileButtonProps): React.JSX.Element {
-  const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
-  const reducedMotion = useReducedMotion();
-  const pressDepth = useSharedValue(0);
+  const { mode, palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const reducedMotion = Boolean(useReducedMotion());
+  const pulse = useSharedValue(1);
 
-  const animStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateY: reducedMotion ? 0 : pressDepth.value * 1.5 },
-      { scale: reducedMotion ? 1 : 1 - pressDepth.value * 0.016 },
-    ],
-    opacity: disabled ? 0.5 : 1 - pressDepth.value * 0.08,
+  useEffect(() => {
+    if (!loading || reducedMotion) {
+      pulse.value = 1;
+      return;
+    }
+    pulse.value = withRepeat(
+      withSequence(
+        withTiming(0.45, { duration: dur.slow, easing: Easing.inOut(Easing.sin) }),
+        withTiming(1, { duration: dur.slow, easing: Easing.inOut(Easing.sin) })
+      ),
+      -1,
+      false
+    );
+  }, [loading, pulse, reducedMotion]);
+
+  const loadingDotStyle = useAnimatedStyle(() => ({
+    opacity: pulse.value,
   }));
 
-  const handlePressIn = () => {
-    if (disabled || reducedMotion) return;
-    pressDepth.value = withTiming(1, {
-      duration: motion.durationMs.press,
-      easing: Easing.out(Easing.cubic),
-    });
-  };
-
-  const handlePressOut = () => {
-    onPressOut?.();
-    if (reducedMotion) return;
-    pressDepth.value = withSpring(0, motion.springs.tactile);
-  };
+  const isDisabled = disabled || loading;
+  const resolvedDebounce = debounceMs ?? 0;
 
   const handlePress = () => {
-    if (disabled) return;
+    if (isDisabled) return;
     if (!silentHaptic) {
       if (variant === 'primary') {
         haptics.confirm();
+      } else if (variant === 'danger') {
+        haptics.destructiveConfirm();
       } else {
         haptics.keyTap();
       }
@@ -87,55 +98,61 @@ export function TactileButton({
     onPress();
   };
 
-  const backgroundColor =
-    variant === 'primary'
+  const backgroundColor = completed
+    ? palette.sageSoft
+    : variant === 'primary'
       ? palette.ctaFill
       : variant === 'danger'
         ? palette.dangerSoft
         : palette.surfaceElevated;
-  const textColor =
-    variant === 'primary'
+  const textColor = completed
+    ? palette.sage
+    : variant === 'primary'
       ? palette.ctaInk
       : variant === 'danger'
         ? palette.danger
         : palette.inkPrimary;
-  const metaColor =
-    variant === 'primary'
+  const metaColor = completed
+    ? palette.sage
+    : variant === 'primary'
       ? palette.ctaInk
       : variant === 'danger'
         ? palette.danger
         : palette.inkSecondary;
-  const topBevelColor =
-    variant === 'primary'
+  const topBevelColor = completed
+    ? palette.sage
+    : variant === 'primary'
       ? mode === 'dark'
         ? palette.bevelTop
         : palette.hairlineStrong
       : variant === 'danger'
         ? palette.danger
         : palette.bevelTop;
-  const resolvedBorderColor =
-    variant === 'primary'
+  const resolvedBorderColor = completed
+    ? palette.sage
+    : variant === 'primary'
       ? palette.ctaFill
       : variant === 'danger'
         ? palette.danger
         : palette.hairlineStrong;
 
   return (
-    <AnimatedPressable
+    <Press
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityLabel={accessibilityLabel ?? (loading ? `${label}, loading` : label)}
       accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
+      disabled={isDisabled}
+      debounceMs={resolvedDebounce}
+      haptics={false}
+      scaleOnTap={variant === 'stepper' ? 'button' : 'card'}
+      depth={variant === 'stepper' ? press.button : press.card}
+      onPressOut={onPressOut}
       onPress={handlePress}
-      onLongPress={disabled ? undefined : onLongPress}
       style={[
         styles.base,
         variant === 'primary' ? elevation.cta : elevation.raised,
-        animStyle,
         {
           backgroundColor,
           borderColor: resolvedBorderColor,
@@ -169,22 +186,29 @@ export function TactileButton({
             { gap: spacing.sm },
           ]}
         >
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.85}
-            style={[
-              styles.primaryLabel,
-              {
-                color: textColor,
-                fontFamily: fonts.sansSemiBold,
-                fontSize: typeScale.ctaLabel.fontSize,
-                lineHeight: typeScale.ctaLabel.lineHeight,
-              },
-            ]}
-          >
-            {label}
-          </Text>
+          <View style={[styles.labelCluster, { gap: spacing.xs }]}>
+            {loading ? (
+              <Animated.View
+                style={[styles.loadingIndicator, { backgroundColor: textColor }, loadingDotStyle]}
+              />
+            ) : null}
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+              style={[
+                styles.primaryLabel,
+                {
+                  color: textColor,
+                  fontFamily: fonts.sansSemiBold,
+                  fontSize: typeScale.ctaLabel.fontSize,
+                  lineHeight: typeScale.ctaLabel.lineHeight,
+                },
+              ]}
+            >
+              {completed ? `✓ ${label}` : label}
+            </Text>
+          </View>
           {secondaryMeta ? (
             <Text
               numberOfLines={1}
@@ -202,7 +226,7 @@ export function TactileButton({
           ) : null}
         </View>
       )}
-    </AnimatedPressable>
+    </Press>
   );
 }
 
@@ -221,6 +245,16 @@ const styles = StyleSheet.create({
   },
   rowCenter: {
     justifyContent: 'center',
+  },
+  labelCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
+  },
+  loadingIndicator: {
+    width: 7,
+    height: 7,
+    borderRadius: 99,
   },
   primaryLabel: {
     flexShrink: 1,

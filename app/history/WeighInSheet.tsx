@@ -5,6 +5,7 @@ import { stepBodyweightInDisplayUnit } from '../../src/domain/core/load';
 import { formatBodyweight, formatBodyweightNumber, formatLoadDelta, unitToKg } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
 import { EditorialSheet, TactileButton } from '../../src/kit';
+import { Press, press, useHoldRepeat } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -26,7 +27,7 @@ export function WeighInSheet({
   onDismiss,
   onOpenBodyTrend,
 }: WeighInSheetProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
   const logWeightEntry = useActiveSessionStore((s) => s.logWeightEntry);
@@ -67,12 +68,18 @@ export function WeighInSheet({
     onDismiss();
   };
 
-  const handleStep = (dir: -1 | 1) => {
-    setEditingText(null);
-    setConfirmDiscard(false);
-    haptics.clockTick();
-    setDraftKg((prev) => stepBodyweightInDisplayUnit({ currentKg: prev, direction: dir, unit }).nextKg);
-  };
+  const handleStep = React.useCallback(
+    (dir: -1 | 1) => {
+      setEditingText(null);
+      setConfirmDiscard(false);
+      haptics.clockTick();
+      setDraftKg((prev) => stepBodyweightInDisplayUnit({ currentKg: prev, direction: dir, unit }).nextKg);
+    },
+    [unit]
+  );
+
+  const minusHold = useHoldRepeat(() => handleStep(-1));
+  const plusHold = useHoldRepeat(() => handleStep(1));
 
   const commitDraftText = (raw: string) => {
     setEditingText(null);
@@ -148,13 +155,27 @@ export function WeighInSheet({
             },
           ]}
         >
-          <TactileButton
+          <Press
             testID="weigh-in-minus"
-            label="−"
-            variant="stepper"
+            depth={press.button}
+            haptics={false}
+            accessibilityRole="button"
             accessibilityLabel="Decrease body weight"
-            onPress={() => handleStep(-1)}
-          />
+            onPressIn={minusHold.start}
+            onPressOut={minusHold.stop}
+            style={[
+              styles.stepperBtn,
+              {
+                minWidth: targets.stepper,
+                minHeight: targets.stepper,
+                borderRadius: radii.md,
+                backgroundColor: palette.surface,
+                borderColor: palette.hairlineStrong,
+              },
+            ]}
+          >
+            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: 22 }}>−</Text>
+          </Press>
           <View style={styles.readoutCenter}>
             <Text
               style={{
@@ -190,13 +211,27 @@ export function WeighInSheet({
               ]}
             />
           </View>
-          <TactileButton
+          <Press
             testID="weigh-in-plus"
-            label="+"
-            variant="stepper"
+            depth={press.button}
+            haptics={false}
+            accessibilityRole="button"
             accessibilityLabel="Increase body weight"
-            onPress={() => handleStep(1)}
-          />
+            onPressIn={plusHold.start}
+            onPressOut={plusHold.stop}
+            style={[
+              styles.stepperBtn,
+              {
+                minWidth: targets.stepper,
+                minHeight: targets.stepper,
+                borderRadius: radii.md,
+                backgroundColor: palette.surface,
+                borderColor: palette.hairlineStrong,
+              },
+            ]}
+          >
+            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: 22 }}>+</Text>
+          </Press>
         </View>
 
         <TextInput
@@ -289,6 +324,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderWidth: 1,
+  },
+  stepperBtn: {
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   readoutCenter: {
     flex: 1,

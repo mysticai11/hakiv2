@@ -52,7 +52,7 @@ describe('Phase 2 Gate G2 PrototypeGallery', () => {
     await fireEvent.press(screen.getByTestId('log-active-set-btn'));
     // Set 2 logged -> auto-advances cleanly to Set 3 and starts 120s Rest Timer
     expect(screen.getByTestId('logger-set-pill-2').props.accessibilityState.selected).toBe(true);
-    expect(screen.getByTestId('rest-timer-readout').props.children).toBe('02:00');
+    expect(screen.getByTestId('rest-timer-readout').props.accessibilityLabel).toContain('02:00');
 
     // Permanent inline Undo is replaced by shared 5s ToastSnackbar (`T1`)
     expect(screen.queryByTestId('undo-log-btn')).toBeNull();

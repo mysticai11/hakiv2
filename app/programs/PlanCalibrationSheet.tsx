@@ -1,14 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withTiming,
+  withSpring,
 } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 import { EarnedVfxBurst, EditorialSheet, TactileButton } from '../../src/kit';
+import { spring } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useTheme } from '../../src/theme';
 
@@ -32,7 +32,7 @@ const CALIBRATION_STAGES: Readonly<Record<1 | 2 | 3, string>> = {
 
 /**
  * Calibrating Your Plan Ceremony (`AGENTS.md` §6, `haki-motion-craft` §7):
- * - Runs a ~1.8s 3-stage validation reveal ending with Tier-3 Skia `<Atlas>` lock burst.
+ * - Runs a ~1.8s 3-stage spring-stepped validation reveal ending with Tier-3 Skia `<Atlas>` lock burst.
  * - Immediately settles with zero delay under `useReducedMotion()`.
  */
 export function PlanCalibrationSheet({
@@ -68,18 +68,17 @@ export function PlanCalibrationSheet({
 
     setStage(1);
     progress.value = 0.14;
-    progress.value = withTiming(1, {
-      duration: motion.durationMs.wipe * 3,
-      easing: Easing.out(Easing.cubic),
-    });
+    progress.value = withSpring(0.42, spring.progress);
 
     const t1 = setTimeout(() => {
       setStage(2);
+      progress.value = withSpring(0.74, spring.progress);
       haptics.lightTick();
     }, motion.durationMs.normal * 2);
 
     const t2 = setTimeout(() => {
       setStage(3);
+      progress.value = withSpring(1, spring.progress);
       setVfxTrigger((c) => c + 1);
       haptics.prPulse();
     }, motion.durationMs.wipe * 3);

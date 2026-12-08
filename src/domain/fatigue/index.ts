@@ -160,6 +160,60 @@ export function getVolumeLandmarksForPreset(
   return out;
 }
 
+export interface EffectiveWeeklyTarget {
+  readonly muscle: CanonicalMuscleId;
+  readonly plannedSets: number;
+  readonly targetSets: number;
+  readonly mev: number;
+  readonly mav: number;
+  readonly mrv: number;
+  readonly isExcluded: boolean;
+}
+
+/**
+ * Single source of truth (`B8`) for effective weekly set targets across History Stats and Split Balance:
+ * - Intentionally excluded muscles are marked `isExcluded: true` (`targetSets: 0`, never shown as green `0 / 0`).
+ * - Active unskipped muscles ALWAYS floor at `max(4, landmarks[muscle].mev)` so unplanned muscles
+ *   report an honest baseline target instead of falsely glowing green at `0 / 0 target`.
+ */
+export function deriveEffectiveWeeklyTargets(params: {
+  readonly plannedWeeklySets?: Partial<Record<CanonicalMuscleId, number>> | null;
+  readonly preset?: VolumeLandmarkPreset;
+  readonly excludedMuscles?: readonly CanonicalMuscleId[];
+}): Readonly<Record<CanonicalMuscleId, EffectiveWeeklyTarget>> {
+  const { plannedWeeklySets, preset = 'intermediate', excludedMuscles = [] } = params;
+  const landmarks = getVolumeLandmarksForPreset(preset);
+  const excludedSet = new Set<CanonicalMuscleId>(excludedMuscles);
+  const out = {} as Record<CanonicalMuscleId, EffectiveWeeklyTarget>;
+
+  for (const muscle of CANONICAL_MUSCLE_ORDER) {
+    const band = landmarks[muscle];
+    const rawPlanned = plannedWeeklySets?.[muscle];
+    const plannedSets =
+      typeof rawPlanned === 'number' && Number.isFinite(rawPlanned) && rawPlanned > 0
+        ? Math.round(rawPlanned * 10) / 10
+        : 0;
+    const isExcluded = excludedSet.has(muscle);
+    const minBaseline = Math.max(4, band.mev);
+    const targetSets = isExcluded
+      ? 0
+      : plannedSets > 0
+        ? Math.max(minBaseline, Math.round(plannedSets))
+        : minBaseline;
+
+    out[muscle] = {
+      muscle,
+      plannedSets,
+      targetSets,
+      mev: band.mev,
+      mav: band.mav,
+      mrv: band.mrv,
+      isExcluded,
+    };
+  }
+  return out;
+}
+
 export function getWeeklyMuscleTargets(
   plannedWeeklySets: Partial<Record<CanonicalMuscleId, number>> | null | undefined,
   preset: VolumeLandmarkPreset = 'intermediate'
@@ -586,9 +640,9 @@ export function computeSystemicFatigueReport(params: {
 
   let reason: string | null = null;
   if (hasPlateauTrigger && hasVolumeTrigger) {
-    reason = `${plateauedExercises.length} lifts stalled 3 sessions & ${overMrvMuscles.length} muscles exceeded weekly MRV.`;
+    reason = `${plateauedExercises.length} exercises stalled 3 sessions & ${overMrvMuscles.length} muscles exceeded weekly MRV.`;
   } else if (hasPlateauTrigger) {
-    reason = `${plateauedExercises.length} lifts hit a 3-session plateau at high effort — consider a light deload week.`;
+    reason = `${plateauedExercises.length} exercises hit a 3-session plateau at high effort — consider a light deload week.`;
   } else if (hasVolumeTrigger) {
     reason = `${overMrvMuscles.length} muscle groups exceeded weekly MRV — dial back working sets for 5–7 days.`;
   }

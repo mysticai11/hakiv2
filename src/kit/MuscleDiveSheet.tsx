@@ -1,8 +1,9 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { formatLoadWithUnit } from '../domain/formatters';
 import type { WeightUnit } from '../domain/types';
+import { Press, press } from '../motion';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
 import { EditorialSheet } from './EditorialSheet';
@@ -108,8 +109,10 @@ export function MuscleDiveSheet({
 
         <View>
           {exercises.map((ex, idx) => (
-            <Pressable
+            <Press
               key={ex.id}
+              depth={press.card}
+              haptics={false}
               accessibilityRole="button"
               accessibilityLabel={`Select ${ex.name}`}
               onPress={() => {
@@ -160,7 +163,7 @@ export function MuscleDiveSheet({
                   strokeLinejoin="round"
                 />
               </Svg>
-            </Pressable>
+            </Press>
           ))}
         </View>
 

@@ -138,12 +138,12 @@ export function ArchivalPixelSeal({
             easing: Easing.inOut(Easing.cubic),
           })
         ),
-        withTiming(-size, { duration: 1 })
+        withTiming(-size, { duration: motion.durationMs.instant })
       ),
       -1,
       false
     );
-  }, [reducedMotion, size, sheenX, motion.durationMs.breath, motion.durationMs.foilSweep]);
+  }, [reducedMotion, size, sheenX, motion.durationMs.breath, motion.durationMs.foilSweep, motion.durationMs.instant]);
 
   const foilStyle = useAnimatedStyle(() => ({
     opacity: reducedMotion ? 0 : 0.72,

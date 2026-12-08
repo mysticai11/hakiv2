@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { buildExerciseSummaryIndex } from '../../src/domain/analytics';
 import { CANONICAL_MUSCLE_ORDER, searchExercises } from '../../src/domain/exercises/catalog';
 import { formatLoadWithUnit, formatMuscleLabel } from '../../src/domain/formatters';
@@ -13,6 +14,7 @@ import {
   TactileButton,
   useBottomOverlayHeight,
 } from '../../src/kit';
+import { MotionInput, Press, press, useScrollDepth } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -40,6 +42,7 @@ export function ExerciseLibraryScreen({
   onOpenLiftDossier,
 }: ExerciseLibraryScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.42, baseSpotY: 0.3 });
   const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
@@ -95,9 +98,12 @@ export function ExerciseLibraryScreen({
         backLabel="Programs"
         backTestID="library-back-btn"
         onBack={onBack}
+        scrollDividerStyle={scrollDepth.headerDividerStyle}
         rightActions={
-          <Pressable
+          <Press
             testID="library-add-custom-btn"
+            depth={press.button}
+            haptics={false}
             accessibilityRole="button"
             accessibilityLabel="Create custom exercise"
             onPress={() => {
@@ -110,6 +116,7 @@ export function ExerciseLibraryScreen({
                 minHeight: targets.min,
                 backgroundColor: palette.surface,
                 borderColor: palette.hairlineStrong,
+                borderTopColor: palette.bevelTop,
                 borderRadius: radii.pill,
                 paddingHorizontal: spacing.md,
               },
@@ -118,88 +125,96 @@ export function ExerciseLibraryScreen({
             <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
               + Custom Exercise
             </Text>
-          </Pressable>
+          </Press>
         }
       />
 
-      <TextInput
+      <MotionInput
         testID="library-search-input"
         accessibilityLabel="Search exercise catalog"
         accessibilityHint="Filter exercises by name, muscle group, or equipment"
-        placeholder="Search by lift, muscle, or equipment…"
-        placeholderTextColor={palette.inkTertiary}
+        placeholder="Search by exercise, muscle, or equipment…"
         value={query}
         onChangeText={setQuery}
-        style={[
-          styles.searchInput,
-          {
-            backgroundColor: palette.well,
-            borderColor: palette.wellBorder,
-            borderRadius: radii.md,
-            color: palette.inkPrimary,
-            fontFamily: fonts.sansRegular,
-            fontSize: typeScale.body.fontSize,
-            paddingHorizontal: spacing.md,
-          },
-        ]}
       />
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <View style={[styles.filterRow, { gap: spacing.xs }]}>
-          <Pressable
-            testID="library-filter-all"
-            accessibilityRole="button"
-            accessibilityState={{ selected: muscleFilter === '' }}
-            onPress={() => {
-              haptics.lightTick();
-              setMuscleFilter('');
-            }}
-            style={[
-              styles.filterChip,
-              {
-                minHeight: targets.min,
-                backgroundColor: muscleFilter === '' ? palette.ctaFill : palette.well,
-                borderColor: muscleFilter === '' ? palette.accentBorder : palette.wellBorder,
-                borderRadius: radii.pill,
-                paddingHorizontal: spacing.md,
-              },
-            ]}
-          >
-            <Text style={{ color: muscleFilter === '' ? palette.ctaInk : palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
-              All Muscles
-            </Text>
-          </Pressable>
-          {CANONICAL_MUSCLE_ORDER.map((muscle) => {
-            const active = muscleFilter === muscle;
-            return (
-              <Pressable
-                key={muscle}
-                testID={`library-filter-${muscle}`}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => {
-                  haptics.lightTick();
-                  setMuscleFilter(muscle);
-                }}
-                style={[
-                  styles.filterChip,
-                  {
-                    minHeight: targets.min,
-                    backgroundColor: active ? palette.ctaFill : palette.well,
-                    borderColor: active ? palette.accentBorder : palette.wellBorder,
-                    borderRadius: radii.pill,
-                    paddingHorizontal: spacing.md,
-                  },
-                ]}
-              >
-                <Text style={{ color: active ? palette.ctaInk : palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
-                  {formatMuscleLabel(muscle)}
-                </Text>
-              </Pressable>
-            );
-          })}
+      <View style={styles.chipScrollWrap}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingEnd: spacing.xxl }}
+        >
+          <View style={[styles.filterRow, { gap: spacing.xs }]}>
+            <Press
+              testID="library-filter-all"
+              depth={press.button}
+              haptics={false}
+              accessibilityRole="button"
+              accessibilityState={{ selected: muscleFilter === '' }}
+              onPress={() => {
+                haptics.lightTick();
+                setMuscleFilter('');
+              }}
+              style={[
+                styles.filterChip,
+                {
+                  minHeight: targets.min,
+                  backgroundColor: muscleFilter === '' ? palette.ctaFill : palette.well,
+                  borderColor: muscleFilter === '' ? palette.accentBorder : palette.wellBorder,
+                  borderRadius: radii.pill,
+                  paddingHorizontal: spacing.md,
+                },
+              ]}
+            >
+              <Text style={{ color: muscleFilter === '' ? palette.ctaInk : palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+                All Muscles
+              </Text>
+            </Press>
+            {CANONICAL_MUSCLE_ORDER.map((muscle) => {
+              const active = muscleFilter === muscle;
+              return (
+                <Press
+                  key={muscle}
+                  testID={`library-filter-${muscle}`}
+                  depth={press.button}
+                  haptics={false}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => {
+                    haptics.lightTick();
+                    setMuscleFilter(muscle);
+                  }}
+                  style={[
+                    styles.filterChip,
+                    {
+                      minHeight: targets.min,
+                      backgroundColor: active ? palette.ctaFill : palette.well,
+                      borderColor: active ? palette.accentBorder : palette.wellBorder,
+                      borderRadius: radii.pill,
+                      paddingHorizontal: spacing.md,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: active ? palette.ctaInk : palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+                    {formatMuscleLabel(muscle)}
+                  </Text>
+                </Press>
+              );
+            })}
+          </View>
+        </ScrollView>
+        <View pointerEvents="none" style={styles.chipEdgeFade}>
+          <Svg width={28} height={48} viewBox="0 0 28 48">
+            <Defs>
+              <LinearGradient id="libFilterFade" x1="0" y1="0" x2="1" y2="0">
+                <Stop offset="0" stopColor={palette.ground} stopOpacity="0" />
+                <Stop offset="1" stopColor={palette.ground} stopOpacity="0.96" />
+              </LinearGradient>
+            </Defs>
+            <Rect x={0} y={0} width={28} height={48} fill="url(#libFilterFade)" />
+          </Svg>
         </View>
-      </ScrollView>
+      </View>
     </View>
   );
 
@@ -209,6 +224,8 @@ export function ExerciseLibraryScreen({
         data={filteredExercises}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={listHeader}
+        onScroll={scrollDepth.onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
           paddingBottom: bottomOverlayPadding,
@@ -216,8 +233,11 @@ export function ExerciseLibraryScreen({
         renderItem={({ item }) => {
           const entry = summaryIndex.get(item.id);
           return (
-            <Pressable
+            <Press
               testID={`library-item-${item.id}`}
+              depth={press.card}
+              tilt={press.tiltCard}
+              haptics={false}
               accessibilityRole="button"
               accessibilityLabel={`Open progress dossier for ${item.name}`}
               onPress={() => {
@@ -231,7 +251,7 @@ export function ExerciseLibraryScreen({
                   minHeight: targets.primary * 1.15,
                   backgroundColor: palette.surface,
                   borderColor: palette.hairline,
-                  borderTopColor: palette.specularRim,
+                  borderTopColor: palette.bevelTop,
                   borderRadius: radii.lg,
                   padding: spacing.md,
                   marginBottom: spacing.xs,
@@ -243,7 +263,7 @@ export function ExerciseLibraryScreen({
                   {item.name}
                 </Text>
                 <Text style={{ color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize, marginTop: 2 }}>
-                  {`${formatMuscleLabel(item.primaryMuscle)}  /  ${item.equipment}`}
+                  {`${formatMuscleLabel(item.primaryMuscle)}   ${item.equipment}`}
                 </Text>
               </View>
               {entry?.bestE1rmKg ? (
@@ -255,7 +275,7 @@ export function ExerciseLibraryScreen({
                   View ›
                 </Text>
               )}
-            </Pressable>
+            </Press>
           );
         }}
       />
@@ -271,25 +291,13 @@ export function ExerciseLibraryScreen({
           <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.sheetTitle.fontSize }}>
             New Custom Exercise
           </Text>
-          <TextInput
+          <MotionInput
             testID="custom-ex-name-input"
             accessibilityLabel="Custom exercise name"
             accessibilityHint="Name for your custom exercise"
             placeholder="e.g. Chest-Supported T-Bar Row"
-            placeholderTextColor={palette.inkTertiary}
             value={newName}
             onChangeText={setNewName}
-            style={[
-              styles.searchInput,
-              {
-                backgroundColor: palette.well,
-                borderColor: palette.wellBorder,
-                borderRadius: radii.md,
-                color: palette.inkPrimary,
-                fontFamily: fonts.sansRegular,
-                paddingHorizontal: spacing.md,
-              },
-            ]}
           />
 
           <View style={{ gap: spacing.xs }}>
@@ -299,8 +307,10 @@ export function ExerciseLibraryScreen({
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View style={[styles.filterRow, { gap: spacing.xs }]}>
                 {CANONICAL_MUSCLE_ORDER.map((m) => (
-                  <Pressable
+                  <Press
                     key={m}
+                    depth={press.button}
+                    haptics={false}
                     accessibilityRole="button"
                     accessibilityState={{ selected: newMuscle === m }}
                     onPress={() => {
@@ -321,7 +331,7 @@ export function ExerciseLibraryScreen({
                     <Text style={{ color: newMuscle === m ? palette.ctaInk : palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
                       {formatMuscleLabel(m)}
                     </Text>
-                  </Pressable>
+                  </Press>
                 ))}
               </View>
             </ScrollView>
@@ -365,9 +375,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  searchInput: {
-    borderWidth: 1,
-    minHeight: 46,
+  chipScrollWrap: {
+    position: 'relative',
+  },
+  chipEdgeFade: {
+    position: 'absolute',
+    end: 0,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
   },
   filterRow: {
     flexDirection: 'row',

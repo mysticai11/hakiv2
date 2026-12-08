@@ -1,13 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import Animated, { Easing, FadeInDown, useReducedMotion } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { programStudio } from '../../src/domain';
 import { EXERCISE_CATALOG } from '../../src/domain/exercises/catalog';
 import { plural } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
 import { ScreenHeader, TactileButton, useBottomOverlayHeight } from '../../src/kit';
+import {
+  AnimatedProgressBar,
+  Press,
+  StaggerSection,
+  press,
+  useScrollDepth,
+} from '../../src/motion';
 import { subscribeTabScrollToTop } from '../../src/navigation/tabScrollEvents';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -22,19 +28,19 @@ export interface ProgramsScreenProps {
 }
 
 /**
- * Quiet Programs Hub (`Programs` Tab — Phase 3A/3B):
- * Keeps focus on current weekly plan & pushes into spacious dedicated studios (`Split Balance`,
- * `Training Blocks`, `Exercises & Progress`) plus instant `Import from Notes`.
+ * Quiet Programs Hub (`Programs` Tab):
+ * Scroll-linked ambient lighting, staggered spatial entrance choreography,
+ * 3-plane beveled surfaces with 3D perspective tilt, and animated block progress.
  */
 export function ProgramsScreen({
   onOpenSplitSimulator,
   onOpenMesocyclePlanner,
   onOpenExerciseLibrary,
 }: ProgramsScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
-  const reducedMotion = Boolean(useReducedMotion());
+  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const bottomOverlayPadding = useBottomOverlayHeight({ hasTabBar: true });
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.28, baseSpotY: 0.28 });
 
   useEffect(() => {
     return subscribeTabScrollToTop('Programs', () => {
@@ -69,17 +75,12 @@ export function ProgramsScreen({
     scheduledWeekdays > 0 ? scheduledWeekdays : profile?.program?.days.length ?? 5;
   const totalExercisesCount = EXERCISE_CATALOG.length + (profile?.customExercises.length ?? 0);
 
-  const enterAnim = (idx: number) =>
-    reducedMotion
-      ? undefined
-      : FadeInDown.delay(idx * 45)
-          .duration(motion.durationMs.normal)
-          .easing(Easing.out(Easing.cubic));
-
   return (
     <>
       <ScrollView
         ref={scrollRef}
+        onScroll={scrollDepth.onScroll}
+        scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
@@ -87,23 +88,24 @@ export function ProgramsScreen({
           gap: spacing.lg,
         }}
       >
-        <Animated.View entering={enterAnim(0)}>
+        <StaggerSection index={0}>
           <ScreenHeader
             title="Programs"
             subtitle="Your weekly routine, muscle balance, and training blocks."
+            scrollDividerStyle={scrollDepth.headerDividerStyle}
           />
-        </Animated.View>
+        </StaggerSection>
 
         {/* Active Plan Card */}
-        <Animated.View
-          entering={enterAnim(1)}
+        <StaggerSection
+          index={1}
           style={[
             styles.card,
             elevation.surface,
             {
               backgroundColor: palette.surface,
               borderColor: palette.hairline,
-              borderTopColor: palette.specularRim,
+              borderTopColor: palette.bevelTop,
               borderRadius: radii.lg,
               padding: spacing.lg,
               gap: spacing.md,
@@ -142,6 +144,15 @@ export function ProgramsScreen({
                 ? `${activeBlockProgress.week.label}   ${activeBlockProgress.week.targetRir} target reps left in tank`
                 : `${plural(daysPerWeek, 'planned workout')} per cycle`}
             </Text>
+            {activeBlockProgress ? (
+              <View style={{ marginTop: spacing.sm }}>
+                <AnimatedProgressBar
+                  progress={Math.max(0, Math.min(1, activeBlockProgress.percent / 100))}
+                  tone="sage"
+                  height={5}
+                />
+              </View>
+            ) : null}
           </View>
 
           <TactileButton
@@ -151,7 +162,7 @@ export function ProgramsScreen({
             variant="primary"
             onPress={onOpenSplitSimulator}
           />
-        </Animated.View>
+        </StaggerSection>
 
         {/* Calm Pushed Destinations */}
         <View style={{ gap: spacing.sm }}>
@@ -165,7 +176,7 @@ export function ProgramsScreen({
             {
               testID: 'programs-library-row',
               title: 'Exercises & Progress',
-              subtitle: `Explore ${totalExercisesCount} lifts, estimated 1-rep maxes, and standards`,
+              subtitle: `Explore ${totalExercisesCount} exercises, estimated 1-rep maxes, and standards`,
               onPress: onOpenExerciseLibrary,
             },
             {
@@ -174,61 +185,66 @@ export function ProgramsScreen({
               subtitle: 'Paste plain-text training logs into your history vault',
               onPress: () => setNotesSheetVisible(true),
             },
-          ].map((item) => (
-            <Pressable
-              key={item.testID}
-              testID={item.testID}
-              accessibilityRole="button"
-              accessibilityLabel={item.title}
-              onPress={() => {
-                haptics.keyTap();
-                item.onPress();
-              }}
-              style={[
-                styles.navRow,
-                elevation.surface,
-                {
-                  minHeight: targets.primary * 1.3,
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairline,
-                  borderTopColor: palette.specularRim,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.md,
-                },
-              ]}
-            >
-              <View style={styles.navCopy}>
-                <Text
-                  style={{
-                    color: palette.inkPrimary,
-                    fontFamily: fonts.sansSemiBold,
-                    fontSize: typeScale.rowTitle.fontSize,
-                  }}
-                >
-                  {item.title}
-                </Text>
-                <Text
-                  style={{
-                    color: palette.inkSecondary,
-                    fontFamily: fonts.sansRegular,
-                    fontSize: typeScale.meta.fontSize,
-                    marginTop: 2,
-                  }}
-                >
-                  {item.subtitle}
-                </Text>
-              </View>
-              <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-                <Path
-                  d="M6 3.5L10.5 8L6 12.5"
-                  stroke={palette.inkTertiary}
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </Svg>
-            </Pressable>
+          ].map((item, idx) => (
+            <StaggerSection key={item.testID} index={idx + 2}>
+              <Press
+                testID={item.testID}
+                depth={press.card}
+                scaleOnTap="card"
+                tilt={press.tiltCard}
+                haptics={false}
+                accessibilityRole="button"
+                accessibilityLabel={item.title}
+                onPress={() => {
+                  haptics.keyTap();
+                  item.onPress();
+                }}
+                style={[
+                  styles.navRow,
+                  elevation.surface,
+                  {
+                    minHeight: targets.primary * 1.3,
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairline,
+                    borderTopColor: palette.bevelTop,
+                    borderRadius: radii.lg,
+                    padding: spacing.md,
+                    gap: spacing.md,
+                  },
+                ]}
+              >
+                <View style={styles.navCopy}>
+                  <Text
+                    style={{
+                      color: palette.inkPrimary,
+                      fontFamily: fonts.sansSemiBold,
+                      fontSize: typeScale.rowTitle.fontSize,
+                    }}
+                  >
+                    {item.title}
+                  </Text>
+                  <Text
+                    style={{
+                      color: palette.inkSecondary,
+                      fontFamily: fonts.sansRegular,
+                      fontSize: typeScale.meta.fontSize,
+                      marginTop: 2,
+                    }}
+                  >
+                    {item.subtitle}
+                  </Text>
+                </View>
+                <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+                  <Path
+                    d="M6 3.5L10.5 8L6 12.5"
+                    stroke={palette.inkTertiary}
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+              </Press>
+            </StaggerSection>
           ))}
         </View>
       </ScrollView>

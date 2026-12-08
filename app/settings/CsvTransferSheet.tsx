@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -7,6 +7,7 @@ import { csvTransfer } from '../../src/domain';
 import { createCounterIdFactory } from '../../src/domain/core/types';
 import { formatDateShort } from '../../src/domain/formatters';
 import { EditorialSheet, TactileButton, showGlobalToast } from '../../src/kit';
+import { Press, press } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -36,7 +37,18 @@ export function CsvTransferSheet({ visible, onDismiss, onImported }: CsvTransfer
   const [resolutions, setResolutions] = useState<Readonly<Record<string, string>>>({});
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const previewScrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  const handleRequestDismiss = () => {
+    if (csvText.trim().length > 0 && !confirmDiscard) {
+      haptics.warning();
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    onDismiss();
+  };
 
   const previewResult = useMemo(() => {
     if (!csvText.trim()) return null;
@@ -130,7 +142,7 @@ export function CsvTransferSheet({ visible, onDismiss, onImported }: CsvTransfer
     <EditorialSheet
       sheetId="csv-transfer-sheet"
       visible={visible}
-      onDismiss={onDismiss}
+      onDismiss={handleRequestDismiss}
       detents={[0.9]}
       scrollableRef={previewScrollRef}
       scrollableOptions={{ scrollingExpandsSheet: false }}
@@ -196,6 +208,7 @@ export function CsvTransferSheet({ visible, onDismiss, onImported }: CsvTransfer
           ref={previewScrollRef}
           nestedScrollEnabled
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           style={{ maxHeight: 200 }}
           showsVerticalScrollIndicator={false}
         >
@@ -263,8 +276,10 @@ export function CsvTransferSheet({ visible, onDismiss, onImported }: CsvTransfer
                       {m.match.candidates.slice(0, 3).map((c) => {
                         const selected = resolutions[m.sourceName] === c.exerciseId;
                         return (
-                          <Pressable
+                          <Press
                             key={c.exerciseId}
+                            depth={press.button}
+                            haptics={false}
                             accessibilityRole="button"
                             accessibilityLabel={`Map ${m.sourceName} to ${c.name}`}
                             onPress={() => {
@@ -285,7 +300,7 @@ export function CsvTransferSheet({ visible, onDismiss, onImported }: CsvTransfer
                             <Text style={{ color: selected ? palette.ctaInk : palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.monoMicro.fontSize }}>
                               {c.name}
                             </Text>
-                          </Pressable>
+                          </Press>
                         );
                       })}
                     </View>
@@ -301,8 +316,38 @@ export function CsvTransferSheet({ visible, onDismiss, onImported }: CsvTransfer
           </Text>
         ) : null}
 
+        {confirmDiscard ? (
+          <View
+            testID="csv-discard-banner"
+            style={[
+              styles.twoUp,
+              {
+                backgroundColor: palette.dangerSoft,
+                borderRadius: radii.md,
+                paddingHorizontal: spacing.md,
+                paddingVertical: spacing.sm,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <Text style={{ flex: 1, color: palette.danger, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+              Discard pasted CSV?
+            </Text>
+            <TactileButton label="Keep" variant="secondary" onPress={() => setConfirmDiscard(false)} />
+            <TactileButton
+              label="Discard"
+              variant="danger"
+              onPress={() => {
+                setConfirmDiscard(false);
+                setCsvText('');
+                onDismiss();
+              }}
+            />
+          </View>
+        ) : null}
+
         <View style={[styles.twoUp, { gap: spacing.sm }]}>
-          <TactileButton testID="csv-close-btn" label="Close" variant="secondary" style={styles.flexCol} onPress={onDismiss} />
+          <TactileButton testID="csv-close-btn" label="Close" variant="secondary" style={styles.flexCol} onPress={handleRequestDismiss} />
           <TactileButton
             testID="csv-commit-btn"
             label={busy ? 'Importing…' : 'Confirm Import'}

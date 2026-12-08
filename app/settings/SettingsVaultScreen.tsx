@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type GestureResponderEvent } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import type { VaultRepository } from '../../src/data/vaultRepository';
 import { webCryptoAdapter } from '../../src/data/webCryptoAdapter';
 import { HAKI_MIN_PASSPHRASE_LENGTH } from '../../src/domain/backup/hakiCodec';
-import { formatLoadWithUnit } from '../../src/domain/formatters';
+import { formatLoadWithUnit, unitToKg } from '../../src/domain/formatters';
 import { STANDARD_METRIC_PLATES_KG } from '../../src/domain/plates';
 import { createFullBody3DayProgram } from '../../src/domain/program';
 import type { UserProfile, VaultBundle, WeightUnit } from '../../src/domain/types';
@@ -20,6 +20,17 @@ import {
   TactileButton,
   useBottomOverlayHeight,
 } from '../../src/kit';
+import {
+  ExpandableSection,
+  MotionInput,
+  Press,
+  Rail,
+  RollingNumber,
+  StaggerSection,
+  haptic,
+  setHaptics,
+  useScrollDepth,
+} from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { vaultBackupService, type AutoBackupConfigStatus } from '../../src/native/vaultBackupService';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -47,6 +58,7 @@ export function SettingsVaultScreen({
 }: SettingsVaultScreenProps): React.JSX.Element {
   const { mode, palette, fonts, typeScale, radii, spacing, targets, elevation, toggleThemeWithWipe } =
     useTheme();
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.5, baseSpotY: 0.3 });
   const bottomOverlayPadding = useBottomOverlayHeight();
 
   const unit = usePreferencesStore((s) => s.unit);
@@ -74,6 +86,7 @@ export function SettingsVaultScreen({
   const setThemeMode = useActiveSessionStore((s) => s.setThemeMode);
 
   const [nameDraft, setNameDraft] = useState(displayName);
+  const [nameSavedCount, setNameSavedCount] = useState(0);
   const [passphrase, setPassphrase] = useState('');
   const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
   const [vaultStatus, setVaultStatus] = useState<string | null>(null);
@@ -125,12 +138,10 @@ export function SettingsVaultScreen({
     }
   };
 
-  const handleThemeSelect = (nextMode: 'dark' | 'light', e?: GestureResponderEvent) => {
+  const handleThemeSelect = (nextMode: 'dark' | 'light', ox?: number, oy?: number) => {
     if (nextMode === mode) return;
-    haptics.lightTick();
-    const ox = e?.nativeEvent?.pageX ?? 180;
-    const oy = e?.nativeEvent?.pageY ?? 320;
-    toggleThemeWithWipe(ox, oy);
+    haptic.tick();
+    toggleThemeWithWipe(ox ?? 180, oy ?? 320);
     void setThemeMode(nextMode);
   };
 
@@ -371,6 +382,10 @@ export function SettingsVaultScreen({
   return (
     <EditorialSurface>
       <ScrollView
+        onScroll={scrollDepth.onScroll}
+        scrollEventThrottle={16}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
           paddingBottom: bottomOverlayPadding,
@@ -384,46 +399,46 @@ export function SettingsVaultScreen({
           backLabel="Back"
           backTestID="settings-back-btn"
           onBack={onBack}
+          scrollDividerStyle={scrollDepth.headerDividerStyle}
         />
 
         {/* Athlete Profile */}
-        <View
+        <StaggerSection
+          index={0}
           style={[
             styles.card,
             elevation.surface,
-            { backgroundColor: palette.surface, borderColor: palette.hairline, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm },
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
+              borderRadius: radii.lg,
+              padding: spacing.md,
+              gap: spacing.sm,
+            },
           ]}
         >
           <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
             ATHLETE PROFILE
           </Text>
           <View style={[styles.twoUp, { gap: spacing.xs }]}>
-            <TextInput
+            <MotionInput
               testID="settings-name-input"
               accessibilityLabel="Athlete display name"
               accessibilityHint="Auto-saves on blur; shown in backups and summaries"
               value={nameDraft}
               onChangeText={setNameDraft}
+              savedFlashCount={nameSavedCount}
               onBlur={() => {
                 const trimmed = nameDraft.trim();
                 if (trimmed && trimmed !== displayName) {
                   void setProfileDisplayName(trimmed);
+                  setNameSavedCount((c) => c + 1);
                 }
               }}
               placeholder="Athlete"
-              placeholderTextColor={palette.inkTertiary}
-              style={[
-                styles.input,
-                {
-                  flex: 1,
-                  backgroundColor: palette.well,
-                  borderColor: palette.wellBorder,
-                  borderRadius: radii.md,
-                  color: palette.inkPrimary,
-                  fontFamily: fonts.sansMedium,
-                  paddingHorizontal: spacing.md,
-                },
-              ]}
+              containerStyle={{ flex: 1 }}
+              inputStyle={{ fontFamily: fonts.sansMedium }}
             />
             <TactileButton
               testID="settings-save-name-btn"
@@ -432,31 +447,46 @@ export function SettingsVaultScreen({
               onPress={() => {
                 void setProfileDisplayName(nameDraft);
                 haptics.confirm();
+                setNameSavedCount((c) => c + 1);
               }}
             />
           </View>
-        </View>
+        </StaggerSection>
 
         {/* Units & Theme */}
-        <View
+        <StaggerSection
+          index={1}
           style={[
             styles.card,
             elevation.surface,
-            { backgroundColor: palette.surface, borderColor: palette.hairline, borderRadius: radii.lg, padding: spacing.md, gap: spacing.md },
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
+              borderRadius: radii.lg,
+              padding: spacing.md,
+              gap: spacing.md,
+            },
           ]}
         >
           <View style={{ gap: spacing.xs }}>
             <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
               MEASUREMENT UNIT
             </Text>
-            <SlidingTrackSelector
+            <Rail
               testID="settings-unit-track"
-              selectedValue={unit}
-              onChange={(val) => void handleToggleUnit(val as WeightUnit)}
-              options={[
-                { value: 'kg', label: 'Kilograms', testID: 'settings-unit-kg' },
-                { value: 'lb', label: 'Pounds', testID: 'settings-unit-lb' },
-              ]}
+              items={['Kilograms', 'Pounds']}
+              itemTestIDs={['settings-unit-kg', 'settings-unit-lb']}
+              index={unit === 'kg' ? 0 : 1}
+              onChange={(idx) => void handleToggleUnit(idx === 0 ? 'kg' : 'lb')}
+              trackColor={palette.well}
+              trackBorderColor={palette.wellBorder}
+              thumbColor={palette.ctaFill}
+              thumbBorderColor={palette.accentBorder}
+              thumbTopRimColor={palette.bevelTop}
+              textColor={palette.inkSecondary}
+              thumbTextColor={palette.ctaInk}
+              labelStyle={{ fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}
             />
           </View>
 
@@ -464,55 +494,45 @@ export function SettingsVaultScreen({
             <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
               SURFACE APPEARANCE
             </Text>
-            <View style={[styles.twoUp, { gap: spacing.sm }]}>
-              <Pressable
-                testID="settings-theme-dark"
-                accessibilityRole="button"
-                accessibilityState={{ selected: mode === 'dark' }}
-                onPress={(e) => handleThemeSelect('dark', e)}
-                style={[
-                  styles.themeChip,
-                  {
-                    minHeight: targets.min,
-                    backgroundColor: mode === 'dark' ? palette.ctaFill : palette.well,
-                    borderColor: mode === 'dark' ? palette.accentBorder : palette.wellBorder,
-                    borderRadius: radii.md,
-                  },
-                ]}
-              >
-                <Text style={{ color: mode === 'dark' ? palette.ctaInk : palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
-                  Carbon Dark
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="settings-theme-light"
-                accessibilityRole="button"
-                accessibilityState={{ selected: mode === 'light' }}
-                onPress={(e) => handleThemeSelect('light', e)}
-                style={[
-                  styles.themeChip,
-                  {
-                    minHeight: targets.min,
-                    backgroundColor: mode === 'light' ? palette.ctaFill : palette.well,
-                    borderColor: mode === 'light' ? palette.accentBorder : palette.wellBorder,
-                    borderRadius: radii.md,
-                  },
-                ]}
-              >
-                <Text style={{ color: mode === 'light' ? palette.ctaInk : palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
-                  Cotton Paper
-                </Text>
-              </Pressable>
-            </View>
+            <Rail
+              testID="settings-theme-rail"
+              items={['Daylight Paper', 'Dark Carbon']}
+              itemTestIDs={['settings-theme-light', 'settings-theme-dark']}
+              index={mode === 'light' ? 0 : 1}
+              onChange={(idx) => {
+                const nextMode = idx === 0 ? 'light' : 'dark';
+                handleThemeSelect(nextMode, idx === 0 ? 110 : 270, 320);
+              }}
+              onPressOrigin={(ox, oy, idx) => {
+                const nextMode = idx === 0 ? 'light' : 'dark';
+                handleThemeSelect(nextMode, ox, oy);
+              }}
+              trackColor={palette.well}
+              trackBorderColor={palette.wellBorder}
+              thumbColor={palette.ctaFill}
+              thumbBorderColor={palette.accentBorder}
+              thumbTopRimColor={palette.bevelTop}
+              textColor={palette.inkSecondary}
+              thumbTextColor={palette.ctaInk}
+              labelStyle={{ fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}
+            />
           </View>
-        </View>
+        </StaggerSection>
 
         {/* Gym Defaults & Steppers */}
-        <View
+        <StaggerSection
+          index={2}
           style={[
             styles.card,
             elevation.surface,
-            { backgroundColor: palette.surface, borderColor: palette.hairline, borderRadius: radii.lg, padding: spacing.md, gap: spacing.md },
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
+              borderRadius: radii.lg,
+              padding: spacing.md,
+              gap: spacing.md,
+            },
           ]}
         >
           <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
@@ -524,9 +544,12 @@ export function SettingsVaultScreen({
               <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
                 Default Rest Timer
               </Text>
-              <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.meta.fontSize }]}>
-                {`${defaultRestSeconds} seconds`}
-              </Text>
+              <RollingNumber
+                value={`${defaultRestSeconds} seconds`}
+                numeric={defaultRestSeconds}
+                lineHeight={typeScale.meta.lineHeight}
+                textStyle={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.meta.fontSize }]}
+              />
             </View>
             <TactileButton testID="settings-rest-minus" label="−30s" variant="stepper" onPress={() => void handleAdjustRest(-30)} />
             <TactileButton testID="settings-rest-plus" label="+30s" variant="stepper" onPress={() => void handleAdjustRest(30)} />
@@ -537,11 +560,16 @@ export function SettingsVaultScreen({
               <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
                 Weight Increment Step
               </Text>
-              <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.meta.fontSize }]}>
-                {unit === 'lb'
-                  ? formatLoadWithUnit(weightIncrementLb / 2.20462, 'lb')
-                  : formatLoadWithUnit(weightIncrementKg, 'kg')}
-              </Text>
+              <RollingNumber
+                value={
+                  unit === 'lb'
+                    ? formatLoadWithUnit(unitToKg(weightIncrementLb, 'lb'), 'lb')
+                    : formatLoadWithUnit(weightIncrementKg, 'kg')
+                }
+                numeric={unit === 'lb' ? weightIncrementLb : weightIncrementKg}
+                lineHeight={typeScale.meta.lineHeight}
+                textStyle={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.meta.fontSize }]}
+              />
             </View>
             <TactileButton testID="settings-inc-minus" label="−" variant="stepper" onPress={() => void handleAdjustIncrement(-1)} />
             <TactileButton testID="settings-inc-plus" label="+" variant="stepper" onPress={() => void handleAdjustIncrement(1)} />
@@ -570,9 +598,10 @@ export function SettingsVaultScreen({
               {STANDARD_METRIC_PLATES_KG.map((plateKg) => {
                 const active = availablePlatesKg.includes(plateKg);
                 return (
-                  <Pressable
+                  <Press
                     key={plateKg}
                     testID={`settings-plate-${plateKg}`}
+                    haptics={false}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: active }}
                     accessibilityLabel={`${formatLoadWithUnit(plateKg, unit)} plate`}
@@ -600,22 +629,25 @@ export function SettingsVaultScreen({
                     >
                       {formatLoadWithUnit(plateKg, unit)}
                     </Text>
-                  </Pressable>
+                  </Press>
                 );
               })}
             </View>
           </View>
-        </View>
+        </StaggerSection>
 
         {/* Toggles */}
-        <View style={{ gap: spacing.sm }}>
+        <StaggerSection index={3} style={{ gap: spacing.sm }}>
           <EditorialToggleRow
             testID="settings-haptics-toggle"
             title="Tactile Haptics"
             subtitle="Subtle physical detents on set logs, PRs, and selectors."
             accessibilityLabel="Tactile Haptics"
             value={hapticsEnabled}
-            onValueChange={(v) => void updateProfile({ hapticsEnabled: v })}
+            onValueChange={(v) => {
+              setHaptics(v);
+              void updateProfile({ hapticsEnabled: v });
+            }}
           />
           <EditorialToggleRow
             testID="settings-sound-toggle"
@@ -636,7 +668,7 @@ export function SettingsVaultScreen({
           <EditorialToggleRow
             testID="settings-autoadvance-toggle"
             title="Auto-Jump Next Exercise"
-            subtitle="Move focus forward when all sets of a lift are completed."
+            subtitle="Move focus forward when all sets of an exercise are completed."
             accessibilityLabel="Auto-Jump Next Exercise"
             value={autoAdvanceExercise}
             onValueChange={(v) => void setAutoAdvanceExercise(v)}
@@ -649,15 +681,23 @@ export function SettingsVaultScreen({
             value={trainingInsightsEnabled}
             onValueChange={(v) => void setTrainingInsightsEnabled(v)}
           />
-        </View>
+        </StaggerSection>
 
         {/* Encrypted Vault & Importers */}
-        <View
+        <StaggerSection
+          index={4}
           testID="settings-vault-card"
           style={[
             styles.card,
             elevation.surface,
-            { backgroundColor: palette.surface, borderColor: palette.hairline, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm },
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.hairline,
+              borderTopColor: palette.bevelTop,
+              borderRadius: radii.lg,
+              padding: spacing.md,
+              gap: spacing.sm,
+            },
           ]}
         >
           <View style={styles.vaultHead}>
@@ -672,7 +712,7 @@ export function SettingsVaultScreen({
             <ArchivalPixelSeal seal="vault" size={32} label="AES-256" />
           </View>
 
-          <TextInput
+          <MotionInput
             testID="vault-passphrase-input"
             accessibilityLabel="Encryption passphrase"
             accessibilityHint="Minimum 8 characters for encrypted .haki backup"
@@ -680,21 +720,7 @@ export function SettingsVaultScreen({
             value={passphrase}
             onChangeText={setPassphrase}
             placeholder="Vault passphrase (min 8 chars for .haki)…"
-            placeholderTextColor={palette.inkTertiary}
-            style={[
-              styles.input,
-              {
-                backgroundColor: palette.well,
-                borderColor:
-                  passphrase.length > 0 && passphrase.length < HAKI_MIN_PASSPHRASE_LENGTH
-                    ? palette.danger
-                    : palette.wellBorder,
-                borderRadius: radii.md,
-                color: palette.inkPrimary,
-                fontFamily: fonts.monoRegular,
-                paddingHorizontal: spacing.md,
-              },
-            ]}
+            inputStyle={{ fontFamily: fonts.monoRegular }}
           />
           <Text
             testID="vault-passphrase-hint"
@@ -751,10 +777,10 @@ export function SettingsVaultScreen({
             <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
               {autoBackupStatus.isNativeSupported
                 ? autoBackupStatus.isEnabled
-                  ? 'Active  /  Encrypted rolling backups keep last 7 archives.'
+                  ? 'Active   Encrypted rolling backups keep last 7 archives.'
                   : autoBackupStatus.folderUri
-                    ? 'Folder linked  /  Save a >= 8 char key above to enable.'
-                    : 'Not configured  /  Pick a local or Drive folder to auto-save .haki archives.'
+                    ? 'Folder linked   Save a >= 8 char key above to enable.'
+                    : 'Not configured   Pick a local or Drive folder to auto-save .haki archives.'
                 : 'Folder selection & keystore auto-backup run on native Android builds.'}
             </Text>
             <View style={[styles.twoUp, { gap: spacing.xs }]}>
@@ -801,10 +827,12 @@ export function SettingsVaultScreen({
               {vaultStatus}
             </Text>
           ) : null}
-        </View>
+        </StaggerSection>
 
         {/* Danger Zone (Separated) */}
-        <View
+        <StaggerSection
+          index={5}
+          layoutSpring
           style={[
             styles.card,
             {
@@ -823,28 +851,17 @@ export function SettingsVaultScreen({
           <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
             Consider exporting a JSON or encrypted .haki backup above before erasing your device history.
           </Text>
-          {resetDrawerOpen ? (
+          <ExpandableSection expanded={resetDrawerOpen}>
             <View style={{ gap: spacing.xs }} testID="settings-reset-confirm-box">
-              <TextInput
+              <MotionInput
                 testID="settings-reset-confirm-input"
                 accessibilityLabel="Type RESET to confirm erasing all training data"
                 accessibilityHint="Enter RESET in capital letters to unlock the erase button"
                 autoCapitalize="characters"
                 placeholder="Type RESET to confirm"
-                placeholderTextColor={palette.inkTertiary}
                 value={resetTypedConfirm}
                 onChangeText={setResetTypedConfirm}
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: palette.well,
-                    borderColor: palette.danger,
-                    borderRadius: radii.md,
-                    color: palette.inkPrimary,
-                    fontFamily: fonts.monoBold,
-                    paddingHorizontal: spacing.md,
-                  },
-                ]}
+                inputStyle={{ fontFamily: fonts.monoBold }}
               />
               <View style={[styles.twoUp, { gap: spacing.xs }]}>
                 <TactileButton
@@ -867,15 +884,16 @@ export function SettingsVaultScreen({
                 />
               </View>
             </View>
-          ) : (
+          </ExpandableSection>
+          {!resetDrawerOpen ? (
             <TactileButton
               testID="settings-reset-data-btn"
               label="Reset All Training Data"
               variant="danger"
               onPress={() => void handleResetAllData()}
             />
-          )}
-        </View>
+          ) : null}
+        </StaggerSection>
 
         {__DEV__ ? (
           <TactileButton
@@ -907,7 +925,7 @@ export function SettingsVaultScreen({
                 {pendingRestore.summary.mode === 'replace' ? 'Replace Existing Vault?' : 'Merge into Vault?'}
               </Text>
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize, marginTop: 2 }}>
-                {`Source: ${pendingRestore.summary.sourceApp}  /  Schema v${pendingRestore.summary.schemaVersion}`}
+                {`Source: ${pendingRestore.summary.sourceApp}   Schema v${pendingRestore.summary.schemaVersion}`}
               </Text>
             </View>
 
@@ -933,10 +951,10 @@ export function SettingsVaultScreen({
               ]}
             >
               <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMeta.fontSize }]}>
-                {`+${pendingRestore.summary.workoutsAdded} workouts added  /  ${pendingRestore.summary.workoutsUpdated} updated  /  ${pendingRestore.summary.workoutsSkipped} unchanged`}
+                {`+${pendingRestore.summary.workoutsAdded} workouts added   ${pendingRestore.summary.workoutsUpdated} updated   ${pendingRestore.summary.workoutsSkipped} unchanged`}
               </Text>
               <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }]}>
-                {`+${pendingRestore.summary.setsAdded} sets  /  +${pendingRestore.summary.weighInsAdded} weigh-ins  /  +${pendingRestore.summary.measurementsAdded} tape entries`}
+                {`+${pendingRestore.summary.setsAdded} sets   +${pendingRestore.summary.weighInsAdded} weigh-ins   +${pendingRestore.summary.measurementsAdded} tape entries`}
               </Text>
             </View>
 

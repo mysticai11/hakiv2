@@ -1,11 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  type GestureResponderEvent,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -36,6 +34,7 @@ import {
   type LoggerExerciseDraft,
   type VfxTier,
 } from '../../src/kit';
+import { Press, press, useRestTimer } from '../../src/motion';
 import { getHapticsEngineMode, haptics } from '../../src/native/haptics';
 import { useTheme } from '../../src/theme';
 
@@ -132,8 +131,7 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
   const [exercises, setExercises] = useState<readonly LoggerExerciseDraft[]>(INITIAL_LOGGER_EXERCISES);
   const [activeExerciseIndex, setActiveExerciseIndex] = useState(0);
   const [activeSetIndex, setActiveSetIndex] = useState(1);
-  const [restRemainingSec, setRestRemainingSec] = useState(102);
-  const [restTotalSec, setRestTotalSec] = useState(120);
+  const restTimer = useRestTimer(120);
   const [undoSnapshot, setUndoSnapshot] = useState<UndoSnapshot | null>(null);
   const [autoRestEnabled, setAutoRestEnabled] = useState(true);
   const [chimeEnabled, setChimeEnabled] = useState(true);
@@ -152,14 +150,6 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
     }
     tabIndexValue.value = withSpring(idx, motion.springs.switch);
   }, [activeTab, reducedMotion, tabIndexValue, motion.springs.switch]);
-
-  useEffect(() => {
-    if (restRemainingSec <= 0) return undefined;
-    const timer = setInterval(() => {
-      setRestRemainingSec((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [restRemainingSec]);
 
   const tabWidth = Math.max(80, floorWidth / TAB_ORDER.length);
   const indicatorWidth = 34;
@@ -184,9 +174,9 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
       }));
   }, [inspectRegion]);
 
-  const handleToggleTheme = (event?: GestureResponderEvent) => {
+  const handleToggleTheme = () => {
     haptics.lightTick();
-    toggleThemeWithWipe(event?.nativeEvent?.pageX ?? 200, event?.nativeEvent?.pageY ?? 64);
+    toggleThemeWithWipe(200, 64);
   };
 
   const updateSetField = (
@@ -250,10 +240,9 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
       setActiveSetIndex(transition.setIndex);
     }
     if (autoRestEnabled) {
-      setRestTotalSec(currentEx.defaultRestSec);
-      setRestRemainingSec(currentEx.defaultRestSec);
+      restTimer.start(currentEx.defaultRestSec);
     } else {
-      setRestRemainingSec(0);
+      restTimer.cancel();
     }
   };
 
@@ -330,8 +319,10 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
             </Text>
           </View>
 
-          <Pressable
+          <Press
             testID="theme-wipe-toggle"
+            depth={press.button}
+            haptics={false}
             accessibilityRole="button"
             accessibilityLabel={
               mode === 'dark' ? 'Switch to Embossed Cotton Paper light theme' : 'Switch to Carbon Pitch dark theme'
@@ -358,7 +349,7 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
             >
               {mode === 'dark' ? 'CARBON' : 'PAPER'}
             </Text>
-          </Pressable>
+          </Press>
         </View>
 
         {/* Active Gallery Workspace with Calm Critically-Damped Reveal */}
@@ -452,7 +443,7 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                 <TactileButton
                   testID="train-begin-session-btn"
                   label="Begin Session"
-                  secondaryMeta="42m  /  6 lifts"
+                  secondaryMeta="42m  /  6 exercises"
                   variant="primary"
                   onPress={() => setActiveTab('log')}
                 />
@@ -476,8 +467,8 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                 exercises={exercises}
                 activeExerciseIndex={activeExerciseIndex}
                 activeSetIndex={activeSetIndex}
-                restRemainingSec={restRemainingSec}
-                restTotalSec={restTotalSec}
+                restRemainingSec={restTimer.remaining}
+                restTotalSec={restTimer.total}
                 canUndoLastLog={undoSnapshot !== null}
                 onSelectSet={(exIdx, sIdx) => {
                   setActiveExerciseIndex(exIdx);
@@ -502,10 +493,9 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                   setUndoSnapshot(null);
                 }}
                 onAddRestSeconds={(delta) => {
-                  setRestRemainingSec((prev) => prev + delta);
-                  setRestTotalSec((prev) => Math.max(prev, restRemainingSec + delta));
+                  restTimer.add(delta);
                 }}
-                onSkipRest={() => setRestRemainingSec(0)}
+                onSkipRest={() => restTimer.cancel()}
               />
             </Animated.View>
           ) : null}
@@ -757,9 +747,11 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
             const label = tab === 'train' ? 'Train' : tab === 'log' ? 'Log' : 'Lab';
             const iconColor = on ? palette.inkPrimary : palette.inkTertiary;
             return (
-              <Pressable
+              <Press
                 key={tab}
                 testID={`gallery-tab-${tab}`}
+                depth={press.card}
+                haptics={false}
                 accessibilityRole="tab"
                 accessibilityLabel={label}
                 accessibilityState={{ selected: on }}
@@ -817,7 +809,7 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                 >
                   {label}
                 </Text>
-              </Pressable>
+              </Press>
             );
           })}
         </View>

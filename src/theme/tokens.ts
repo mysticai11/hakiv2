@@ -56,6 +56,8 @@ export interface EditorialPalette {
   readonly accentBorder: string;
   readonly sage: string;
   readonly sageSoft: string;
+  readonly muscleLoaded: string;
+  readonly muscleFresh: string;
   readonly danger: string;
   readonly dangerSoft: string;
   readonly tabBarBg: string;
@@ -94,6 +96,8 @@ export const DARK_PALETTE: EditorialPalette = {
   accentBorder: 'rgba(240, 243, 248, 0.44)',
   sage: '#79B490',
   sageSoft: 'rgba(121, 180, 144, 0.16)',
+  muscleLoaded: '#E44A52',
+  muscleFresh: '#668773',
   danger: '#DC6E76',
   dangerSoft: 'rgba(220, 110, 118, 0.14)',
   tabBarBg: 'rgba(11, 11, 11, 0.95)',
@@ -138,6 +142,8 @@ export const LIGHT_PALETTE: EditorialPalette = {
   accentBorder: 'rgba(24, 26, 31, 0.38)',
   sage: '#265A3C',
   sageSoft: 'rgba(38, 90, 60, 0.12)',
+  muscleLoaded: '#D63B46',
+  muscleFresh: '#4F7B62',
   danger: '#8C2D2D',
   dangerSoft: 'rgba(140, 45, 45, 0.11)',
   tabBarBg: 'rgba(235, 229, 215, 0.96)',
@@ -215,26 +221,45 @@ export const TOUCH_TARGETS = {
  */
 export const MOTION = {
   durationMs: {
+    instant: 1,
     hitStop: 40,
+    shakeStep: 55,
+    tap: 90,
     press: 100,
-    fast: 140,
+    micro: 140,
+    exit: 140,
+    fast: 160,
     digit: 160,
     switch: 180,
+    focusRing: 180,
     normal: 200,
+    enter: 200,
+    component: 240,
+    base: 240,
     sheet: 260,
     radarMorph: 260,
     vfxTier1: 280,
-    wipe: 340,
+    screen: 340,
+    wipe: 380,
+    slow: 380,
+    complex: 420,
     chartReveal: 420,
+    progressFill: 440,
     vfxTier2: 480,
     ripple: 520,
     vfxTier3: 550,
     calibrationSweep: 620,
+    pressCharge: 650,
     foilSweep: 900,
+    skeleton: 1150,
     vfxFrame: 105,
     breath: 2400,
+    toastHold: 5000,
   },
   springs: {
+    press: { damping: 32, stiffness: 420, mass: 0.7 },
+    thumb: { damping: 31, stiffness: 360, mass: 0.8 },
+    drum: { damping: 31, stiffness: 380, mass: 0.75 },
     tactile: { damping: 32, stiffness: 380, mass: 0.8 },
     switch: { damping: 30, stiffness: 340, mass: 0.75 },
     settle: { damping: 34, stiffness: 300, mass: 0.85 },
@@ -243,6 +268,11 @@ export const MOTION = {
     magnetic: { damping: 34, stiffness: 380, mass: 0.8 },
     detent: { damping: 36, stiffness: 420, mass: 0.75 },
     recoil: { damping: 30, stiffness: 360, mass: 0.7 },
+    screen: { damping: 36, stiffness: 260, mass: 1.0 },
+    cardExpand: { damping: 32, stiffness: 290, mass: 0.9 },
+    tab: { damping: 33, stiffness: 310, mass: 0.85 },
+    progress: { damping: 34, stiffness: 220, mass: 1.0 },
+    ambient: { damping: 42, stiffness: 180, mass: 1.2 },
   },
 } as const;
 

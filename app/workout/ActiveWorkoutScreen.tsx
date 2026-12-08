@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { loadModes, readiness, strategies } from '../../src/domain';
 import { EXERCISE_CATALOG, getExerciseById, searchExercises } from '../../src/domain/exercises/catalog';
@@ -15,6 +15,7 @@ import {
   EffortlessLoggerStage,
   type LoggerExerciseDraft,
 } from '../../src/kit';
+import { Press, useClockNow, useRestTimer } from '../../src/motion';
 import { playRestCompleteCue } from '../../src/native/audio';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -32,9 +33,9 @@ export interface ActiveWorkoutScreenProps {
 }
 
 /**
- * Full-Screen Active Workout Modal (`AGENTS.md` §6, Brick 0 Hardened):
+ * Full-Screen Active Workout Modal (`AGENTS.md` §6, Phase 1 Hardened):
  * - Restores persisted focus cursor across Minimize <-> Resume.
- * - Enforces `>= 48 dp` `Minimize` & `Finish` controls and clean nullable/unit-exact stepping.
+ * - Never auto-jumps across exercises (`A2`); binds Undo strictly to logged `setId`.
  */
 export function ActiveWorkoutScreen({
   onMinimize,
@@ -77,7 +78,6 @@ export function ActiveWorkoutScreen({
 
   const strategyAssignments = useV3EnginesStore((s) => s.strategyAssignments);
 
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [liftMenuVisible, setLiftMenuVisible] = useState(false);
   const [finishSheetVisible, setFinishSheetVisible] = useState(false);
   const [addFirstLiftOpen, setAddFirstLiftOpen] = useState(false);
@@ -86,17 +86,14 @@ export function ActiveWorkoutScreen({
   const prevRestStatusRef = useRef<'idle' | 'running' | 'expired'>('idle');
 
   const sessionPaused = Boolean(activeSession?.isPaused);
-  const restEndsAtMs = restTimer.endsAtMs;
-  useEffect(() => {
-    setNowMs(Date.now());
-    if (sessionPaused && restEndsAtMs === null) return undefined;
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [sessionPaused, restEndsAtMs]);
+  const nowMs = useClockNow(!sessionPaused, 1000);
+  const restTimerClock = useRestTimer(restTimer.totalSeconds || 90, restTimer.endsAtMs);
 
   const restSnapshot = useMemo(
-    () => computeRestTimerSnapshot(restTimer, nowMs),
-    [restTimer, nowMs]
+    () => computeRestTimerSnapshot(restTimer, Date.now()),
+    // Re-evaluate whenever drift-free useRestTimer ticks
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [restTimer, restTimerClock.remaining, restTimerClock.running]
   );
 
   useEffect(() => {
@@ -299,7 +296,7 @@ export function ActiveWorkoutScreen({
           >
             Start a workout from Train or build a quick session to start logging sets.
           </Text>
-          <Pressable
+          <Press
             accessibilityRole="button"
             accessibilityLabel="Return to Train screen"
             onPress={onMinimize}
@@ -317,7 +314,7 @@ export function ActiveWorkoutScreen({
             <Text style={{ color: palette.ctaInk, fontFamily: fonts.sansSemiBold, fontSize: typeScale.ctaLabel.fontSize }}>
               Back to Train
             </Text>
-          </Pressable>
+          </Press>
         </View>
       </EditorialSurface>
     );
@@ -343,28 +340,24 @@ export function ActiveWorkoutScreen({
               },
             ]}
           >
-            <Pressable
+            <Press
               testID="workout-minimize-btn"
               accessibilityRole="button"
               accessibilityLabel="Minimize active workout"
               hitSlop={6}
-              onPress={() => {
-                haptics.lightTick();
-                onMinimize();
-              }}
+              onPress={onMinimize}
               style={[styles.modalActionBtn, { minHeight: targets.stepper }]}
             >
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
                 ‹ Minimize
               </Text>
-            </Pressable>
+            </Press>
 
-            <Pressable
+            <Press
               testID="workout-pause-toggle-btn"
               accessibilityRole="button"
               accessibilityLabel={activeSession?.isPaused ? 'Resume workout clock' : 'Pause workout clock'}
               onPress={() => {
-                haptics.lightTick();
                 if (activeSession?.isPaused) {
                   void resumeSession(Date.now());
                 } else {
@@ -394,14 +387,13 @@ export function ActiveWorkoutScreen({
               >
                 {activeSession?.isPaused ? `${formatElapsedClock(elapsedSec)}  Paused` : formatElapsedClock(elapsedSec)}
               </Text>
-            </Pressable>
+            </Press>
 
-            <Pressable
+            <Press
               testID="workout-finish-btn"
               accessibilityRole="button"
               accessibilityLabel="Finish and review workout"
               onPress={() => {
-                haptics.lightTick();
                 setFinishSheetVisible(true);
               }}
               style={[
@@ -419,7 +411,7 @@ export function ActiveWorkoutScreen({
               <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
                 Finish
               </Text>
-            </Pressable>
+            </Press>
           </View>
 
           {activeSession ? (
@@ -434,6 +426,17 @@ export function ActiveWorkoutScreen({
               restTotalSec={restSnapshot.totalSeconds}
               canUndoLastLog={lastDeletedSet !== null || lastLoggedSetCursor !== null}
               onSelectSet={(exIdx, sIdx) => setActiveFocusCursor(exIdx, sIdx)}
+              onSelectExercise={(exIdx) => {
+                const ex = activeSession.exercises[exIdx];
+                const nextSet = ex?.sets.findIndex((s) => !s.isCompleted) ?? 0;
+                setActiveFocusCursor(exIdx, nextSet >= 0 ? nextSet : 0);
+              }}
+              onSwapExercise={(exIdx) => {
+                const ex = activeSession.exercises[exIdx];
+                const nextSet = ex?.sets.findIndex((s) => !s.isCompleted) ?? 0;
+                setActiveFocusCursor(exIdx, nextSet >= 0 ? nextSet : 0);
+                setLiftMenuVisible(true);
+              }}
               onAddSet={(exIdx) => void addSetToExercise(exIdx)}
               onAddFirstExercise={() => setAddFirstLiftOpen(true)}
               onChangeWeightKg={(exIdx, sIdx, nextKg) =>
@@ -469,13 +472,20 @@ export function ActiveWorkoutScreen({
                     clampedExIdx,
                     clampedSetIdx
                   );
+                  // A2: Advance strictly within the SAME exercise; never jump across exercises.
                   if (nextTarget.action === 'focus_set') {
                     setActiveFocusCursor(nextTarget.exerciseIndex, nextTarget.setIndex);
                   }
                 });
               }}
-              onUndoLastLog={() => {
+              onUndoLastLog={(boundSetId) => {
                 const state = useActiveSessionStore.getState();
+                if (boundSetId) {
+                  if (state.lastLoggedSetCursor?.setId === boundSetId) {
+                    void unlogLastCompletedSet();
+                  }
+                  return;
+                }
                 if (state.lastDeletedSet) {
                   void undoDeleteSet();
                 } else if (state.lastLoggedSetCursor) {
@@ -555,6 +565,7 @@ export function ActiveWorkoutScreen({
                 ref={addFirstScrollRef}
                 nestedScrollEnabled
                 keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
                 style={{ maxHeight: 340 }}
               >
                 <View style={{ gap: spacing.xs }}>
@@ -562,9 +573,10 @@ export function ActiveWorkoutScreen({
                     ? searchExercises(firstLiftSearch.trim(), '', profile?.customExercises ?? []).slice(0, 16)
                     : [...EXERCISE_CATALOG, ...(profile?.customExercises ?? [])].slice(0, 14)
                   ).map((ex) => (
-                    <Pressable
+                    <Press
                       key={ex.id}
                       testID={`workout-pick-first-${ex.id}`}
+                      haptics={false}
                       accessibilityRole="button"
                       accessibilityLabel={`Add ${ex.name} to active workout`}
                       onPress={() => {
@@ -591,7 +603,7 @@ export function ActiveWorkoutScreen({
                       <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
                         {formatMuscleLabel(ex.primaryMuscle)}
                       </Text>
-                    </Pressable>
+                    </Press>
                   ))}
                 </View>
               </ScrollView>

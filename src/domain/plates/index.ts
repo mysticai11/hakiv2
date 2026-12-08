@@ -1,7 +1,7 @@
+import { KG_TO_LB } from '../formatters';
 import type { EquipmentType, WeightUnit } from '../types';
 
-const LB_TO_KG = 0.45359237;
-const KG_TO_LB = 1 / LB_TO_KG;
+const LB_TO_KG = 1 / KG_TO_LB;
 
 export const DEFAULT_BAR_WEIGHT_KG = 20;
 export const DEFAULT_BAR_WEIGHT_LB = 45;

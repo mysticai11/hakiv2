@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { matching, notesParser } from '../../src/domain';
 import { createCounterIdFactory } from '../../src/domain/core/types';
 import { getExerciseById } from '../../src/domain/exercises/catalog';
-import { formatDateShort } from '../../src/domain/formatters';
+import { formatDateShort, plural } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
 import { EditorialSheet, SlidingTrackSelector, TactileButton, showGlobalToast } from '../../src/kit';
+import { Press, press } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -39,7 +40,18 @@ export function NotesImportSheet({
   const [resolutions, setResolutions] = useState<Readonly<Record<string, string>>>({});
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const previewScrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  const handleRequestDismiss = () => {
+    if (rawText.trim().length > 0 && !confirmDiscard) {
+      haptics.warning();
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    onDismiss();
+  };
 
   const parsed = useMemo(() => {
     if (!rawText.trim()) return null;
@@ -107,7 +119,7 @@ export function NotesImportSheet({
     <EditorialSheet
       sheetId="notes-import-sheet"
       visible={visible}
-      onDismiss={onDismiss}
+      onDismiss={handleRequestDismiss}
       detents={[0.9]}
       scrollableRef={previewScrollRef}
       scrollableOptions={{ scrollingExpandsSheet: false }}
@@ -177,6 +189,7 @@ export function NotesImportSheet({
           ref={previewScrollRef}
           nestedScrollEnabled
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
           style={{ maxHeight: 230 }}
         >
@@ -227,7 +240,7 @@ export function NotesImportSheet({
                       fontSize: typeScale.meta.fontSize,
                     }}
                   >
-                    {`${s.dateKey ? formatDateShort(s.dateKey) : 'Needs date'} — ${s.title ?? 'Workout'} (${s.exercises.length} lifts)`}
+                    {`${s.dateKey ? formatDateShort(s.dateKey) : 'Needs date'} — ${s.title ?? 'Workout'} (${plural(s.exercises.length, 'exercise')})`}
                   </Text>
                 ))}
               </View>
@@ -258,12 +271,14 @@ export function NotesImportSheet({
                     >
                       {chosenDef
                         ? `${item.rawName} -> ${chosenDef.name}`
-                        : `Unmatched lift: "${item.rawName}" — choose closest match:`}
+                        : `Unmatched exercise: "${item.rawName}" — choose closest match:`}
                     </Text>
                     <View style={[styles.candRow, { gap: spacing.xs }]}>
                       {item.candidates.map((cand) => (
-                        <Pressable
+                        <Press
                           key={cand.id}
+                          depth={press.button}
+                          haptics={false}
                           accessibilityRole="button"
                           accessibilityLabel={`Match ${item.rawName} to ${cand.name}`}
                           onPress={() => {
@@ -290,7 +305,7 @@ export function NotesImportSheet({
                           >
                             {cand.name}
                           </Text>
-                        </Pressable>
+                        </Press>
                       ))}
                     </View>
                   </View>
@@ -312,13 +327,43 @@ export function NotesImportSheet({
           </Text>
         ) : null}
 
+        {confirmDiscard ? (
+          <View
+            testID="notes-discard-banner"
+            style={[
+              styles.twoUp,
+              {
+                backgroundColor: palette.dangerSoft,
+                borderRadius: radii.md,
+                paddingHorizontal: spacing.md,
+                paddingVertical: spacing.sm,
+                gap: spacing.sm,
+              },
+            ]}
+          >
+            <Text style={{ flex: 1, color: palette.danger, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+              Discard pasted notes?
+            </Text>
+            <TactileButton label="Keep" variant="secondary" onPress={() => setConfirmDiscard(false)} />
+            <TactileButton
+              label="Discard"
+              variant="danger"
+              onPress={() => {
+                setConfirmDiscard(false);
+                setRawText('');
+                onDismiss();
+              }}
+            />
+          </View>
+        ) : null}
+
         <View style={[styles.twoUp, { gap: spacing.sm }]}>
           <TactileButton
             testID="notes-close-btn"
             label="Cancel"
             variant="secondary"
             style={styles.flexCol}
-            onPress={onDismiss}
+            onPress={handleRequestDismiss}
           />
           <TactileButton
             testID="notes-import-submit-btn"

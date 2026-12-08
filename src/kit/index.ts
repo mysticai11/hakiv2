@@ -11,6 +11,7 @@ export * from './SkiaChartPrimitives';
 export * from './SculptedAnatomyStage';
 export * from './MuscleDiveSheet';
 export * from './EffortlessLoggerStage';
+export * from './BottomMagneticQueueDeck';
 export * from './ThemeWipeOverlay';
 export * from './ScreenHeader';
 export * from './ToastSnackbar';

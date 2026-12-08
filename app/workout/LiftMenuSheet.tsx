@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { strategies, swap } from '../../src/domain';
 import { getExerciseHistorySeries } from '../../src/domain/analytics';
 import { SET_CONTEXT_TAGS, type SetContextTag } from '../../src/domain/core/types';
@@ -18,6 +18,7 @@ import {
   SlidingTrackSelector,
   TactileButton,
 } from '../../src/kit';
+import { Press, press } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -206,6 +207,7 @@ export function LiftMenuSheet({
           ref={sheetScrollRef}
           nestedScrollEnabled
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
           style={{ maxHeight: 420 }}
         >
@@ -329,9 +331,11 @@ export function LiftMenuSheet({
                     {SET_CONTEXT_TAGS.map((tag) => {
                       const on = currentTags.includes(tag);
                       return (
-                        <Pressable
+                        <Press
                           key={tag}
                           testID={`lift-tag-${tag}`}
+                          depth={press.button}
+                          haptics={false}
                           accessibilityRole="checkbox"
                           accessibilityState={{ checked: on }}
                           onPress={() => {
@@ -358,14 +362,14 @@ export function LiftMenuSheet({
                           >
                             {TAG_LABELS[tag]}
                           </Text>
-                        </Pressable>
+                        </Press>
                       );
                     })}
                   </View>
                 </View>
               ) : null}
 
-              {/* Sticky Lift Note */}
+              {/* Sticky Exercise Note */}
               <View style={{ gap: spacing.xs }}>
                 <Text
                   style={{
@@ -374,13 +378,13 @@ export function LiftMenuSheet({
                     fontSize: typeScale.monoMicro.fontSize,
                   }}
                 >
-                  LIFT NOTE (KEPT ACROSS SESSIONS)
+                  EXERCISE NOTE (KEPT ACROSS SESSIONS)
                 </Text>
                 <View style={[styles.twoUp, { gap: spacing.xs }]}>
                   <TextInput
                     testID="lift-sticky-note-input"
-                    accessibilityLabel="Lift cue note"
-                    accessibilityHint="Persistent cue kept across sessions for this lift"
+                    accessibilityLabel="Exercise cue note"
+                    accessibilityHint="Persistent cue kept across sessions for this exercise"
                     placeholder="Seat height, tempo, brace cue…"
                     placeholderTextColor={palette.inkTertiary}
                     value={noteDraft}
@@ -420,9 +424,11 @@ export function LiftMenuSheet({
                   SMART SWAP OPTIONS
                 </Text>
                 {swapCandidates.map((cand) => (
-                  <Pressable
+                  <Press
                     key={cand.exerciseId}
                     testID={`swap-cand-${cand.exerciseId}`}
+                    depth={press.card}
+                    haptics={false}
                     accessibilityRole="button"
                     accessibilityLabel={`Swap to ${cand.name}`}
                     onPress={() => {
@@ -453,7 +459,7 @@ export function LiftMenuSheet({
                     <Text style={{ color: palette.accent, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
                       Swap ›
                     </Text>
-                  </Pressable>
+                  </Press>
                 ))}
               </View>
 
@@ -659,7 +665,8 @@ export function LiftMenuSheet({
                       },
                     ]}
                   >
-                    <Pressable
+                    <Press
+                      depth={press.card}
                       accessibilityRole="button"
                       accessibilityLabel={`Jump to ${item.name}`}
                       onPress={() => {
@@ -674,10 +681,11 @@ export function LiftMenuSheet({
                       <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }]}>
                         {`${item.sets.filter((s) => s.isCompleted).length}/${item.sets.length} sets completed`}
                       </Text>
-                    </Pressable>
+                    </Press>
                     <View style={[styles.twoUp, { gap: spacing.xs }]}>
-                      <Pressable
+                      <Press
                         testID={`queue-up-${idx}`}
+                        depth={press.button}
                         accessibilityRole="button"
                         accessibilityLabel={`Move ${item.name} up`}
                         disabled={idx === 0}
@@ -694,9 +702,10 @@ export function LiftMenuSheet({
                         ]}
                       >
                         <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium }}>↑</Text>
-                      </Pressable>
-                      <Pressable
+                      </Press>
+                      <Press
                         testID={`queue-down-${idx}`}
+                        depth={press.button}
                         accessibilityRole="button"
                         accessibilityLabel={`Move ${item.name} down`}
                         disabled={idx === activeSession.exercises.length - 1}
@@ -713,7 +722,7 @@ export function LiftMenuSheet({
                         ]}
                       >
                         <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium }}>↓</Text>
-                      </Pressable>
+                      </Press>
                     </View>
                   </View>
                 );
@@ -733,7 +742,7 @@ export function LiftMenuSheet({
                   testID="lift-add-search-input"
                   accessibilityLabel="Search exercises to add"
                   accessibilityHint="Filter the catalog by exercise name or muscle"
-                  placeholder="Search 82+ lifts…"
+                  placeholder="Search 82+ exercises…"
                   placeholderTextColor={palette.inkTertiary}
                   value={addSearch}
                   onChangeText={setAddSearch}
@@ -751,9 +760,11 @@ export function LiftMenuSheet({
                   ]}
                 />
                 {catalogMatches.map((cat) => (
-                  <Pressable
+                  <Press
                     key={cat.id}
                     testID={`queue-add-${cat.id}`}
+                    depth={press.card}
+                    haptics={false}
                     accessibilityRole="button"
                     accessibilityLabel={`Add ${cat.name} to session`}
                     onPress={() => {
@@ -782,7 +793,7 @@ export function LiftMenuSheet({
                     <Text style={{ color: palette.sage, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
                       + Add ({getLocalDateKey(Date.now()).slice(5)})
                     </Text>
-                  </Pressable>
+                  </Press>
                 ))}
               </View>
             </View>

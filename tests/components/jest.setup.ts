@@ -34,6 +34,7 @@ jest.mock('react-native-reanimated', () => {
       springify: () => builder,
       damping: () => builder,
       stiffness: () => builder,
+      mass: () => builder,
     };
     return builder;
   };
@@ -85,6 +86,14 @@ jest.mock('react-native-reanimated', () => {
     withDelay: <T,>(_delay: number, anim: T) => anim,
     withRepeat: <T,>(anim: T) => anim,
     withSequence: <T,>(...anims: T[]) => anims[anims.length - 1],
+    interpolate: (value: number, inputRange: readonly number[], outputRange: readonly number[]) => {
+      if (inputRange.length < 2 || outputRange.length < 2) return outputRange[0] ?? 0;
+      const t = Math.max(
+        0,
+        Math.min(1, (value - inputRange[0]!) / Math.max(1e-6, inputRange[inputRange.length - 1]! - inputRange[0]!))
+      );
+      return outputRange[0]! + (outputRange[outputRange.length - 1]! - outputRange[0]!) * t;
+    },
     interpolateColor: (_value: number, _inputRange: readonly number[], outputRange: readonly string[]) =>
       outputRange[outputRange.length - 1] ?? 'transparent',
     LinearTransition: makeLayoutAnim(),
@@ -95,8 +104,19 @@ jest.mock('react-native-reanimated', () => {
     FadeInUp: makeLayoutAnim(),
     FadeOutUp: makeLayoutAnim(),
     FadeInRight: makeLayoutAnim(),
+    FadeInLeft: makeLayoutAnim(),
     FadeOutLeft: makeLayoutAnim(),
+    FadeOutRight: makeLayoutAnim(),
+    SlideInRight: makeLayoutAnim(),
+    SlideInLeft: makeLayoutAnim(),
+    SlideOutLeft: makeLayoutAnim(),
+    SlideOutRight: makeLayoutAnim(),
     cancelAnimation: () => undefined,
+    ReduceMotion: {
+      System: 'system',
+      Always: 'always',
+      Never: 'never',
+    },
     Easing: {
       linear: (v: number) => v,
       ease: (v: number) => v,
@@ -251,20 +271,39 @@ jest.mock('react-native-gesture-handler', () => {
   const { View } = require('react-native');
   /* eslint-enable @typescript-eslint/no-require-imports */
   const makeChain = (): Record<string, unknown> => {
-    const chain: Record<string, unknown> = {};
+    const handlers: {
+      enabled: boolean;
+      onBegin?: (e: Record<string, number>) => void;
+      onEnd?: (e: Record<string, number>, success: boolean) => void;
+      onFinalize?: (e: Record<string, number>, success: boolean) => void;
+    } = { enabled: true };
+    const chain: Record<string, unknown> = { __handlers: handlers };
+    chain.enabled = (flag: boolean) => {
+      handlers.enabled = Boolean(flag);
+      return chain;
+    };
+    chain.onBegin = (fn: (e: Record<string, number>) => void) => {
+      handlers.onBegin = fn;
+      return chain;
+    };
+    chain.onEnd = (fn: (e: Record<string, number>, success: boolean) => void) => {
+      handlers.onEnd = fn;
+      return chain;
+    };
+    chain.onFinalize = (fn: (e: Record<string, number>, success: boolean) => void) => {
+      handlers.onFinalize = fn;
+      return chain;
+    };
     for (const method of [
-      'enabled',
       'activeOffsetX',
       'activeOffsetY',
       'failOffsetX',
       'failOffsetY',
       'minDuration',
+      'maxDuration',
       'runOnJS',
-      'onBegin',
       'onStart',
       'onUpdate',
-      'onEnd',
-      'onFinalize',
     ]) {
       chain[method] = () => chain;
     }
@@ -273,13 +312,48 @@ jest.mock('react-native-gesture-handler', () => {
   return {
     GestureHandlerRootView: ({ children, ...rest }: Record<string, unknown>) =>
       ReactMod.createElement(View, rest, children),
-    GestureDetector: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    GestureDetector: ({
+      gesture,
+      children,
+    }: {
+      gesture?: { __handlers?: { enabled: boolean; onBegin?: (e: Record<string, number>) => void; onEnd?: (e: Record<string, number>, success: boolean) => void; onFinalize?: (e: Record<string, number>, success: boolean) => void } };
+      children?: React.ReactNode;
+    }) => {
+      if (!ReactMod.isValidElement(children)) return children ?? null;
+      const elem = children as React.ReactElement<Record<string, unknown>>;
+      const h = gesture?.__handlers;
+      if (!h) return elem;
+      const childProps = elem.props ?? {};
+      const evt = { x: 12, y: 12, absoluteX: 12, absoluteY: 12 };
+      const extraProps: Record<string, unknown> = {};
+      if (typeof childProps.onPress !== 'function') {
+        extraProps.onPress = () => {
+          if (!h.enabled) return;
+          h.onBegin?.(evt);
+          h.onEnd?.(evt, true);
+          h.onFinalize?.(evt, true);
+        };
+      }
+      if (typeof childProps.onPressIn !== 'function' && h.onBegin) {
+        extraProps.onPressIn = () => {
+          if (!h.enabled) return;
+          h.onBegin?.(evt);
+        };
+      }
+      if (typeof childProps.onPressOut !== 'function' && h.onFinalize) {
+        extraProps.onPressOut = () => {
+          if (!h.enabled) return;
+          h.onFinalize?.(evt, false);
+        };
+      }
+      return ReactMod.cloneElement(elem, extraProps);
+    },
     Gesture: {
       Pan: makeChain,
       Tap: makeChain,
       LongPress: makeChain,
-      Race: makeChain,
-      Simultaneous: makeChain,
+      Race: (...gestures: Array<Record<string, unknown>>) => gestures[gestures.length - 1] ?? makeChain(),
+      Simultaneous: (...gestures: Array<Record<string, unknown>>) => gestures[0] ?? makeChain(),
     },
   };
 });

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
-  Pressable,
+  Pressable, // motion-ignore: coordinate hit-test stage requires nativeEvent.locationX/Y
   StyleSheet,
   Text,
   View,
@@ -36,6 +36,7 @@ import {
   type AnatomySide,
 } from '../graphics/anatomy/anatomyVectors';
 import { isSkiaGpuAvailable } from '../graphics/skiaGuard';
+import { Press, haptic } from '../motion';
 import { haptics, triggerWorkletHaptic } from '../native/haptics';
 import { getVolumetricAnatomyEffect, useTheme } from '../theme';
 import { useAmbientSurface } from './AmbientSurfaceContext';
@@ -472,9 +473,18 @@ export function SculptedAnatomyStage({
   const anchorNormY = activeRegion?.centroid.y ?? 126;
   const dotX = figOriginX + (anchorNormX / ANATOMY_VIEWBOX_WIDTH) * figWidth;
   const dotY = figOriginY + (anchorNormY / ANATOMY_VIEWBOX_HEIGHT) * figHeight;
-  const elbowX = Math.min(stageSize.width - 104, dotX + 32);
-  const elbowY = Math.max(44, dotY - 40);
-  const lineEndX = Math.max(elbowX + 52, stageSize.width - 14);
+  // B5: Clamp elbow connector & callout box strictly inside >= 24dp (spacing.xl) horizontal margins;
+  // flip left when the anchor sits in the right half of the stage so labels never clip.
+  const safeEdge = spacing.xl;
+  const calloutMaxWidth = Math.min(126, Math.max(88, stageSize.width * 0.36));
+  const flipLeft = dotX > stageSize.width * 0.52;
+  const elbowY = Math.max(44, Math.min(stageSize.height - 84, dotY - 36));
+  const elbowX = flipLeft
+    ? Math.max(safeEdge + 40, Math.min(dotX - 24, stageSize.width - safeEdge - 40))
+    : Math.min(stageSize.width - safeEdge - 40, Math.max(safeEdge + 40, dotX + 26));
+  const lineEndX = flipLeft
+    ? Math.max(safeEdge, elbowX - 44)
+    : Math.min(stageSize.width - safeEdge, elbowX + 44);
 
   const pillWidth = Math.max(54, (segWidth - 4) * 0.5);
   const segSliderStyle = useAnimatedStyle(() => ({
@@ -576,15 +586,16 @@ export function SculptedAnatomyStage({
             {(['front', 'back'] as const).map((targetSide) => {
               const selected = side === targetSide;
               return (
-                <Pressable
+                <Press
                   key={targetSide}
                   testID={`anatomy-side-${targetSide}`}
+                  haptics={false}
                   accessibilityRole="tab"
                   accessibilityLabel={targetSide === 'front' ? 'Front anatomy view' : 'Back anatomy view'}
                   accessibilityState={{ selected }}
                   onPress={() => {
                     if (side !== targetSide) {
-                      haptics.lightTick();
+                      haptic.tick();
                       onChangeSide(targetSide);
                     }
                   }}
@@ -607,7 +618,7 @@ export function SculptedAnatomyStage({
                   >
                     {targetSide === 'front' ? 'Front' : 'Back'}
                   </Text>
-                </Pressable>
+                </Press>
               );
             })}
           </View>
@@ -615,211 +626,228 @@ export function SculptedAnatomyStage({
       ) : null}
 
       {/* Full-bleed 3D Turntable Anatomy Stage */}
-      <GestureDetector gesture={panGesture}>
-        <Pressable
-          testID="anatomy-tap-stage"
-          accessibilityRole="button"
-          accessibilityLabel={`Inspect ${activeRegion?.label ?? 'muscle group'}. Drag horizontally to rotate figure.`}
-          onLayout={handleLayout}
-          onPressIn={handleStagePressIn}
-          onPress={handleStagePress}
-          style={styles.stage}
-        >
-          {/* True dark/warm floor contact shadow scaling cleanly during 3D spin */}
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.groundShadow,
-              groundShadowStyle,
-              {
-                start: figOriginX + figWidth * 0.24,
-                top: figOriginY + figHeight - 7,
-                width: Math.max(48, figWidth * 0.52),
-                height: 9,
-                borderRadius: radii.pill,
-                backgroundColor: palette.contactShadow,
-              },
-            ]}
-          />
-
-          <Animated.View style={[styles.figureFrame, turntableStyle]}>
-            <Image
-              source={figureSource}
-              resizeMode="contain"
-              style={{
-                width: figWidth,
-                height: figHeight,
-              }}
-            />
-            {skiaAnatomyDeps && volumetricEffect && !reducedMotion && typeof figureSource === 'number' ? (
-              <VolumetricSkiaFigure
-                deps={skiaAnatomyDeps}
-                source={figureSource}
-                effect={volumetricEffect}
-                width={figWidth}
-                height={figHeight}
-                rotationDeg={rotationDeg}
-                isDark={mode === 'dark'}
-                highlightYNorm={highlightYNorm}
-              />
-            ) : null}
-          </Animated.View>
-
-          {/* Cosine-Faded Monochrome/Ink Elbow Leader & Focus Halo (fades smoothly during 3D spin) */}
-          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, leaderFadeStyle]}>
-            <Svg
-              pointerEvents="none"
-              width={stageSize.width}
-              height={stageSize.height}
-              style={StyleSheet.absoluteFill}
-            >
-              <Circle cx={dotX} cy={dotY} r="3.6" fill={palette.accent} />
-              <Path
-                d={`M ${dotX} ${dotY} L ${elbowX} ${elbowY} L ${lineEndX} ${elbowY}`}
-                stroke={palette.accent}
-                strokeWidth="1.25"
-                fill="none"
-              />
-            </Svg>
-
+      <View style={styles.stage}>
+        <GestureDetector gesture={panGesture}>
+          <Pressable
+            testID="anatomy-tap-stage"
+            accessibilityRole="button"
+            accessibilityLabel={`Inspect ${activeRegion?.label ?? 'muscle group'}. Drag horizontally to rotate figure.`}
+            onLayout={handleLayout}
+            onPressIn={handleStagePressIn}
+            onPress={handleStagePress}
+            style={[StyleSheet.absoluteFill, styles.stageTapLayer]}
+          >
+            {/* True dark/warm floor contact shadow scaling cleanly during 3D spin */}
             <Animated.View
               pointerEvents="none"
               style={[
-                styles.pulseHalo,
-                haloStyle,
+                styles.groundShadow,
+                groundShadowStyle,
                 {
-                  start: dotX - 8,
-                  top: dotY - 8,
-                  borderColor: palette.accent,
+                  start: figOriginX + figWidth * 0.24,
+                  top: figOriginY + figHeight - 7,
+                  width: Math.max(48, figWidth * 0.52),
+                  height: 9,
+                  borderRadius: radii.pill,
+                  backgroundColor: palette.contactShadow,
                 },
               ]}
             />
 
-            <View
-              pointerEvents="none"
-              style={[
-                styles.calloutBox,
-                {
-                  top: Math.max(8, elbowY - 38),
-                  end: 14,
-                },
-              ]}
-            >
-              <Text
+            <Animated.View style={[styles.figureFrame, turntableStyle]}>
+              <Image
+                source={figureSource}
+                resizeMode="contain"
+                style={{
+                  width: figWidth,
+                  height: figHeight,
+                }}
+              />
+              {skiaAnatomyDeps && volumetricEffect && !reducedMotion && typeof figureSource === 'number' ? (
+                <VolumetricSkiaFigure
+                  deps={skiaAnatomyDeps}
+                  source={figureSource}
+                  effect={volumetricEffect}
+                  width={figWidth}
+                  height={figHeight}
+                  rotationDeg={rotationDeg}
+                  isDark={mode === 'dark'}
+                  highlightYNorm={highlightYNorm}
+                />
+              ) : null}
+            </Animated.View>
+
+            {/* Cosine-Faded Monochrome/Ink Elbow Leader & Focus Halo (fades smoothly during 3D spin) */}
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, leaderFadeStyle]}>
+              <Svg
+                pointerEvents="none"
+                width={stageSize.width}
+                height={stageSize.height}
+                style={StyleSheet.absoluteFill}
+              >
+                <Circle cx={dotX} cy={dotY} r="3.6" fill={palette.accent} />
+                <Path
+                  d={`M ${dotX} ${dotY} L ${elbowX} ${elbowY} L ${lineEndX} ${elbowY}`}
+                  stroke={palette.accent}
+                  strokeWidth="1.25"
+                  fill="none"
+                />
+              </Svg>
+
+              <Animated.View
+                pointerEvents="none"
                 style={[
-                  styles.calloutSets,
+                  styles.pulseHalo,
+                  haloStyle,
                   {
-                    color: palette.accent,
-                    fontFamily: fonts.monoMedium,
-                    fontSize: typeScale.monoMeta.fontSize,
+                    start: dotX - 8,
+                    top: dotY - 8,
+                    borderColor: palette.accent,
+                  },
+                ]}
+              />
+
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.calloutBox,
+                  {
+                    top: Math.max(8, elbowY - 36),
+                    maxWidth: calloutMaxWidth,
+                    ...(flipLeft
+                      ? { start: safeEdge, alignItems: 'flex-start' }
+                      : { end: safeEdge, alignItems: 'flex-end' }),
                   },
                 ]}
               >
-                {focusSetsSummary}
-              </Text>
-              <Text
-                style={[
-                  styles.calloutRest,
-                  {
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                  style={[
+                    styles.calloutSets,
+                    {
+                      color: palette.accent,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: typeScale.monoMeta.fontSize,
+                    },
+                  ]}
+                >
+                  {focusSetsSummary}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                  style={[
+                    styles.calloutRest,
+                    {
+                      color: palette.inkSecondary,
+                      fontFamily: fonts.monoRegular,
+                      fontSize: typeScale.monoMicro.fontSize,
+                      marginTop: 2,
+                    },
+                  ]}
+                >
+                  {focusRestSummary}
+                </Text>
+              </View>
+            </Animated.View>
+
+            {/* Quiet Turntable Orientation Hint + Crimson/Sage Heat-Map Legend (`B7`) */}
+            <View pointerEvents="none" style={[styles.hintCorner, { start: spacing.xl, bottom: spacing.sm, gap: 3 }]}>
+              <View style={styles.legendPair}>
+                <View style={[styles.legendDotFilled, { backgroundColor: palette.muscleLoaded }]} />
+                <Text
+                  style={{
                     color: palette.inkSecondary,
                     fontFamily: fonts.monoRegular,
                     fontSize: typeScale.monoMicro.fontSize,
-                    marginTop: 2,
-                  },
-                ]}
-              >
-                {focusRestSummary}
-              </Text>
-            </View>
-          </Animated.View>
-
-          {/* Quiet Turntable Orientation Hint + Non-Color Legend + Accessible 180 deg Orbit Button */}
-          <View pointerEvents="none" style={[styles.hintCorner, { start: spacing.xl, bottom: spacing.sm, gap: 3 }]}>
-            <View style={styles.legendPair}>
-              <View style={[styles.legendDotFilled, { backgroundColor: palette.accent }]} />
+                  }}
+                >
+                  Loaded
+                </Text>
+                <View
+                  style={[
+                    styles.legendDotFilled,
+                    { backgroundColor: palette.muscleFresh, marginStart: 6 },
+                  ]}
+                />
+                <Text
+                  style={{
+                    color: palette.inkSecondary,
+                    fontFamily: fonts.monoRegular,
+                    fontSize: typeScale.monoMicro.fontSize,
+                  }}
+                >
+                  Fresh
+                </Text>
+              </View>
               <Text
                 style={{
-                  color: palette.inkSecondary,
+                  color: palette.inkTertiary,
                   fontFamily: fonts.monoRegular,
                   fontSize: typeScale.monoMicro.fontSize,
                 }}
               >
-                Loaded
-              </Text>
-              <View style={[styles.legendDotOpen, { borderColor: palette.inkTertiary }]} />
-              <Text
-                style={{
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.monoRegular,
-                  fontSize: typeScale.monoMicro.fontSize,
-                }}
-              >
-                Fresh
+                {side === 'front' ? 'FRONT   DRAG 3D' : 'BACK   DRAG 3D'}
               </Text>
             </View>
-            <Text
-              style={{
-                color: palette.inkTertiary,
-                fontFamily: fonts.monoRegular,
-                fontSize: typeScale.monoMicro.fontSize,
-              }}
-            >
-              {side === 'front' ? 'FRONT   DRAG 3D' : 'BACK   DRAG 3D'}
-            </Text>
-          </View>
-
-          <Pressable
-            testID="anatomy-rotate-btn"
-            accessibilityRole="button"
-            accessibilityLabel={
-              side === 'front' ? 'Rotate figure to back view' : 'Rotate figure to front view'
-            }
-            hitSlop={6}
-            onPress={handleRotate180}
-            style={[
-              styles.rotateBtn,
-              elevation.raised,
-              {
-                end: spacing.xl,
-                bottom: spacing.sm,
-                minWidth: targets.stepper,
-                minHeight: targets.stepper,
-                borderRadius: radii.pill,
-                backgroundColor: palette.surface,
-                borderColor: palette.hairlineStrong,
-                borderTopColor: palette.bevelTop,
-                paddingHorizontal: spacing.sm,
-              },
-            ]}
-          >
-            <Svg width={16} height={16} viewBox="0 0 18 18" fill="none">
-              <Path
-                d="M14.5 9A5.5 5.5 0 1 1 12.8 5"
-                stroke={palette.accent}
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-              <Path
-                d="M12.5 2.5V5.5H9.5"
-                stroke={palette.accent}
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </Svg>
-            <Text
-              style={{
-                color: palette.inkSecondary,
-                fontFamily: fonts.monoMedium,
-                fontSize: typeScale.monoMicro.fontSize,
-                marginStart: 4,
-              }}
-            >
-              180°
-            </Text>
           </Pressable>
-        </Pressable>
-      </GestureDetector>
+        </GestureDetector>
+
+        <Press
+          testID="anatomy-rotate-btn"
+          haptics={false}
+          accessibilityRole="button"
+          accessibilityLabel={
+            side === 'front' ? 'Rotate figure to back view' : 'Rotate figure to front view'
+          }
+          hitSlop={6}
+          onPress={handleRotate180}
+          style={[
+            styles.rotateBtn,
+            elevation.raised,
+            {
+              end: spacing.xl,
+              bottom: spacing.sm,
+              minWidth: targets.stepper,
+              minHeight: targets.stepper,
+              borderRadius: radii.pill,
+              backgroundColor: palette.surface,
+              borderColor: palette.hairlineStrong,
+              borderTopColor: palette.bevelTop,
+              paddingHorizontal: spacing.sm,
+            },
+          ]}
+        >
+          <Svg width={16} height={16} viewBox="0 0 18 18" fill="none">
+            <Path
+              d="M14.5 9A5.5 5.5 0 1 1 12.8 5"
+              stroke={palette.accent}
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            <Path
+              d="M12.5 2.5V5.5H9.5"
+              stroke={palette.accent}
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+          <Text
+            style={{
+              color: palette.inkSecondary,
+              fontFamily: fonts.monoMedium,
+              fontSize: typeScale.monoMicro.fontSize,
+              marginStart: 4,
+            }}
+          >
+            180°
+          </Text>
+        </Press>
+      </View>
     </View>
   );
 }
@@ -855,9 +883,11 @@ const styles = StyleSheet.create({
   },
   stage: {
     flex: 1,
+    position: 'relative',
+  },
+  stageTapLayer: {
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
   },
   groundShadow: {
     position: 'absolute',

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import {
   CommonActions,
   createNavigationContainerRef,
@@ -14,7 +14,10 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withRepeat,
+  withSequence,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PrototypeGallery } from '../../app/dev/PrototypeGallery';
@@ -41,7 +44,9 @@ import {
   ProgramsIcon,
   ToastProvider,
   TrainIcon,
+  useAmbientSurface,
 } from '../kit';
+import { Press, dur, ease, press, useClockNow } from '../motion';
 import { haptics } from '../native/haptics';
 import { useActiveSessionStore } from '../state/activeSessionStore';
 import { usePreferencesStore } from '../state/preferencesStore';
@@ -55,6 +60,12 @@ export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 const MainTab = createBottomTabNavigator<MainTabParamList>();
+
+const TAB_LIGHT_ANCHORS: Readonly<Record<string, readonly [number, number]>> = {
+  Train: [0.5, 0.36],
+  Programs: [0.28, 0.28],
+  History: [0.72, 0.3],
+};
 
 /**
  * Provides navigation handlers to the 4-level Android Back Arbiter (`App.tsx`).
@@ -93,56 +104,118 @@ export function getAndroidBackArbiterHandlers(): BackArbiterHandlers {
   };
 }
 
+function TabIconLift({
+  focused,
+  reducedMotion,
+  children,
+}: {
+  readonly focused: boolean;
+  readonly reducedMotion: boolean;
+  readonly children: React.ReactNode;
+}): React.JSX.Element {
+  const { motion } = useTheme();
+  const focusProgress = useSharedValue(focused ? 1 : 0);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      focusProgress.value = focused ? 1 : 0;
+      return;
+    }
+    focusProgress.value = withSpring(focused ? 1 : 0, motion.springs.tab);
+  }, [focused, focusProgress, motion.springs.tab, reducedMotion]);
+
+  const animStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    return {
+      transform: [
+        { translateY: -focusProgress.value * 1.5 },
+        { scale: 1 + focusProgress.value * 0.06 },
+      ],
+    };
+  }, [reducedMotion]);
+
+  return <Animated.View style={animStyle}>{children}</Animated.View>;
+}
+
 /**
- * Quiet 3-plane gliding bottom rail (`Train | Programs | History`) with a non-colliding
- * cross-tab live Resume Workout strip showing the focused lift and ticking elapsed duration.
+ * Quiet 3-plane gliding bottom rail (`Train | Programs | History`) with:
+ * - Velocity-stretching magnetic capsule thumb synced to ambient Skia lightfield coordinates.
+ * - Critically-damped icon focus elevation and non-colliding live Resume Workout strip.
  */
-function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Element {
+function QuietTabBar({
+  state,
+  navigation,
+  onIndexChange,
+}: BottomTabBarProps & { readonly onIndexChange?: (index: number) => void }): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = Boolean(useReducedMotion());
+  const ambient = useAmbientSurface();
   const insets = useSafeAreaInsets();
   const activeSession = useActiveSessionStore((s) => s.activeSession);
   const focusedExerciseIndex = useActiveSessionStore((s) => s.focusedExerciseIndex);
   const [barWidth, setBarWidth] = useState(360);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
   const isPaused = Boolean(activeSession?.isPaused);
-  useEffect(() => {
-    if (!activeSession) return undefined;
-    setNowMs(Date.now());
-    if (isPaused) return undefined;
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [activeSession, isPaused]);
+  const nowMs = useClockNow(Boolean(activeSession) && !isPaused, 1000);
 
   const tabIndexValue = useSharedValue(state.index);
+  const livePulse = useSharedValue(1);
+
   useEffect(() => {
+    onIndexChange?.(state.index);
+    const activeRouteName = state.routes[state.index]?.name ?? 'Train';
+    const anchor = TAB_LIGHT_ANCHORS[activeRouteName] ?? [0.5, 0.36];
+    ambient.glideLightSpot(anchor[0], anchor[1]);
     if (reducedMotion) {
       tabIndexValue.value = state.index;
       return;
     }
-    tabIndexValue.value = withSpring(state.index, motion.springs.glide);
-  }, [state.index, reducedMotion, tabIndexValue, motion.springs.glide]);
+    tabIndexValue.value = withSpring(state.index, motion.springs.tab);
+  }, [state.index, state.routes, reducedMotion, tabIndexValue, motion.springs.tab, ambient, onIndexChange]);
+
+  useEffect(() => {
+    if (!activeSession || isPaused || reducedMotion) {
+      livePulse.value = 1;
+      return;
+    }
+    livePulse.value = withRepeat(
+      withSequence(
+        withTiming(0.35, { duration: dur.breath / 2, easing: Easing.inOut(Easing.sin) }),
+        withTiming(1, { duration: dur.breath / 2, easing: Easing.inOut(Easing.sin) })
+      ),
+      -1,
+      false
+    );
+  }, [activeSession, isPaused, livePulse, reducedMotion]);
+
+  const liveDotStyle = useAnimatedStyle(() => ({
+    opacity: livePulse.value,
+  }));
 
   const horizontalPadding = 12;
   const tabWidth = Math.max(80, (barWidth - horizontalPadding * 2) / Math.max(1, state.routes.length));
   const pillInset = 4;
   const thumbWidth = Math.max(64, tabWidth - pillInset * 2);
 
-  const thumbStyle = useAnimatedStyle(() => ({
-    width: thumbWidth,
-    transform: [
-      {
-        translateX: horizontalPadding + tabIndexValue.value * tabWidth + pillInset,
-      },
-    ],
-  }));
+  const thumbStyle = useAnimatedStyle(() => {
+    const dist = Math.abs(tabIndexValue.value - Math.round(tabIndexValue.value));
+    const stretch = reducedMotion ? 0 : Math.min(0.11, dist * 0.24);
+    return {
+      width: thumbWidth,
+      transform: [
+        {
+          translateX: horizontalPadding + tabIndexValue.value * tabWidth + pillInset,
+        },
+        { scaleX: 1 + stretch },
+        { scaleY: 1 - stretch * 0.35 },
+      ],
+    };
+  }, [horizontalPadding, pillInset, reducedMotion, tabWidth, thumbWidth]);
 
   const focusedEx =
     activeSession?.exercises[focusedExerciseIndex] ?? activeSession?.exercises[0];
   const currentExName =
     activeSession && activeSession.exercises.length === 0
-      ? 'Empty Workout — Tap to add lift'
+      ? 'Empty Workout — Tap to add exercise'
       : focusedEx?.name ?? 'Active Session';
   const elapsedSec = activeSession ? computeSessionElapsedSeconds(activeSession, nowMs) : 0;
 
@@ -153,12 +226,15 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
           entering={
             reducedMotion
               ? undefined
-              : FadeInDown.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
+              : FadeInDown.springify()
+                  .damping(motion.springs.tab.damping)
+                  .stiffness(motion.springs.tab.stiffness)
+                  .mass(motion.springs.tab.mass)
           }
           exiting={
             reducedMotion
               ? undefined
-              : FadeOutDown.duration(motion.durationMs.fast).easing(Easing.out(Easing.cubic))
+              : FadeOutDown.duration(motion.durationMs.fast).easing(ease.exit)
           }
           style={{
             paddingHorizontal: spacing.xl,
@@ -166,8 +242,11 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
             paddingTop: spacing.xxs,
           }}
         >
-          <Pressable
+          <Press
             testID="resume-workout-strip"
+            depth={press.card}
+            tilt={press.tiltCard}
+            haptics={false}
             accessibilityRole="button"
             accessibilityLabel={`Resume active workout ${activeSession.name}, ${currentExName}`}
             onPress={() => {
@@ -188,7 +267,9 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
               },
             ]}
           >
-            <View style={[styles.liveDot, { backgroundColor: palette.accent }]} />
+            <Animated.View
+              style={[styles.liveDot, { backgroundColor: palette.accent }, liveDotStyle]}
+            />
             <View style={styles.resumeTitleWrap}>
               <Text
                 numberOfLines={1}
@@ -223,7 +304,7 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
             >
               Resume ›
             </Text>
-          </Pressable>
+          </Press>
         </Animated.View>
       ) : null}
 
@@ -260,9 +341,11 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
           const focused = state.index === idx;
           const iconColor = focused ? palette.inkPrimary : palette.inkTertiary;
           return (
-            <Pressable
+            <Press
               key={route.key}
               testID={`main-tab-${route.name.toLowerCase()}`}
+              depth={press.card}
+              haptics={false}
               accessibilityRole="tab"
               accessibilityLabel={route.name}
               accessibilityState={{ selected: focused }}
@@ -283,13 +366,15 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
               }}
               style={[styles.tabBtn, { minHeight: targets.primary }]}
             >
-              {route.name === 'Train' ? (
-                <TrainIcon size={18} color={iconColor} focused={focused} accentColor={palette.accent} />
-              ) : route.name === 'Programs' ? (
-                <ProgramsIcon size={18} color={iconColor} />
-              ) : (
-                <HistoryIcon size={18} color={iconColor} />
-              )}
+              <TabIconLift focused={focused} reducedMotion={reducedMotion}>
+                {route.name === 'Train' ? (
+                  <TrainIcon size={18} color={iconColor} focused={focused} accentColor={palette.accent} />
+                ) : route.name === 'Programs' ? (
+                  <ProgramsIcon size={18} color={iconColor} />
+                ) : (
+                  <HistoryIcon size={18} color={iconColor} />
+                )}
+              </TabIconLift>
               <Text
                 style={{
                   color: focused ? palette.inkPrimary : palette.inkSecondary,
@@ -300,7 +385,7 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
               >
                 {route.name}
               </Text>
-            </Pressable>
+            </Press>
           );
         })}
       </View>
@@ -308,59 +393,114 @@ function QuietTabBar({ state, navigation }: BottomTabBarProps): React.JSX.Elemen
   );
 }
 
+function TabSceneShell({
+  tabIndex,
+  activeIndex,
+  children,
+}: {
+  readonly tabIndex: number;
+  readonly activeIndex: number;
+  readonly children: React.ReactNode;
+}): React.JSX.Element {
+  const { motion } = useTheme();
+  const reducedMotion = Boolean(useReducedMotion());
+  const isFocused = activeIndex === tabIndex;
+  const prevIndexRef = React.useRef(activeIndex);
+  const progress = useSharedValue(isFocused ? 1 : 0);
+  const dir = useSharedValue(0);
+
+  useEffect(() => {
+    const delta = activeIndex - prevIndexRef.current;
+    prevIndexRef.current = activeIndex;
+    if (reducedMotion) {
+      progress.value = isFocused ? 1 : 0;
+      dir.value = 0;
+      return;
+    }
+    if (isFocused) {
+      dir.value = delta >= 0 ? 1 : -1;
+      progress.value = 0;
+      progress.value = withSpring(1, motion.springs.tab);
+    } else {
+      progress.value = 0;
+    }
+  }, [activeIndex, dir, isFocused, motion.springs.tab, progress, reducedMotion]);
+
+  const sceneStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return { flex: 1 };
+    const travel = (1 - progress.value) * 10 * dir.value;
+    return {
+      flex: 1,
+      opacity: 0.92 + progress.value * 0.08,
+      transform: [{ translateX: travel }],
+    };
+  }, [reducedMotion]);
+
+  return <Animated.View style={sceneStyle}>{children}</Animated.View>;
+}
+
 function MainTabsNavigator(): React.JSX.Element {
+  const [activeTabIndex, setActiveTabIndex] = useState(0);
+
   return (
     <AmbientSurfaceProvider initialSpotX={0.5} initialSpotY={0.36}>
       <EditorialSurface spotX={0.5} spotY={0.36}>
         <MainTab.Navigator
-          tabBar={(props) => <QuietTabBar {...props} />}
+          tabBar={(props) => <QuietTabBar {...props} onIndexChange={setActiveTabIndex} />}
           screenOptions={{
             headerShown: false,
+            animation: 'none',
             sceneStyle: { backgroundColor: 'transparent' },
           }}
         >
           <MainTab.Screen name="Train">
             {({ navigation }) => (
-              <TrainScreen
-                onStartWorkout={() => navigation.getParent()?.navigate('ActiveWorkoutModal')}
-                onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
-                onOpenFreshGuide={() => navigation.getParent()?.navigate('SplitSimulator')}
-                onOpenLiftDossier={(exerciseId) =>
-                  navigation.getParent()?.navigate('LiftDossier', { exerciseId })
-                }
-                onOpenHistory={() => navigation.navigate('History')}
-                onOpenBodyTrend={() => navigation.getParent()?.navigate('BodyTrend')}
-              />
+              <TabSceneShell tabIndex={0} activeIndex={activeTabIndex}>
+                <TrainScreen
+                  onStartWorkout={() => navigation.getParent()?.navigate('ActiveWorkoutModal')}
+                  onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
+                  onOpenFreshGuide={() => navigation.getParent()?.navigate('SplitSimulator')}
+                  onOpenLiftDossier={(exerciseId) =>
+                    navigation.getParent()?.navigate('LiftDossier', { exerciseId })
+                  }
+                  onOpenHistory={() => navigation.navigate('History')}
+                  onOpenBodyTrend={() => navigation.getParent()?.navigate('BodyTrend')}
+                />
+              </TabSceneShell>
             )}
           </MainTab.Screen>
 
           <MainTab.Screen name="Programs">
             {({ navigation }) => (
-              <ProgramsScreen
-                onOpenSplitSimulator={() => navigation.getParent()?.navigate('SplitSimulator')}
-                onOpenMesocyclePlanner={() => navigation.getParent()?.navigate('MesocyclePlanner')}
-                onOpenExerciseLibrary={() => navigation.getParent()?.navigate('ExerciseLibrary')}
-              />
+              <TabSceneShell tabIndex={1} activeIndex={activeTabIndex}>
+                <ProgramsScreen
+                  onOpenSplitSimulator={() => navigation.getParent()?.navigate('SplitSimulator')}
+                  onOpenMesocyclePlanner={() => navigation.getParent()?.navigate('MesocyclePlanner')}
+                  onOpenExerciseLibrary={() => navigation.getParent()?.navigate('ExerciseLibrary')}
+                />
+              </TabSceneShell>
             )}
           </MainTab.Screen>
 
           <MainTab.Screen name="History">
             {({ navigation }) => (
-              <HistoryScreen
-                onOpenWorkoutDetail={(workoutId) =>
-                  navigation.getParent()?.navigate('WorkoutDetail', { workoutId })
-                }
-                onOpenBodyTrend={() => navigation.getParent()?.navigate('BodyTrend')}
-                onOpenIronPassport={() => navigation.getParent()?.navigate('IronPassport')}
-                onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
-                onOpenPosterStudio={(params) =>
-                  navigation.getParent()?.navigate('PosterStudio', params)
-                }
-                onOpenLiftDossier={(exerciseId) =>
-                  navigation.getParent()?.navigate('LiftDossier', { exerciseId })
-                }
-                onOpenTrain={() => navigation.navigate('Train')}
-              />
+              <TabSceneShell tabIndex={2} activeIndex={activeTabIndex}>
+                <HistoryScreen
+                  onOpenWorkoutDetail={(workoutId) =>
+                    navigation.getParent()?.navigate('WorkoutDetail', { workoutId })
+                  }
+                  onOpenBodyTrend={() => navigation.getParent()?.navigate('BodyTrend')}
+                  onOpenIronPassport={() => navigation.getParent()?.navigate('IronPassport')}
+                  onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
+                  onOpenPosterStudio={(params) =>
+                    navigation.getParent()?.navigate('PosterStudio', params)
+                  }
+                  onOpenLiftDossier={(exerciseId) =>
+                    navigation.getParent()?.navigate('LiftDossier', { exerciseId })
+                  }
+                  onOpenTrain={() => navigation.navigate('Train')}
+                />
+              </TabSceneShell>
             )}
           </MainTab.Screen>
         </MainTab.Navigator>
@@ -370,14 +510,24 @@ function MainTabsNavigator(): React.JSX.Element {
 }
 
 /**
- * Clean-Slate Phase 3A/3B Root Navigator:
+ * Root Navigator with role-based spatial transitions & perceptive timing:
  * - Hosts ONE shared Vulkan lightfield canvas across the 3 quiet tabs (`Train`, `Programs`, `History`).
- * - Role-based native transitions: `slide_from_bottom` full-screen modal for `ActiveWorkoutModal`,
- *   `slide_from_right` for pushed analytical screens.
+ * - Distinct transitions by destination role:
+ *   - `ActiveWorkoutModal`: full-screen vertical elevation (`slide_from_bottom`, `complex` 420ms)
+ *   - `PosterStudio`: studio presentation rise (`slide_from_bottom`, `screen` 340ms)
+ *   - `SettingsVault`: calm vertical depth reveal (`fade_from_bottom`, `screen` 340ms)
+ *   - Analytical & detail pushes: directional lateral slide (`slide_from_right`, `screen` 340ms)
  */
 export function AppNavigator(): React.JSX.Element {
+  const { motion } = useTheme();
+  const reducedMotion = Boolean(useReducedMotion());
   const onboardingCompleted = usePreferencesStore((s) => s.onboardingCompleted);
   const unit = usePreferencesStore((s) => s.unit);
+
+  const lateralAnimation = reducedMotion ? 'none' : 'slide_from_right';
+  const riseAnimation = reducedMotion ? 'none' : 'slide_from_bottom';
+  const vaultAnimation = reducedMotion ? 'none' : 'fade_from_bottom';
+  const fadeAnimation = reducedMotion ? 'none' : 'fade';
 
   return (
     <ToastProvider>
@@ -386,129 +536,154 @@ export function AppNavigator(): React.JSX.Element {
           initialRouteName={onboardingCompleted ? 'MainTabs' : 'Onboarding'}
           screenOptions={{
             headerShown: false,
-            animation: 'slide_from_right',
+            animation: lateralAnimation,
+            animationDuration: motion.durationMs.screen,
+            fullScreenGestureEnabled: true,
           }}
         >
-        <RootStack.Screen name="Onboarding">
-          {({ navigation }) => (
-            <OnboardingScreen
-              onOpenImport={() => navigation.navigate('SettingsVault')}
-              onComplete={() => {
-                navigation.reset({
-                  index: 0,
-                  routes: [{ name: 'MainTabs' }],
-                });
-              }}
-            />
-          )}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="MainTabs" component={MainTabsNavigator} />
-
-        <RootStack.Screen
-          name="ActiveWorkoutModal"
-          options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}
-        >
-          {({ navigation }) => (
-            <ActiveWorkoutScreen
-              onMinimize={() => navigation.goBack()}
-              onWorkoutFinished={() =>
-                navigation.reset({
-                  index: 0,
-                  routes: [{ name: 'MainTabs' }],
-                })
-              }
-              onOpenLiftDossier={(exerciseId) => {
-                navigation.goBack();
-                navigation.navigate('LiftDossier', { exerciseId });
-              }}
-              onShareDayPoster={(workoutId) => {
-                navigation.goBack();
-                navigation.navigate('PosterStudio', { scope: 'day', workoutId });
-              }}
-            />
-          )}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="SplitSimulator">
-          {({ navigation }) => <SplitSimulatorScreen onBack={() => navigation.goBack()} />}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="MesocyclePlanner">
-          {({ navigation }) => <MesocyclePlannerScreen onBack={() => navigation.goBack()} />}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="ExerciseLibrary">
-          {({ navigation }) => (
-            <ExerciseLibraryScreen
-              onBack={() => navigation.goBack()}
-              onOpenLiftDossier={(exerciseId) => navigation.navigate('LiftDossier', { exerciseId })}
-            />
-          )}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="LiftDossier">
-          {({ navigation, route }) => (
-            <LiftDossierScreen
-              exerciseId={route.params.exerciseId}
-              onBack={() => navigation.goBack()}
-            />
-          )}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="WorkoutDetail">
-          {({ navigation, route }) => (
-            <WorkoutDetailScreen
-              workoutId={route.params.workoutId}
-              onBack={() => navigation.goBack()}
-              onShareDayPoster={(workoutId) =>
-                navigation.navigate('PosterStudio', { scope: 'day', workoutId })
-              }
-              onOpenLiftDossier={(exerciseId) =>
-                navigation.navigate('LiftDossier', { exerciseId })
-              }
-              onRepeatWorkout={() => navigation.navigate('ActiveWorkoutModal')}
-            />
-          )}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="BodyTrend">
-          {({ navigation }) => <BodyTrendScreen onBack={() => navigation.goBack()} />}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="IronPassport">
-          {({ navigation }) => <IronPassportScreen onBack={() => navigation.goBack()} />}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="PosterStudio">
-          {({ navigation, route }) => (
-            <PosterStudioScreen
-              initialScope={route.params.scope}
-              workoutId={route.params.workoutId}
-              anchorDateKey={route.params.anchorDateKey}
-              monthKey={route.params.monthKey}
-              onBack={() => navigation.goBack()}
-            />
-          )}
-        </RootStack.Screen>
-
-        <RootStack.Screen name="SettingsVault">
-          {({ navigation }) => (
-            <SettingsVaultScreen
-              onBack={() => navigation.goBack()}
-              onOpenDevGallery={() => navigation.navigate('DevGallery')}
-            />
-          )}
-        </RootStack.Screen>
-
-        {__DEV__ ? (
-          <RootStack.Screen name="DevGallery">
-            {() => <PrototypeGallery unit={unit} />}
+          <RootStack.Screen
+            name="Onboarding"
+            options={{ animation: fadeAnimation, animationDuration: motion.durationMs.screen }}
+          >
+            {({ navigation }) => (
+              <OnboardingScreen
+                onOpenImport={() => navigation.navigate('SettingsVault')}
+                onComplete={() => {
+                  navigation.reset({
+                    index: 0,
+                    routes: [{ name: 'MainTabs' }],
+                  });
+                }}
+              />
+            )}
           </RootStack.Screen>
-        ) : null}
-      </RootStack.Navigator>
-    </NavigationContainer>
-  </ToastProvider>
+
+          <RootStack.Screen
+            name="MainTabs"
+            component={MainTabsNavigator}
+            options={{ animation: fadeAnimation, animationDuration: motion.durationMs.screen }}
+          />
+
+          <RootStack.Screen
+            name="ActiveWorkoutModal"
+            options={{
+              presentation: 'fullScreenModal',
+              animation: riseAnimation,
+              animationDuration: motion.durationMs.complex,
+            }}
+          >
+            {({ navigation }) => (
+              <ActiveWorkoutScreen
+                onMinimize={() => navigation.goBack()}
+                onWorkoutFinished={() =>
+                  navigation.reset({
+                    index: 0,
+                    routes: [{ name: 'MainTabs' }],
+                  })
+                }
+                onOpenLiftDossier={(exerciseId) => {
+                  navigation.goBack();
+                  navigation.navigate('LiftDossier', { exerciseId });
+                }}
+                onShareDayPoster={(workoutId) => {
+                  navigation.goBack();
+                  navigation.navigate('PosterStudio', { scope: 'day', workoutId });
+                }}
+              />
+            )}
+          </RootStack.Screen>
+
+          <RootStack.Screen name="SplitSimulator">
+            {({ navigation }) => <SplitSimulatorScreen onBack={() => navigation.goBack()} />}
+          </RootStack.Screen>
+
+          <RootStack.Screen name="MesocyclePlanner">
+            {({ navigation }) => <MesocyclePlannerScreen onBack={() => navigation.goBack()} />}
+          </RootStack.Screen>
+
+          <RootStack.Screen name="ExerciseLibrary">
+            {({ navigation }) => (
+              <ExerciseLibraryScreen
+                onBack={() => navigation.goBack()}
+                onOpenLiftDossier={(exerciseId) => navigation.navigate('LiftDossier', { exerciseId })}
+              />
+            )}
+          </RootStack.Screen>
+
+          <RootStack.Screen name="LiftDossier">
+            {({ navigation, route }) => (
+              <LiftDossierScreen
+                exerciseId={route.params.exerciseId}
+                onBack={() => navigation.goBack()}
+              />
+            )}
+          </RootStack.Screen>
+
+          <RootStack.Screen name="WorkoutDetail">
+            {({ navigation, route }) => (
+              <WorkoutDetailScreen
+                workoutId={route.params.workoutId}
+                onBack={() => navigation.goBack()}
+                onShareDayPoster={(workoutId) =>
+                  navigation.navigate('PosterStudio', { scope: 'day', workoutId })
+                }
+                onOpenLiftDossier={(exerciseId) =>
+                  navigation.navigate('LiftDossier', { exerciseId })
+                }
+                onRepeatWorkout={() => navigation.navigate('ActiveWorkoutModal')}
+              />
+            )}
+          </RootStack.Screen>
+
+          <RootStack.Screen name="BodyTrend">
+            {({ navigation }) => <BodyTrendScreen onBack={() => navigation.goBack()} />}
+          </RootStack.Screen>
+
+          <RootStack.Screen name="IronPassport">
+            {({ navigation }) => <IronPassportScreen onBack={() => navigation.goBack()} />}
+          </RootStack.Screen>
+
+          <RootStack.Screen
+            name="PosterStudio"
+            options={{
+              animation: riseAnimation,
+              animationDuration: motion.durationMs.screen,
+            }}
+          >
+            {({ navigation, route }) => (
+              <PosterStudioScreen
+                initialScope={route.params.scope}
+                workoutId={route.params.workoutId}
+                anchorDateKey={route.params.anchorDateKey}
+                monthKey={route.params.monthKey}
+                onBack={() => navigation.goBack()}
+              />
+            )}
+          </RootStack.Screen>
+
+          <RootStack.Screen
+            name="SettingsVault"
+            options={{
+              animation: vaultAnimation,
+              animationDuration: motion.durationMs.screen,
+            }}
+          >
+            {({ navigation }) => (
+              <SettingsVaultScreen
+                onBack={() => navigation.goBack()}
+                onOpenDevGallery={() => navigation.navigate('DevGallery')}
+              />
+            )}
+          </RootStack.Screen>
+
+          {__DEV__ ? (
+            <RootStack.Screen name="DevGallery">
+              {() => <PrototypeGallery unit={unit} />}
+            </RootStack.Screen>
+          ) : null}
+        </RootStack.Navigator>
+      </NavigationContainer>
+    </ToastProvider>
   );
 }
 

@@ -2,12 +2,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  Easing,
-  FadeIn,
+  FadeInDown,
   useDerivedValue,
   useReducedMotion,
   useSharedValue,
-  withTiming,
+  withSpring,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import Svg, {
@@ -21,6 +20,7 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 import { isSkiaGpuAvailable } from '../graphics/skiaGuard';
+import { AnimatedProgressBar, spring, stagger } from '../motion';
 import { triggerWorkletHaptic } from '../native/haptics';
 import { useTheme } from '../theme';
 
@@ -186,7 +186,6 @@ function SkiaLineLayer({
   areaD,
   lineColor,
   areaColor,
-  revealDurationMs,
   reducedMotion,
 }: {
   readonly deps: SkiaChartModule;
@@ -196,7 +195,6 @@ function SkiaLineLayer({
   readonly areaD: string;
   readonly lineColor: string;
   readonly areaColor: string;
-  readonly revealDurationMs: number;
   readonly reducedMotion: boolean;
 }): React.JSX.Element | null {
   const reveal = useSharedValue(reducedMotion ? 1 : 0);
@@ -207,11 +205,8 @@ function SkiaLineLayer({
       return;
     }
     reveal.value = 0;
-    reveal.value = withTiming(1, {
-      duration: revealDurationMs,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [lineD, reducedMotion, reveal, revealDurationMs]);
+    reveal.value = withSpring(1, spring.progress);
+  }, [lineD, reducedMotion, reveal]);
 
   const skLine = useMemo(() => deps.Skia.Path.MakeFromSVGString(lineD), [deps, lineD]);
   const skArea = useMemo(
@@ -251,7 +246,7 @@ export function LineCurveChart({
   unitLabel,
   accessibilitySummary,
 }: LineCurveChartProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, motion, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
   const [chartWidth, setChartWidth] = useState(296);
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
@@ -335,7 +330,12 @@ export function LineCurveChart({
   return (
     <Animated.View
       entering={
-        reducedMotion ? undefined : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
+        reducedMotion
+          ? undefined
+          : FadeInDown.springify()
+              .damping(spring.screen.damping)
+              .stiffness(spring.screen.stiffness)
+              .mass(spring.screen.mass)
       }
       accessible
       accessibilityLabel={accessibilitySummary}
@@ -512,7 +512,6 @@ export function LineCurveChart({
                   areaD={geometry.areaD}
                   lineColor={palette.accent}
                   areaColor={palette.accentSoft}
-                  revealDurationMs={motion.durationMs.chartReveal}
                   reducedMotion={reducedMotion}
                 />
               ) : null}
@@ -542,7 +541,6 @@ function SkiaRadarMorphLayer({
   pathD,
   strokeColor,
   fillColor,
-  morphDurationMs,
   reducedMotion,
 }: {
   readonly deps: SkiaChartModule;
@@ -550,7 +548,6 @@ function SkiaRadarMorphLayer({
   readonly pathD: string;
   readonly strokeColor: string;
   readonly fillColor: string;
-  readonly morphDurationMs: number;
   readonly reducedMotion: boolean;
 }): React.JSX.Element | null {
   const [morphPair, setMorphPair] = useState<{ readonly prev: string; readonly next: string }>(() => ({
@@ -566,11 +563,8 @@ function SkiaRadarMorphLayer({
       return;
     }
     morphProgress.value = 0;
-    morphProgress.value = withTiming(1, {
-      duration: morphDurationMs,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [pathD, morphDurationMs, morphProgress, reducedMotion]);
+    morphProgress.value = withSpring(1, spring.glide);
+  }, [pathD, morphProgress, reducedMotion]);
 
   const { Canvas, Path: SkPathNode, Skia, interpolatePaths } = deps;
   const prevSkPath = useMemo(() => Skia.Path.MakeFromSVGString(morphPair.prev), [Skia, morphPair.prev]);
@@ -611,7 +605,7 @@ export function SplitRadarChart({
   axes,
   accessibilitySummary,
 }: SplitRadarChartProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, motion, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
   const size = 276;
   const cx = size / 2;
@@ -728,7 +722,6 @@ export function SplitRadarChart({
             pathD={shapePathD}
             strokeColor={palette.accent}
             fillColor={palette.accentSoft}
-            morphDurationMs={motion.durationMs.radarMorph}
             reducedMotion={reducedMotion}
           />
         ) : null}
@@ -782,7 +775,8 @@ export interface WeightConeChartProps {
 }
 
 /**
- * 12-week bodyweight smoothed EWMA trend + uncertainty wedge cone + goal hairline.
+ * 12-week bodyweight smoothed EWMA trend + uncertainty wedge cone + goal hairline,
+ * upgraded with interactive touch-scrub crosshair, live worklet haptic detents, and Skia draw reveal.
  */
 export function WeightConeChart({
   headline,
@@ -793,7 +787,42 @@ export function WeightConeChart({
   accessibilitySummary,
 }: WeightConeChartProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
+  const reducedMotion = Boolean(useReducedMotion());
   const [chartWidth, setChartWidth] = useState(296);
+  const [scrubIndex, setScrubIndex] = useState<number | null>(null);
+  const lastScrubShared = useSharedValue(-1);
+
+  const plotHeight = 156;
+  const padX = 22;
+  const padTop = 24;
+  const padBot = 26;
+
+  const updateScrubFromWorklet = useCallback((idx: number | null) => {
+    setScrubIndex(idx);
+  }, []);
+
+  const panGesture = useMemo(() => {
+    const count = samples.length;
+    const innerW = Math.max(40, chartWidth - padX * 2);
+    return Gesture.Pan()
+      .enabled(count >= 3)
+      .activeOffsetX([-6, 6])
+      .failOffsetY([-12, 12])
+      .onUpdate((e) => {
+        if (e.x < 16 || e.x > chartWidth - 16) return;
+        const t = Math.max(0, Math.min(1, (e.x - padX) / innerW));
+        const nearest = Math.round(t * (count - 1));
+        if (nearest !== lastScrubShared.value) {
+          lastScrubShared.value = nearest;
+          triggerWorkletHaptic('selection');
+          scheduleOnRN(updateScrubFromWorklet, nearest);
+        }
+      })
+      .onFinalize(() => {
+        lastScrubShared.value = -1;
+        scheduleOnRN(updateScrubFromWorklet, null);
+      });
+  }, [samples.length, chartWidth, lastScrubShared, updateScrubFromWorklet]);
 
   if (samples.length < 3) {
     return (
@@ -805,11 +834,6 @@ export function WeightConeChart({
       />
     );
   }
-
-  const plotHeight = 156;
-  const padX = 22;
-  const padTop = 24;
-  const padBot = 26;
 
   const allVals = samples.flatMap((s) => [s.rawValue, s.trendValue, s.coneLow, s.coneHigh]);
   if (goalValue !== null && goalValue !== undefined && Number.isFinite(goalValue)) {
@@ -840,9 +864,19 @@ export function WeightConeChart({
       : null;
 
   const last = samples[samples.length - 1]!;
+  const scrubbedSample = scrubIndex !== null ? samples[scrubIndex] ?? null : null;
+  const skiaDeps = getSkiaChartDeps();
 
   return (
-    <View
+    <Animated.View
+      entering={
+        reducedMotion
+          ? undefined
+          : FadeInDown.springify()
+              .damping(spring.screen.damping)
+              .stiffness(spring.screen.stiffness)
+              .mass(spring.screen.mass)
+      }
       onLayout={(e) => {
         if (e.nativeEvent.layout.width > 120) setChartWidth(e.nativeEvent.layout.width);
       }}
@@ -860,90 +894,141 @@ export function WeightConeChart({
         },
       ]}
     >
-      <Text
-        style={{
-          color: palette.sage,
-          fontFamily: fonts.sansMedium,
-          fontSize: typeScale.meta.fontSize,
-          marginBottom: spacing.xs,
-        }}
-      >
-        {headline}
-      </Text>
+      <View style={[styles.headlineRow, { marginBottom: spacing.xs }]}>
+        <Text
+          numberOfLines={1}
+          style={{
+            flex: 1,
+            color: palette.sage,
+            fontFamily: fonts.sansMedium,
+            fontSize: typeScale.meta.fontSize,
+          }}
+        >
+          {headline}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.tabnum,
+            {
+              color: scrubbedSample ? palette.accent : palette.inkTertiary,
+              fontFamily: fonts.monoMedium,
+              fontSize: typeScale.monoMicro.fontSize,
+              minHeight: 18,
+            },
+          ]}
+        >
+          {scrubbedSample
+            ? `${scrubbedSample.label}  ${scrubbedSample.displayTrend} ${unitLabel}`
+            : ''}
+        </Text>
+      </View>
 
-      <Svg width={chartWidth} height={plotHeight}>
-        <Polygon points={conePointsAttr} fill={palette.accentSoft} />
-        {goalY !== null ? (
-          <>
-            <Line
-              x1={padX}
-              y1={goalY}
-              x2={chartWidth - padX}
-              y2={goalY}
-              stroke={palette.sage}
-              strokeDasharray="5 4"
-              strokeWidth={1.2}
-            />
-            {goalLabel ? (
-              <SvgText
-                x={padX + 2}
-                y={Math.max(12, goalY - 6)}
-                fill={palette.sage}
-                fontSize={10}
-                fontFamily={fonts.monoRegular}
-              >
-                {goalLabel}
-              </SvgText>
+      <GestureDetector gesture={panGesture}>
+        <View style={{ position: 'relative' }}>
+          <Svg width={chartWidth} height={plotHeight}>
+            <Polygon points={conePointsAttr} fill={palette.accentSoft} />
+            {goalY !== null ? (
+              <>
+                <Line
+                  x1={padX}
+                  y1={goalY}
+                  x2={chartWidth - padX}
+                  y2={goalY}
+                  stroke={palette.sage}
+                  strokeDasharray="5 4"
+                  strokeWidth={1.2}
+                />
+                {goalLabel ? (
+                  <SvgText
+                    x={padX + 2}
+                    y={Math.max(12, goalY - 6)}
+                    fill={palette.sage}
+                    fontSize={10}
+                    fontFamily={fonts.monoRegular}
+                  >
+                    {goalLabel}
+                  </SvgText>
+                ) : null}
+              </>
             ) : null}
-          </>
-        ) : null}
-        <Path d={trendD} stroke={palette.accent} strokeWidth={2.5} fill="none" />
-        {samples.map((s, idx) => (
-          <Circle
-            key={`wt-${s.label}-${idx}`}
-            cx={toX(idx)}
-            cy={toY(s.rawValue)}
-            r={2.8}
-            fill={palette.inkTertiary}
-          />
-        ))}
-        <Circle
-          cx={toX(samples.length - 1)}
-          cy={toY(last.trendValue)}
-          r={4.8}
-          fill={palette.sage}
-        />
-        <SvgText
-          x={chartWidth - padX}
-          y={Math.max(12, toY(last.trendValue) - 10)}
-          fill={palette.sage}
-          fontSize={11}
-          textAnchor="end"
-          fontFamily={fonts.monoMedium}
-        >
-          {`${last.displayTrend} ${unitLabel}`}
-        </SvgText>
-        <SvgText
-          x={padX}
-          y={plotHeight - 6}
-          fill={palette.inkTertiary}
-          fontSize={10}
-          fontFamily={fonts.monoRegular}
-        >
-          {samples[0]!.label}
-        </SvgText>
-        <SvgText
-          x={chartWidth - padX}
-          y={plotHeight - 6}
-          fill={palette.inkTertiary}
-          fontSize={10}
-          textAnchor="end"
-          fontFamily={fonts.monoRegular}
-        >
-          {last.label}
-        </SvgText>
-      </Svg>
-    </View>
+            {!skiaDeps ? (
+              <Path d={trendD} stroke={palette.accent} strokeWidth={2.5} fill="none" />
+            ) : null}
+            {scrubIndex !== null && scrubbedSample ? (
+              <Line
+                x1={toX(scrubIndex)}
+                y1={padTop - 4}
+                x2={toX(scrubIndex)}
+                y2={plotHeight - padBot}
+                stroke={palette.accent}
+                strokeDasharray="3 3"
+                strokeWidth={1.2}
+              />
+            ) : null}
+            {samples.map((s, idx) => {
+              const isScrubbed = idx === scrubIndex;
+              return (
+                <Circle
+                  key={`wt-${s.label}-${idx}`}
+                  cx={toX(idx)}
+                  cy={toY(isScrubbed ? s.trendValue : s.rawValue)}
+                  r={isScrubbed ? 5.5 : 2.8}
+                  fill={isScrubbed ? palette.accent : palette.inkTertiary}
+                />
+              );
+            })}
+            <Circle
+              cx={toX(samples.length - 1)}
+              cy={toY(last.trendValue)}
+              r={4.8}
+              fill={palette.sage}
+            />
+            <SvgText
+              x={chartWidth - padX}
+              y={Math.max(12, toY(last.trendValue) - 10)}
+              fill={palette.sage}
+              fontSize={11}
+              textAnchor="end"
+              fontFamily={fonts.monoMedium}
+            >
+              {`${last.displayTrend} ${unitLabel}`}
+            </SvgText>
+            <SvgText
+              x={padX}
+              y={plotHeight - 6}
+              fill={palette.inkTertiary}
+              fontSize={10}
+              fontFamily={fonts.monoRegular}
+            >
+              {samples[0]!.label}
+            </SvgText>
+            <SvgText
+              x={chartWidth - padX}
+              y={plotHeight - 6}
+              fill={palette.inkTertiary}
+              fontSize={10}
+              textAnchor="end"
+              fontFamily={fonts.monoRegular}
+            >
+              {last.label}
+            </SvgText>
+          </Svg>
+          {skiaDeps ? (
+            <SkiaLineLayer
+              deps={skiaDeps}
+              width={chartWidth}
+              height={plotHeight}
+              lineD={trendD}
+              areaD=""
+              lineColor={palette.accent}
+              areaColor={palette.accentSoft}
+              reducedMotion={reducedMotion}
+            />
+          ) : null}
+        </View>
+      </GestureDetector>
+    </Animated.View>
   );
 }
 
@@ -959,7 +1044,8 @@ export interface RestPacingStripProps {
 }
 
 /**
- * Compact 3-plane recessed rest-interval pacing bar strip for Workout Review & Finish summaries.
+ * Compact 3-plane recessed rest-interval pacing bar strip with staggered spring fills
+ * for Workout Review & Finish summaries.
  */
 export function RestPacingStrip({ title, intervals }: RestPacingStripProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, elevation } = useTheme();
@@ -1013,17 +1099,15 @@ export function RestPacingStrip({ title, intervals }: RestPacingStripProps): Rea
           </Text>
         ) : (
           intervals.map((item, idx) => {
-            const pct = Math.max(12, Math.min(100, Math.round((item.restSeconds / maxSec) * 100)));
+            const ratio = Math.max(0.12, Math.min(1, item.restSeconds / maxSec));
             return (
               <View key={`rest-${idx}`} style={styles.pacingCol}>
                 <View style={styles.pacingTrack}>
-                  <View
-                    style={{
-                      width: `${pct}%`,
-                      height: 8,
-                      borderRadius: radii.pill,
-                      backgroundColor: item.isExtended ? palette.accent : palette.sage,
-                    }}
+                  <AnimatedProgressBar
+                    progress={ratio}
+                    tone={item.isExtended ? 'accent' : 'sage'}
+                    height={8}
+                    delay={stagger.delayFor(idx, stagger.fastStep)}
                   />
                 </View>
                 <Text

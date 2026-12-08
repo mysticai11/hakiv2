@@ -156,3 +156,64 @@ export function getVolumetricAnatomyEffect(): EditorialRuntimeEffect | null {
   }
   return cachedVolumetricEffect;
 }
+
+/**
+ * GPU Circular Iris Reveal Shader (`AGENTS.md` §5, `B10`):
+ * Radiates a circular aperture from tap `(u_origin)` with a crisp `1.5 dp` luminous rim,
+ * triangular dithering, and premultiplied alpha output (`half4(rgb * a, a)`).
+ */
+export const THEME_IRIS_SKSL = `
+uniform float2 u_origin;
+uniform float u_radius;
+uniform float u_opacity;
+uniform float3 u_fillColor;
+uniform float3 u_rimColor;
+
+float hash12(float2 p) {
+  float3 p3 = fract(float3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+half4 main(float2 fragCoord) {
+  float d = length(fragCoord - u_origin);
+  float inside = 1.0 - smoothstep(u_radius - 2.0, u_radius + 1.0, d);
+  float rim = exp(-pow((d - u_radius) / 1.5, 2.0));
+
+  float n1 = hash12(fragCoord);
+  float n2 = hash12(fragCoord + float2(13.1, 7.9));
+  float triNoise = (n1 + n2 - 1.0) * 0.008;
+
+  float alpha = clamp((inside * 0.88 + rim * 0.95) * u_opacity, 0.0, 1.0);
+  if (alpha < 0.002) {
+    return half4(0.0h);
+  }
+  float3 rgb = clamp(mix(u_fillColor, u_rimColor, clamp(rim * 0.85, 0.0, 1.0)) + float3(triNoise), 0.0, 1.0);
+  return half4(half3(rgb) * half(alpha), half(alpha));
+}
+`;
+
+let cachedThemeIrisEffect: EditorialRuntimeEffect | null | undefined;
+
+export function getThemeIrisEffect(): EditorialRuntimeEffect | null {
+  if (cachedThemeIrisEffect !== undefined) return cachedThemeIrisEffect;
+  if (!isSkiaGpuAvailable()) {
+    cachedThemeIrisEffect = null;
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const skiaMod = require('react-native-skia') as {
+      Skia?: {
+        RuntimeEffect?: {
+          Make?: (source: string) => EditorialRuntimeEffect | null;
+        };
+      };
+    };
+    cachedThemeIrisEffect = skiaMod.Skia?.RuntimeEffect?.Make?.(THEME_IRIS_SKSL) ?? null;
+  } catch {
+    cachedThemeIrisEffect = null;
+  }
+  return cachedThemeIrisEffect;
+}
+

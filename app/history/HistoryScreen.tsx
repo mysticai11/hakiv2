@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import Svg, { Path } from 'react-native-svg';
 import { loadModes } from '../../src/domain';
@@ -14,7 +14,7 @@ import {
   isWorkingSet,
 } from '../../src/domain/analytics';
 import { CANONICAL_MUSCLE_ORDER, getExerciseById } from '../../src/domain/exercises/catalog';
-import { computeAnatomy14Recovery } from '../../src/domain/fatigue';
+import { computeAnatomy14Recovery, deriveEffectiveWeeklyTargets } from '../../src/domain/fatigue';
 import {
   formatDateShort,
   formatDuration,
@@ -46,8 +46,17 @@ import {
   TactileButton,
   useBottomOverlayHeight,
 } from '../../src/kit';
+import {
+  AnimatedProgressBar,
+  DirectionPanel,
+  MotionInput,
+  Press,
+  SkeletonCard,
+  haptic,
+  press,
+  useScrollDepth,
+} from '../../src/motion';
 import { subscribeTabScrollToTop } from '../../src/navigation/tabScrollEvents';
-import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
@@ -111,7 +120,9 @@ export function HistoryScreen({
   onOpenTrain,
 }: HistoryScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.72, baseSpotY: 0.3 });
   const unit = usePreferencesStore((s) => s.unit);
+  const volumeLandmarkPreset = usePreferencesStore((s) => s.volumeLandmarkPreset);
   const profile = useActiveSessionStore((s) => s.profile);
   const storeStatus = useActiveSessionStore((s) => s.status);
   const excludedMuscles = useV3EnginesStore((s) => s.excludedMuscles);
@@ -139,12 +150,22 @@ export function HistoryScreen({
   const latestAnchorKey = workouts[0]?.dateKey ?? todayKey;
 
   const [mode, setMode] = useState<HistoryViewMode>('timeline');
+  const [modeDirection, setModeDirection] = useState<1 | -1>(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [calendarMonth, setCalendarMonth] = useState(() => latestAnchorKey.slice(0, 7));
+  const [calendarDirection, setCalendarDirection] = useState<1 | -1>(1);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const [statsWindowStr, setStatsWindowStr] = useState<'7' | '30' | '90'>('30');
   const [statsAnatomySide, setStatsAnatomySide] = useState<AnatomySide>('front');
   const [selectedMuscleRegionId, setSelectedMuscleRegionId] = useState('pectorals');
+
+  const handleModeChange = (nextMode: HistoryViewMode) => {
+    const order: readonly HistoryViewMode[] = ['timeline', 'calendar', 'stats', 'prs'];
+    const prevIdx = order.indexOf(mode);
+    const nextIdx = order.indexOf(nextMode);
+    setModeDirection(nextIdx >= prevIdx ? 1 : -1);
+    setMode(nextMode);
+  };
 
   const loadCtx = useMemo(
     () => ({
@@ -240,13 +261,17 @@ export function HistoryScreen({
     }));
   }, [workouts, statsWindowDays, todayKey, unit]);
 
-  const weeklyTargets = useMemo(
-    () =>
+  const effectiveWeeklyTargets = useMemo(() => {
+    const planned =
       deriveProgramTargets(profile?.program ?? null, profile?.customExercises ?? []) ??
       profile?.muscleTargets ??
-      {},
-    [profile?.program, profile?.customExercises, profile?.muscleTargets]
-  );
+      {};
+    return deriveEffectiveWeeklyTargets({
+      plannedWeeklySets: planned,
+      preset: volumeLandmarkPreset,
+      excludedMuscles,
+    });
+  }, [profile?.program, profile?.customExercises, profile?.muscleTargets, volumeLandmarkPreset, excludedMuscles]);
 
   const activeRegionSpec = useMemo(() => {
     const list = statsAnatomySide === 'front' ? FRONT_ANATOMY_REGIONS : BACK_ANATOMY_REGIONS;
@@ -315,15 +340,17 @@ export function HistoryScreen({
       <ScreenHeader
         title="History"
         subtitle="Sessions, weekly recaps, muscle balance, and records."
+        scrollDividerStyle={scrollDepth.headerDividerStyle}
         rightActions={
           <View style={[styles.headerActions, { gap: spacing.xs }]}>
             {onOpenPosterStudio ? (
-              <Pressable
+              <Press
                 testID="history-share-month-btn"
+                haptics={false}
                 accessibilityRole="button"
                 accessibilityLabel="Share monthly recap poster"
                 onPress={() => {
-                  haptics.keyTap();
+                  haptic.light();
                   onOpenPosterStudio({ scope: 'month', monthKey: calendarMonth });
                 }}
                 style={[
@@ -340,15 +367,16 @@ export function HistoryScreen({
                 <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
                   Recap
                 </Text>
-              </Pressable>
+              </Press>
             ) : null}
 
-            <Pressable
+            <Press
               testID="history-settings-btn"
+              haptics={false}
               accessibilityRole="button"
               accessibilityLabel="Open preferences and vault settings"
               onPress={() => {
-                haptics.lightTick();
+                haptic.tick();
                 onOpenSettings();
               }}
               style={[
@@ -363,19 +391,22 @@ export function HistoryScreen({
               ]}
             >
               <SettingsIcon size={18} color={palette.inkPrimary} />
-            </Pressable>
+            </Press>
           </View>
         }
       />
 
       {/* Vast Two-Up Pushed Destinations */}
       <View style={[styles.twoUp, { gap: spacing.sm }]}>
-        <Pressable
+        <Press
           testID="history-body-trend-btn"
+          depth={press.card}
+          tilt={press.tiltCard}
+          haptics={false}
           accessibilityRole="button"
           accessibilityLabel="Open Weight Trend and measurements"
           onPress={() => {
-            haptics.keyTap();
+            haptic.light();
             onOpenBodyTrend();
           }}
           style={[
@@ -414,14 +445,17 @@ export function HistoryScreen({
           >
             Body weight and tape
           </Text>
-        </Pressable>
+        </Press>
 
-        <Pressable
+        <Press
           testID="history-passport-btn"
+          depth={press.card}
+          tilt={press.tiltCard}
+          haptics={false}
           accessibilityRole="button"
           accessibilityLabel="Open Strength Record and milestones"
           onPress={() => {
-            haptics.keyTap();
+            haptic.light();
             onOpenIronPassport();
           }}
           style={[
@@ -460,13 +494,13 @@ export function HistoryScreen({
           >
             All-time milestones
           </Text>
-        </Pressable>
+        </Press>
       </View>
 
       <SlidingTrackSelector
         testID="history-mode-track"
         selectedValue={mode}
-        onChange={(val) => setMode(val as HistoryViewMode)}
+        onChange={(val) => handleModeChange(val as HistoryViewMode)}
         options={[
           { value: 'timeline', label: 'Timeline', testID: 'history-tab-timeline' },
           { value: 'calendar', label: 'Calendar', testID: 'history-tab-calendar' },
@@ -476,26 +510,13 @@ export function HistoryScreen({
       />
 
       {mode === 'timeline' ? (
-        <TextInput
+        <MotionInput
           testID="history-search-input"
           accessibilityLabel="Search recorded workouts"
           accessibilityHint="Filter sessions by workout title, exercise name, or date"
-          placeholder="Search workouts or lifts…"
-          placeholderTextColor={palette.inkTertiary}
+          placeholder="Search workouts or exercises…"
           value={searchQuery}
           onChangeText={setSearchQuery}
-          style={[
-            styles.searchInput,
-            {
-              backgroundColor: palette.well,
-              borderColor: palette.wellBorder,
-              borderRadius: radii.md,
-              color: palette.inkPrimary,
-              fontFamily: fonts.sansRegular,
-              fontSize: typeScale.body.fontSize,
-              paddingHorizontal: spacing.md,
-            },
-          ]}
         />
       ) : null}
     </View>
@@ -508,6 +529,8 @@ export function HistoryScreen({
         data={timelineBlocks}
         keyExtractor={(item) => item.key}
         ListHeaderComponent={commonHeader}
+        onScroll={scrollDepth.onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
           paddingBottom: bottomOverlayPadding,
@@ -515,26 +538,8 @@ export function HistoryScreen({
         ListEmptyComponent={
           storeStatus === 'loading' ? (
             <View style={{ gap: spacing.sm }} testID="history-loading-skeleton">
-              {[0, 1].map((idx) => (
-                <View
-                  key={`sk-${idx}`}
-                  style={[
-                    styles.emptyCard,
-                    {
-                      height: 88,
-                      backgroundColor: palette.surface,
-                      borderColor: palette.hairline,
-                      borderRadius: radii.lg,
-                      padding: spacing.md,
-                      justifyContent: 'center',
-                      gap: spacing.xs,
-                    },
-                  ]}
-                >
-                  <View style={{ width: '48%', height: 12, borderRadius: 4, backgroundColor: palette.well }} />
-                  <View style={{ width: '72%', height: 10, borderRadius: 4, backgroundColor: palette.well }} />
-                </View>
-              ))}
+              <SkeletonCard lines={2} />
+              <SkeletonCard lines={3} />
             </View>
           ) : (
             <View
@@ -567,7 +572,7 @@ export function HistoryScreen({
                 }}
               >
                 {searchQuery
-                  ? 'Try another lift name, workout title, or date.'
+                  ? 'Try another exercise name, workout title, or date.'
                   : 'Complete your first workout from Train or import logs in Settings to fill your timeline.'}
               </Text>
               {searchQuery ? (
@@ -645,12 +650,13 @@ export function HistoryScreen({
                   </View>
 
                   {onOpenPosterStudio ? (
-                    <Pressable
+                    <Press
                       testID={`share-week-${item.weekStartKey}`}
+                      haptics={false}
                       accessibilityRole="button"
                       accessibilityLabel={`Share summary poster for week ${item.recap.rangeLabel}`}
                       onPress={() => {
-                        haptics.keyTap();
+                        haptic.light();
                         onOpenPosterStudio({
                           scope: 'week',
                           anchorDateKey: item.weekStartKey,
@@ -675,7 +681,7 @@ export function HistoryScreen({
                       >
                         Share Week
                       </Text>
-                    </Pressable>
+                    </Press>
                   ) : null}
                 </View>
 
@@ -716,14 +722,7 @@ export function HistoryScreen({
           );
 
           return (
-            <Pressable
-              testID={`workout-card-${workout.id}`}
-              accessibilityRole="button"
-              accessibilityLabel={`Inspect ${workout.name} from ${formatDateShort(workout.dateKey)}`}
-              onPress={() => {
-                haptics.keyTap();
-                onOpenWorkoutDetail(workout.id);
-              }}
+            <View
               style={[
                 styles.dayCard,
                 elevation.surface,
@@ -738,93 +737,107 @@ export function HistoryScreen({
                 },
               ]}
             >
-              <View style={styles.dayHead}>
-                <View style={styles.titleCol}>
-                  <Text
-                    style={{
-                      color: palette.inkPrimary,
-                      fontFamily: fonts.sansSemiBold,
-                      fontSize: typeScale.rowTitle.fontSize,
-                    }}
-                  >
-                    {workout.name}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.tabnum,
-                      {
-                        color: palette.inkSecondary,
-                        fontFamily: fonts.monoRegular,
-                        fontSize: typeScale.monoMeta.fontSize,
-                        marginTop: 2,
-                      },
-                    ]}
-                  >
-                    {`${formatDateShort(workout.dateKey)}   ${formatTonnage(item.tonnageKg, unit).compact}   ${formatDuration(workout.durationMinutes)}   ${plural(totalSets, 'set')}`}
-                  </Text>
-                </View>
-                <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-                  <Path
-                    d="M6 3.5L10.5 8L6 12.5"
-                    stroke={palette.inkTertiary}
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </Svg>
-              </View>
-
-              {/* Full-Visibility Exercise Manifest */}
-              <View style={{ gap: 4 }}>
-                {workout.exercises.slice(0, 5).map((ex) => {
-                  const working = ex.sets.filter(isWorkingSet);
-                  const best = working.reduce<typeof working[0] | null>(
-                    (top, s) =>
-                      !top || (s.weightKg ?? 0) > (top.weightKg ?? 0) ? s : top,
-                    null
-                  );
-                  return (
-                    <View key={ex.id} style={styles.dayLiftRow}>
-                      <Text
-                        numberOfLines={1}
-                        style={{
+              <Press
+                testID={`workout-card-${workout.id}`}
+                depth={press.card}
+                tilt={press.tiltCard}
+                haptics={false}
+                accessibilityRole="button"
+                accessibilityLabel={`Inspect ${workout.name} from ${formatDateShort(workout.dateKey)}`}
+                onPress={() => {
+                  haptic.light();
+                  onOpenWorkoutDetail(workout.id);
+                }}
+                style={{ gap: spacing.xs }}
+              >
+                <View style={styles.dayHead}>
+                  <View style={styles.titleCol}>
+                    <Text
+                      style={{
+                        color: palette.inkPrimary,
+                        fontFamily: fonts.sansSemiBold,
+                        fontSize: typeScale.rowTitle.fontSize,
+                      }}
+                    >
+                      {workout.name}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.tabnum,
+                        {
                           color: palette.inkSecondary,
-                          fontFamily: fonts.sansRegular,
-                          fontSize: typeScale.meta.fontSize,
-                          flex: 1,
-                        }}
-                      >
-                        {ex.name}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.tabnum,
-                          {
-                            color: palette.inkTertiary,
-                            fontFamily: fonts.monoRegular,
-                            fontSize: typeScale.monoMicro.fontSize,
-                          },
-                        ]}
-                      >
-                        {best
-                          ? `${plural(working.length, 'set')}   Top ${best.weightKg !== null ? formatLoadWithUnit(best.weightKg, unit) : 'BW'} × ${best.reps}`
-                          : plural(ex.sets.length, 'set')}
-                      </Text>
-                    </View>
-                  );
-                })}
-                {workout.exercises.length > 5 ? (
-                  <Text
-                    style={{
-                      color: palette.inkTertiary,
-                      fontFamily: fonts.monoRegular,
-                      fontSize: typeScale.monoMicro.fontSize,
-                    }}
-                  >
-                    {`+${workout.exercises.length - 5} more exercises`}
-                  </Text>
-                ) : null}
-              </View>
+                          fontFamily: fonts.monoRegular,
+                          fontSize: typeScale.monoMeta.fontSize,
+                          marginTop: 2,
+                        },
+                      ]}
+                    >
+                      {`${formatDateShort(workout.dateKey)}   ${formatTonnage(item.tonnageKg, unit).compact}   ${formatDuration(workout.durationMinutes)}   ${plural(totalSets, 'set')}`}
+                    </Text>
+                  </View>
+                  <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+                    <Path
+                      d="M6 3.5L10.5 8L6 12.5"
+                      stroke={palette.inkTertiary}
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </Svg>
+                </View>
+
+                {/* Full-Visibility Exercise Manifest */}
+                <View style={{ gap: 4 }}>
+                  {workout.exercises.slice(0, 5).map((ex) => {
+                    const working = ex.sets.filter(isWorkingSet);
+                    const best = working.reduce<typeof working[0] | null>(
+                      (top, s) =>
+                        !top || (s.weightKg ?? 0) > (top.weightKg ?? 0) ? s : top,
+                      null
+                    );
+                    return (
+                      <View key={ex.id} style={styles.dayLiftRow}>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: palette.inkSecondary,
+                            fontFamily: fonts.sansRegular,
+                            fontSize: typeScale.meta.fontSize,
+                            flex: 1,
+                          }}
+                        >
+                          {ex.name}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.tabnum,
+                            {
+                              color: palette.inkTertiary,
+                              fontFamily: fonts.monoRegular,
+                              fontSize: typeScale.monoMicro.fontSize,
+                            },
+                          ]}
+                        >
+                          {best
+                            ? `${plural(working.length, 'set')}   Top ${best.weightKg !== null ? formatLoadWithUnit(best.weightKg, unit) : 'BW'} × ${best.reps}`
+                            : plural(ex.sets.length, 'set')}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                  {workout.exercises.length > 5 ? (
+                    <Text
+                      style={{
+                        color: palette.inkTertiary,
+                        fontFamily: fonts.monoRegular,
+                        fontSize: typeScale.monoMicro.fontSize,
+                      }}
+                    >
+                      {`+${workout.exercises.length - 5} more exercises`}
+                    </Text>
+                  ) : null}
+                </View>
+              </Press>
 
               <View style={styles.dayFooter}>
                 {prCount > 0 ? (
@@ -841,12 +854,13 @@ export function HistoryScreen({
                   <View />
                 )}
                 {onOpenPosterStudio ? (
-                  <Pressable
+                  <Press
                     testID={`share-day-${workout.id}`}
+                    haptics={false}
                     accessibilityRole="button"
                     accessibilityLabel={`Share day poster for ${workout.name}`}
                     onPress={() => {
-                      haptics.keyTap();
+                      haptic.light();
                       onOpenPosterStudio({ scope: 'day', workoutId: workout.id });
                     }}
                     style={[styles.dayShareLink, { minHeight: targets.min }]}
@@ -860,10 +874,10 @@ export function HistoryScreen({
                     >
                       Share Day Poster ›
                     </Text>
-                  </Pressable>
+                  </Press>
                 ) : null}
               </View>
-            </Pressable>
+            </View>
           );
         }}
       />
@@ -884,6 +898,8 @@ export function HistoryScreen({
   return (
     <ScrollView
       ref={scrollRef}
+      onScroll={scrollDepth.onScroll}
+      scrollEventThrottle={16}
       contentContainerStyle={{
         paddingHorizontal: spacing.xl,
         paddingBottom: bottomOverlayPadding,
@@ -894,15 +910,17 @@ export function HistoryScreen({
       {commonHeader}
 
       {mode === 'calendar' ? (
-        <View style={{ gap: spacing.md }}>
+        <DirectionPanel activeKey="calendar" direction={modeDirection} style={{ gap: spacing.md }}>
           <View style={styles.calBar}>
-            <Pressable
+            <Press
               testID="cal-prev-month-btn"
+              haptics={false}
               accessibilityRole="button"
               accessibilityLabel="Previous month"
               hitSlop={6}
               onPress={() => {
-                haptics.lightTick();
+                haptic.tick();
+                setCalendarDirection(-1);
                 setCalendarMonth((m) => shiftMonthPrefix(m, -1));
                 setSelectedDateKey(null);
               }}
@@ -911,7 +929,7 @@ export function HistoryScreen({
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
                 ‹ Prev
               </Text>
-            </Pressable>
+            </Press>
             <Text
               style={{
                 color: palette.inkPrimary,
@@ -921,13 +939,15 @@ export function HistoryScreen({
             >
               {formatMonthYear(calendarMonth)}
             </Text>
-            <Pressable
+            <Press
               testID="cal-next-month-btn"
+              haptics={false}
               accessibilityRole="button"
               accessibilityLabel="Next month"
               hitSlop={6}
               onPress={() => {
-                haptics.lightTick();
+                haptic.tick();
+                setCalendarDirection(1);
                 setCalendarMonth((m) => shiftMonthPrefix(m, 1));
                 setSelectedDateKey(null);
               }}
@@ -936,23 +956,25 @@ export function HistoryScreen({
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
                 Next ›
               </Text>
-            </Pressable>
+            </Press>
           </View>
 
-          <View
-            testID="calendar-grid"
-            style={[
-              styles.calCard,
-              elevation.surface,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-                gap: spacing.xs,
-              },
-            ]}
-          >
+          <DirectionPanel activeKey={calendarMonth} direction={calendarDirection}>
+            <View
+              testID="calendar-grid"
+              style={[
+                styles.calCard,
+                elevation.surface,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairline,
+                  borderTopColor: palette.bevelTop,
+                  borderRadius: radii.lg,
+                  padding: spacing.md,
+                  gap: spacing.xs,
+                },
+              ]}
+            >
             <View style={styles.calWeekHeaders}>
               {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((letter, idx) => (
                 <Text
@@ -973,20 +995,28 @@ export function HistoryScreen({
             <View style={styles.calCellsWrap}>
               {calCells.map((dateKey, idx) => {
                 if (!dateKey) {
-                  return <View key={`blank-${idx}`} style={styles.calDayCell} />;
+                  return (
+                    <View
+                      key={`blank-${idx}`}
+                      style={styles.calDayCell}
+                      accessible={false}
+                      importantForAccessibility="no-hide-descendants"
+                    />
+                  );
                 }
                 const dayCount = workoutsByDate.get(dateKey)?.length ?? 0;
                 const isSelected = selectedDateKey === dateKey;
                 const dayNum = Number(dateKey.slice(8, 10));
                 return (
-                  <Pressable
+                  <Press
                     key={dateKey}
                     testID={`cal-day-${dateKey}`}
+                    haptics={false}
                     accessibilityRole="button"
                     accessibilityState={{ selected: isSelected }}
-                    accessibilityLabel={`${formatDateShort(dateKey)}, ${dayCount} workouts`}
+                    accessibilityLabel={`${formatDateShort(dateKey)}, ${plural(dayCount, 'workout')}`}
                     onPress={() => {
-                      haptics.lightTick();
+                      haptic.tick();
                       setSelectedDateKey(dateKey);
                     }}
                     style={[
@@ -1028,11 +1058,12 @@ export function HistoryScreen({
                         ]}
                       />
                     ) : null}
-                  </Pressable>
+                  </Press>
                 );
               })}
             </View>
-          </View>
+            </View>
+          </DirectionPanel>
 
           {selectedDateKey ? (
             <View style={{ gap: spacing.xs }}>
@@ -1055,7 +1086,7 @@ export function HistoryScreen({
                     key={w.id}
                     testID={`cal-open-${w.id}`}
                     label={w.name}
-                    secondaryMeta={`${getWorkingSetsCount(w)} sets`}
+                    secondaryMeta={plural(getWorkingSetsCount(w), 'set')}
                     variant="secondary"
                     onPress={() => onOpenWorkoutDetail(w.id)}
                   />
@@ -1072,11 +1103,11 @@ export function HistoryScreen({
               onPress={() => onOpenPosterStudio({ scope: 'month', monthKey: calendarMonth })}
             />
           ) : null}
-        </View>
+        </DirectionPanel>
       ) : null}
 
       {mode === 'stats' ? (
-        <View style={{ gap: spacing.md }}>
+        <DirectionPanel activeKey="stats" direction={modeDirection} style={{ gap: spacing.md }}>
           <SlidingTrackSelector
             testID="stats-window-track"
             selectedValue={statsWindowStr}
@@ -1253,9 +1284,10 @@ export function HistoryScreen({
               {
                 backgroundColor: palette.surface,
                 borderColor: palette.hairline,
+                borderTopColor: palette.bevelTop,
                 borderRadius: radii.lg,
                 padding: spacing.md,
-                gap: spacing.xs,
+                gap: spacing.sm,
               },
             ]}
           >
@@ -1268,50 +1300,63 @@ export function HistoryScreen({
             >
               {statsWindowDays === 7 ? 'WEEKLY SETS BY MUSCLE' : 'AVG WEEKLY SETS BY MUSCLE'}
             </Text>
-            {CANONICAL_MUSCLE_ORDER.map((muscle) => {
-              const isSkipped = excludedMuscles.includes(muscle);
+            {CANONICAL_MUSCLE_ORDER.map((muscle, mIdx) => {
+              const eff = effectiveWeeklyTargets[muscle];
+              const isSkipped = eff.isExcluded;
               const rawSets = periodStats.muscleSets[muscle] ?? 0;
               const weeklyAvg =
                 statsWindowDays === 7
                   ? rawSets
                   : Math.round(((rawSets * 7) / statsWindowDays) * 10) / 10;
-              const target = weeklyTargets[muscle] ?? 10;
+              const target = eff.targetSets;
+              const metTarget = !isSkipped && target > 0 && weeklyAvg >= target;
+              const ratio = target > 0 ? Math.min(1, weeklyAvg / target) : 0;
               return (
-                <View key={muscle} style={styles.muscleBalanceRow}>
-                  <Text
-                    style={{
-                      color: isSkipped ? palette.inkTertiary : palette.inkPrimary,
-                      fontFamily: fonts.sansMedium,
-                      fontSize: typeScale.meta.fontSize,
-                    }}
-                  >
-                    {formatMuscleLabel(muscle)}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.tabnum,
-                      {
-                        color: isSkipped
-                          ? palette.inkTertiary
-                          : weeklyAvg >= target
-                            ? palette.sage
-                            : palette.inkSecondary,
-                        fontFamily: fonts.monoMedium,
-                        fontSize: typeScale.monoMeta.fontSize,
-                      },
-                    ]}
-                  >
-                    {isSkipped ? 'Skipped (by choice)' : `${weeklyAvg} / ${target} target`}
-                  </Text>
+                <View key={muscle} style={{ gap: 4 }}>
+                  <View style={styles.muscleBalanceRow}>
+                    <Text
+                      style={{
+                        color: isSkipped ? palette.inkTertiary : palette.inkPrimary,
+                        fontFamily: fonts.sansMedium,
+                        fontSize: typeScale.meta.fontSize,
+                      }}
+                    >
+                      {formatMuscleLabel(muscle)}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: isSkipped
+                            ? palette.inkTertiary
+                            : metTarget
+                              ? palette.sage
+                              : palette.inkSecondary,
+                          fontFamily: fonts.monoMedium,
+                          fontSize: typeScale.monoMeta.fontSize,
+                        },
+                      ]}
+                    >
+                      {isSkipped ? 'Skipped (by choice)' : `${weeklyAvg} / ${target} target`}
+                    </Text>
+                  </View>
+                  {!isSkipped ? (
+                    <AnimatedProgressBar
+                      progress={ratio}
+                      tone={metTarget ? 'sage' : 'accent'}
+                      height={5}
+                      delay={Math.min(mIdx, 6) * 28}
+                    />
+                  ) : null}
                 </View>
               );
             })}
           </View>
-        </View>
+        </DirectionPanel>
       ) : null}
 
       {mode === 'prs' ? (
-        <View style={{ gap: spacing.md }}>
+        <DirectionPanel activeKey="prs" direction={modeDirection} style={{ gap: spacing.md }}>
           <Text
             style={{
               color: palette.inkTertiary,
@@ -1319,7 +1364,7 @@ export function HistoryScreen({
               fontSize: typeScale.monoMicro.fontSize,
             }}
           >
-            BEST LIFTS (ESTIMATED 1-REP MAX)
+            BEST EXERCISES (ESTIMATED 1-REP MAX)
           </Text>
           {bestLifts.length === 0 ? (
             <View
@@ -1340,18 +1385,21 @@ export function HistoryScreen({
                 No personal records ranked yet
               </Text>
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
-                Log working sets between 1 and 10 reps to calculate Estimated 1-Rep Maxes and rank your best lifts.
+                Log working sets between 1 and 10 reps to calculate Estimated 1-Rep Maxes and rank your best exercises.
               </Text>
             </View>
           ) : (
             bestLifts.map((item) => (
-              <Pressable
+              <Press
                 key={item.exerciseKey}
                 testID={`best-lift-${item.exerciseKey}`}
+                depth={press.card}
+                tilt={press.tiltCard}
+                haptics={false}
                 accessibilityRole="button"
                 accessibilityLabel={`Open dossier for ${item.name}`}
                 onPress={() => {
-                  haptics.keyTap();
+                  haptic.light();
                   onOpenLiftDossier?.(item.exerciseKey);
                 }}
                 style={[
@@ -1386,7 +1434,7 @@ export function HistoryScreen({
                 >
                   {formatLoadWithUnit(item.bestE1rmKg, unit)}
                 </Text>
-              </Pressable>
+              </Press>
             ))
           )}
 
@@ -1438,7 +1486,7 @@ export function HistoryScreen({
               ))}
             </View>
           ) : null}
-        </View>
+        </DirectionPanel>
       ) : null}
     </ScrollView>
   );
@@ -1495,6 +1543,7 @@ const styles = StyleSheet.create({
   },
   weekHead: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,

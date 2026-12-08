@@ -126,7 +126,7 @@ describe('Active Workout Logger Auto-Advance & Collapse Transitions', () => {
     });
   });
 
-  it('collapses completed exercise and advances to next unlogged exercise first set', () => {
+  it('stays on completed exercise and suggests next unlogged exercise without cross-exercise jump (A2)', () => {
     const exercises = [
       makeExercise('ex1', [
         { id: 's1', isCompleted: true },
@@ -139,10 +139,13 @@ describe('Active Workout Logger Auto-Advance & Collapse Transitions', () => {
     ];
 
     expect(findNextAutoAdvanceTarget(exercises, 0, 1)).toEqual({
-      action: 'focus_set',
-      exerciseIndex: 1,
-      setIndex: 0,
+      action: 'exercise_complete',
+      exerciseIndex: 0,
       collapsedExerciseId: 'ex1',
+      nextExerciseIndex: 1,
+      nextExerciseId: 'ex2',
+      nextExerciseName: 'ex2',
+      nextSetIndex: 0,
     });
   });
 

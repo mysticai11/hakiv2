@@ -1,14 +1,15 @@
-import React, { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  Easing,
   interpolateColor,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import { Press, haptic } from '../motion';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
 
@@ -33,7 +34,7 @@ const TRAVEL_X = TRACK_WIDTH - THUMB_SIZE - TRACK_INSET * 2;
 
 /**
  * Tactile matte switch (`48x48 dp` minimum hit area, critically-damped `withSpring` detent,
- * subtle press elongation, and zero rubber overshoot).
+ * interactive drag-to-toggle gesture with mid-point haptic detent and press elongation).
  */
 export function EditorialToggle({
   value,
@@ -43,10 +44,12 @@ export function EditorialToggle({
   testID,
 }: EditorialToggleProps): React.JSX.Element {
   const { mode, palette, radii, targets, motion, elevation } = useTheme();
-  const reducedMotion = useReducedMotion();
+  const reducedMotion = Boolean(useReducedMotion());
 
   const progress = useSharedValue(value ? 1 : 0);
   const pressed = useSharedValue(0);
+  const dragStart = useSharedValue(value ? 1 : 0);
+  const crossedHalf = useSharedValue(value ? 1 : 0);
 
   useEffect(() => {
     if (reducedMotion) {
@@ -56,101 +59,163 @@ export function EditorialToggle({
     progress.value = withSpring(value ? 1 : 0, motion.springs.switch);
   }, [value, reducedMotion, progress, motion.springs.switch]);
 
-  const trackAnimStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      progress.value,
-      [0, 1],
-      [palette.toggleOffTrack, palette.accent]
-    ),
-    borderColor: interpolateColor(
-      progress.value,
-      [0, 1],
-      [palette.hairlineStrong, palette.accentBorder]
-    ),
-    opacity: disabled ? 0.45 : 1,
-  }));
+  const commitToggle = useCallback(
+    (next: boolean) => {
+      if (disabled) return;
+      haptics.lightTick();
+      onValueChange(next);
+    },
+    [disabled, onValueChange]
+  );
+
+  const fireDetent = useCallback(() => {
+    haptic.tick();
+  }, []);
+
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!disabled)
+        .activeOffsetX([-6, 6])
+        .failOffsetY([-12, 12])
+        .onBegin(() => {
+          'worklet';
+          dragStart.value = progress.value;
+          crossedHalf.value = progress.value >= 0.5 ? 1 : 0;
+          if (!reducedMotion) {
+            pressed.value = withSpring(1, motion.springs.press);
+          }
+        })
+        .onUpdate((e) => {
+          'worklet';
+          const raw = dragStart.value + e.translationX / Math.max(1, TRAVEL_X);
+          const clamped = Math.max(-0.08, Math.min(1.08, raw));
+          progress.value = clamped;
+          const side = clamped >= 0.5 ? 1 : 0;
+          if (side !== crossedHalf.value) {
+            crossedHalf.value = side;
+            scheduleOnRN(fireDetent);
+          }
+        })
+        .onEnd((e) => {
+          'worklet';
+          const projected = progress.value + e.velocityX / 1600;
+          const targetNext = projected >= 0.5;
+          const targetVal = targetNext ? 1 : 0;
+          const normalizedVel = e.velocityX / Math.max(1, TRAVEL_X);
+          progress.value = reducedMotion
+            ? targetVal
+            : withSpring(targetVal, { ...motion.springs.switch, velocity: normalizedVel });
+          if (targetNext !== value) {
+            scheduleOnRN(commitToggle, targetNext);
+          }
+        })
+        .onFinalize(() => {
+          'worklet';
+          if (!reducedMotion) {
+            pressed.value = withSpring(0, motion.springs.press);
+          } else {
+            pressed.value = 0;
+          }
+        }),
+    [
+      commitToggle,
+      crossedHalf,
+      disabled,
+      dragStart,
+      fireDetent,
+      motion.springs.press,
+      motion.springs.switch,
+      pressed,
+      progress,
+      reducedMotion,
+      value,
+    ]
+  );
+
+  const trackAnimStyle = useAnimatedStyle(() => {
+    const p = Math.max(0, Math.min(1, progress.value));
+    return {
+      backgroundColor: interpolateColor(p, [0, 1], [palette.toggleOffTrack, palette.accent]),
+      borderColor: interpolateColor(p, [0, 1], [palette.hairlineStrong, palette.accentBorder]),
+      opacity: disabled ? 0.45 : 1,
+    };
+  });
 
   const onThumbColor = mode === 'dark' ? palette.ctaInk : palette.toggleThumb;
 
   const thumbAnimStyle = useAnimatedStyle(() => {
-    const stretchX = reducedMotion ? 1 : 1 + pressed.value * 0.14;
+    const p = Math.max(-0.08, Math.min(1.08, progress.value));
+    const stretchX = reducedMotion ? 1 : 1 + pressed.value * 0.16;
     const scaleY = reducedMotion ? 1 : 1 - pressed.value * 0.04;
     return {
       backgroundColor: interpolateColor(
-        progress.value,
+        Math.max(0, Math.min(1, p)),
         [0, 1],
         [palette.toggleThumb, onThumbColor]
       ),
-      transform: [
-        { translateX: progress.value * TRAVEL_X },
-        { scaleX: stretchX },
-        { scaleY },
-      ],
+      transform: [{ translateX: p * TRAVEL_X }, { scaleX: stretchX }, { scaleY }],
     };
   });
 
   const handlePressIn = () => {
     if (disabled || reducedMotion) return;
-    pressed.value = withTiming(1, {
-      duration: motion.durationMs.press,
-      easing: Easing.out(Easing.cubic),
-    });
+    pressed.value = withSpring(1, motion.springs.press);
   };
 
   const handlePressOut = () => {
     if (reducedMotion) return;
-    pressed.value = withTiming(0, {
-      duration: motion.durationMs.fast,
-      easing: Easing.out(Easing.cubic),
-    });
+    pressed.value = withSpring(0, motion.springs.press);
   };
 
   const handleToggle = () => {
-    if (disabled) return;
-    haptics.lightTick();
-    onValueChange(!value);
+    commitToggle(!value);
   };
 
   return (
-    <Pressable
-      testID={testID}
-      accessibilityRole="switch"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ checked: value, disabled }}
-      disabled={disabled}
-      hitSlop={4}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
-      onPress={handleToggle}
-      style={[
-        styles.hitArea,
-        {
-          minWidth: targets.toggleHit,
-          minHeight: targets.toggleHit,
-        },
-      ]}
-    >
-      <Animated.View
+    <GestureDetector gesture={panGesture}>
+      <Press
+        testID={testID}
+        depth={0}
+        haptics={false}
+        accessibilityRole="switch"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ checked: value, disabled }}
+        disabled={disabled}
+        hitSlop={4}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        onPress={handleToggle}
         style={[
-          styles.track,
-          trackAnimStyle,
+          styles.hitArea,
           {
-            borderRadius: radii.pill,
+            minWidth: targets.toggleHit,
+            minHeight: targets.toggleHit,
           },
         ]}
       >
         <Animated.View
           style={[
-            styles.thumb,
-            thumbAnimStyle,
-            elevation.surface,
+            styles.track,
+            trackAnimStyle,
             {
               borderRadius: radii.pill,
             },
           ]}
-        />
-      </Animated.View>
-    </Pressable>
+        >
+          <Animated.View
+            style={[
+              styles.thumb,
+              thumbAnimStyle,
+              elevation.surface,
+              {
+                borderRadius: radii.pill,
+              },
+            ]}
+          />
+        </Animated.View>
+      </Press>
+    </GestureDetector>
   );
 }
 

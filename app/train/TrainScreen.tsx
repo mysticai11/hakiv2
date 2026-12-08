@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduler } from '../../src/domain';
@@ -24,6 +24,13 @@ import {
   TactileButton,
   useBottomOverlayHeight,
 } from '../../src/kit';
+import {
+  AnimatedProgressBar,
+  Press,
+  StaggerSection,
+  press,
+  useScrollDepth,
+} from '../../src/motion';
 import { subscribeTabScrollToTop } from '../../src/navigation/tabScrollEvents';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -61,6 +68,7 @@ export function TrainScreen({
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const bottomOverlayPadding = useBottomOverlayHeight({ hasTabBar: true });
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.5, baseSpotY: 0.36 });
 
   useEffect(() => {
     return subscribeTabScrollToTop('Train', () => {
@@ -170,7 +178,7 @@ export function TrainScreen({
       .map((ex) => ({
         id: ex.id,
         name: ex.name,
-        setsLabel: `${ex.sets} sets  /  ${ex.reps} reps`,
+        setsLabel: `${ex.sets} sets   ${ex.reps} reps`,
       }));
   }, [inspectRegion, customExercises]);
 
@@ -279,6 +287,8 @@ export function TrainScreen({
     <ScrollView
       ref={scrollRef}
       style={styles.root}
+      onScroll={scrollDepth.onScroll}
+      scrollEventThrottle={16}
       contentContainerStyle={{
         flexGrow: 1,
         paddingTop: Math.max(insets.top, spacing.sm),
@@ -287,7 +297,8 @@ export function TrainScreen({
       showsVerticalScrollIndicator={false}
     >
       {/* Top Instrument Header Bar: Brand + Body weight Pill + Quiet Settings Orb */}
-      <View style={[styles.headerBar, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
+      <StaggerSection index={0} direction="fade">
+        <View style={[styles.headerBar, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
         <View style={styles.brandGroup}>
           <BrandMark size={18} />
           <Text
@@ -306,8 +317,10 @@ export function TrainScreen({
         </View>
 
         <View style={[styles.headerControls, { gap: spacing.sm }]}>
-          <Pressable
+          <Press
             testID="train-weigh-in-btn"
+            depth={press.button}
+            haptics={false}
             accessibilityRole="button"
             accessibilityLabel={`Log body weight. Current: ${weighInLabel}`}
             onPress={() => {
@@ -340,10 +353,12 @@ export function TrainScreen({
             >
               {weighInLabel}
             </Text>
-          </Pressable>
+          </Press>
 
-          <Pressable
+          <Press
             testID="train-settings-btn"
+            depth={press.button}
+            haptics={false}
             accessibilityRole="button"
             accessibilityLabel="Open preferences and backup settings"
             onPress={() => {
@@ -362,12 +377,13 @@ export function TrainScreen({
             ]}
           >
             <SettingsIcon size={18} color={palette.inkPrimary} />
-          </Pressable>
+          </Press>
         </View>
       </View>
+      </StaggerSection>
 
       {/* Hero Title + Quiet 1-Line Factual Telemetry Strip */}
-      <View style={{ paddingHorizontal: spacing.xl, paddingTop: spacing.xs }}>
+      <StaggerSection index={1} style={{ paddingHorizontal: spacing.xl, paddingTop: spacing.xs }}>
         <Text
           numberOfLines={1}
           style={{
@@ -389,8 +405,10 @@ export function TrainScreen({
             },
           ]}
         >
-          <Pressable
+          <Press
             testID="train-telemetry-strip"
+            depth={press.card}
+            haptics={false}
             accessibilityRole="button"
             accessibilityLabel="Open training history and weekly recap"
             onPress={() => {
@@ -416,10 +434,12 @@ export function TrainScreen({
             >
               {`${streakWeeks}w streak   ${weeklyDone} of ${weeklyTarget} workouts\n${sevenDayLoad} past 7 days`}
             </Text>
-          </Pressable>
+          </Press>
           {firstMissedSession ? (
-            <Pressable
+            <Press
               testID="train-catchup-pill"
+              depth={press.button}
+              haptics={false}
               accessibilityRole="button"
               accessibilityLabel={`Resolve missed session ${firstMissedSession.dayTitle}`}
               onPress={() => {
@@ -446,13 +466,20 @@ export function TrainScreen({
               >
                 Catch up ›
               </Text>
-            </Pressable>
+            </Press>
           ) : null}
         </View>
-      </View>
+        <View style={{ paddingTop: spacing.xs }}>
+          <AnimatedProgressBar
+            progress={weeklyTarget > 0 ? Math.min(1, weeklyDone / weeklyTarget) : 0}
+            tone="sage"
+            height={4}
+          />
+        </View>
+      </StaggerSection>
 
       {/* Full Head-to-Toe Sculpted 3D Turntable Anatomy */}
-      <View style={styles.atlasStage}>
+      <StaggerSection index={2} style={styles.atlasStage}>
         <SculptedAnatomyStage
           hideSubHeader
           side={side}
@@ -465,10 +492,11 @@ export function TrainScreen({
             setInspectRegion(region);
           }}
         />
-      </View>
+      </StaggerSection>
 
       {/* Anti-Accidental-Touch Launch Dock (>= 12dp gap everywhere) */}
-      <View
+      <StaggerSection
+        index={3}
         style={{
           paddingHorizontal: spacing.xl,
           paddingBottom: spacing.sm,
@@ -500,7 +528,7 @@ export function TrainScreen({
             onPress={() => void handleEmptyLaunch()}
           />
         ) : null}
-      </View>
+      </StaggerSection>
 
       <MuscleDiveSheet
         visible={inspectRegion !== null}

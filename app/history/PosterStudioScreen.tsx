@@ -24,6 +24,7 @@ import {
   TactileButton,
   useBottomOverlayHeight,
 } from '../../src/kit';
+import { DirectionPanel, ExpandableSection, useScrollDepth } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -57,6 +58,7 @@ export function PosterStudioScreen({
   onBack,
 }: PosterStudioScreenProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, elevation, mode } = useTheme();
+  const scrollDepth = useScrollDepth({ baseSpotX: 0.5, baseSpotY: 0.28 });
   const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
   const barWeightKg = usePreferencesStore((s) => s.barWeightKg);
@@ -64,6 +66,7 @@ export function PosterStudioScreen({
   const profile = useActiveSessionStore((s) => s.profile);
 
   const [scope, setScope] = useState<PosterScope>(initialScope);
+  const [scopeDirection, setScopeDirection] = useState<1 | -1>(1);
   const [aspect, setAspect] = useState<PosterAspect>('4:5');
   const [posterTheme, setPosterTheme] = useState<ThemeMode>(mode);
   const [frameMode, setFrameMode] = useState<PosterFrameMode>('framed');
@@ -71,6 +74,12 @@ export function PosterStudioScreen({
   const [exportNote, setExportNote] = useState<string | null>(null);
   const [needsPhotoPermission, setNeedsPhotoPermission] = useState(false);
   const [busyExport, setBusyExport] = useState(false);
+
+  const handleScopeChange = (nextScope: PosterScope) => {
+    const order: readonly PosterScope[] = ['day', 'week', 'month'];
+    setScopeDirection(order.indexOf(nextScope) >= order.indexOf(scope) ? 1 : -1);
+    setScope(nextScope);
+  };
 
   const canvasCaptureRef = useRef<SkiaSnapshotRef | null>(null);
 
@@ -176,20 +185,21 @@ export function PosterStudioScreen({
   const handleSharePoster = async () => {
     if (busyExport) return;
     setBusyExport(true);
+    setNeedsPhotoPermission(false);
     haptics.keyTap();
     try {
       const uri = await capturePosterFileUri();
       if (!uri) {
         setExportNote(
           Platform.OS === 'web'
-            ? 'PNG image export runs on Android Dev Client Skia GPU.'
+            ? 'Direct library saving is not supported on web. Run on Android Dev Client to export PNGs.'
             : 'Canvas snapshot is only available on a native Skia GPU device.'
         );
         return;
       }
       const canShare = await Sharing.isAvailableAsync();
       if (!canShare) {
-        setExportNote('Sharing sheet unavailable on this device.');
+        setExportNote('Sharing sheet is unavailable on this device.');
         return;
       }
       await Sharing.shareAsync(uri, {
@@ -198,7 +208,7 @@ export function PosterStudioScreen({
       });
       setExportNote('Poster shared cleanly.');
     } catch {
-      setExportNote('Unable to export poster on this device.');
+      setExportNote('Could not share poster image on this device.');
     } finally {
       setBusyExport(false);
     }
@@ -210,26 +220,36 @@ export function PosterStudioScreen({
     setNeedsPhotoPermission(false);
     haptics.keyTap();
     try {
-      const uri = await capturePosterFileUri();
-      if (!uri) {
+      if (Platform.OS === 'web') {
+        setExportNote('Direct library saving is not supported here. Use Share Poster instead.');
+        return;
+      }
+      const existingPerm =
+        typeof MediaLibrary.getPermissionsAsync === 'function'
+          ? await MediaLibrary.getPermissionsAsync()
+          : null;
+      const perm = existingPerm?.granted
+        ? existingPerm
+        : await MediaLibrary.requestPermissionsAsync();
+      if (!perm.granted) {
+        setNeedsPhotoPermission(true);
         setExportNote(
-          Platform.OS === 'web'
-            ? 'PNG gallery export requires native Android Skia GPU; use Share Poster.'
-            : 'Canvas PNG capture is unavailable on this simulator; try Share Poster.'
+          'Photo library permission was denied. Allow photo access in Settings, or share directly.'
         );
         return;
       }
-      const perm = await MediaLibrary.requestPermissionsAsync();
-      if (!perm.granted) {
-        setNeedsPhotoPermission(true);
-        setExportNote('Allow photo library access in Settings to save posters directly.');
+      const uri = await capturePosterFileUri();
+      if (!uri) {
+        setExportNote(
+          'Could not write poster image to storage on this device. Use Share instead.'
+        );
         return;
       }
       await MediaLibrary.saveToLibraryAsync(uri);
       haptics.confirm();
       setExportNote('Saved PNG to photo library.');
     } catch {
-      setExportNote('Unable to write PNG to gallery. Try Share Poster instead.');
+      setExportNote('Could not write poster image to storage. Use Share instead.');
     } finally {
       setBusyExport(false);
     }
@@ -276,6 +296,8 @@ export function PosterStudioScreen({
   return (
     <EditorialSurface>
       <ScrollView
+        onScroll={scrollDepth.onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={{
           paddingHorizontal: spacing.xl,
           paddingBottom: bottomOverlayPadding,
@@ -288,12 +310,13 @@ export function PosterStudioScreen({
           backLabel="Back"
           backTestID="poster-back-btn"
           onBack={onBack}
+          scrollDividerStyle={scrollDepth.headerDividerStyle}
         />
 
         <SlidingTrackSelector
           testID="poster-scope-track"
           selectedValue={scope}
-          onChange={(val) => setScope(val as PosterScope)}
+          onChange={(val) => handleScopeChange(val as PosterScope)}
           options={[
             { value: 'day', label: 'Day', testID: 'poster-scope-day' },
             { value: 'week', label: 'Week', testID: 'poster-scope-week' },
@@ -302,20 +325,21 @@ export function PosterStudioScreen({
         />
 
         {/* Preview Card Stage */}
-        <View
-          testID="poster-preview-stage"
-          style={[
-            styles.previewOuter,
-            elevation.raised,
-            {
-              aspectRatio: cardAspectRatio,
-              backgroundColor: posterPalette.ground,
-              borderColor: posterPalette.hairlineStrong,
-              borderRadius: radii.sheet,
-              padding: frameMode === 'framed' ? spacing.md : 0,
-            },
-          ]}
-        >
+        <DirectionPanel activeKey={`${scope}-${aspect}`} direction={scopeDirection}>
+          <View
+            testID="poster-preview-stage"
+            style={[
+              styles.previewOuter,
+              elevation.raised,
+              {
+                aspectRatio: cardAspectRatio,
+                backgroundColor: posterPalette.ground,
+                borderColor: posterPalette.hairlineStrong,
+                borderRadius: radii.sheet,
+                padding: frameMode === 'framed' ? spacing.md : 0,
+              },
+            ]}
+          >
           <View
             style={[
               styles.previewCard,
@@ -489,47 +513,55 @@ export function PosterStudioScreen({
                     </View>
                   ) : null}
 
-                  {/* Lifts Ledger */}
-                  <View style={{ gap: 4, flex: 1, minHeight: 0, overflow: 'hidden' }}>
-                    {dayModel.rows.slice(0, aspect === '9:16' ? 6 : 4).map((row) => (
-                      <View key={row.id} style={styles.ledgerRow}>
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            color: posterPalette.inkPrimary,
-                            fontFamily: fonts.sansMedium,
-                            fontSize: typeScale.meta.fontSize,
-                            flex: 1,
-                          }}
-                        >
-                          {row.name}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.tabnum,
-                            {
-                              color: row.hasPR ? posterPalette.sage : posterPalette.inkSecondary,
-                              fontFamily: fonts.monoMedium,
+                  {/* Exercise Ledger (Clamped Fixed Slots preventing 12-exercise overflow `B10`) */}
+                  {(() => {
+                    const maxRows = aspect === '9:16' ? 6 : 4;
+                    const visibleRows = dayModel.rows.slice(0, maxRows);
+                    const hiddenCount = Math.max(0, dayModel.totalLiftsCount - visibleRows.length);
+                    return (
+                      <View style={{ gap: 4, flex: 1, minHeight: 0, overflow: 'hidden' }}>
+                        {visibleRows.map((row) => (
+                          <View key={row.id} style={styles.ledgerRow}>
+                            <Text
+                              numberOfLines={1}
+                              style={{
+                                color: posterPalette.inkPrimary,
+                                fontFamily: fonts.sansMedium,
+                                fontSize: typeScale.meta.fontSize,
+                                flex: 1,
+                              }}
+                            >
+                              {row.name}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.tabnum,
+                                {
+                                  color: row.hasPR ? posterPalette.sage : posterPalette.inkSecondary,
+                                  fontFamily: fonts.monoMedium,
+                                  fontSize: typeScale.monoMicro.fontSize,
+                                },
+                              ]}
+                            >
+                              {`${row.workingSetsCount} ${row.workingSetsCount === 1 ? 'set' : 'sets'}   ${row.topSetLabel}`}
+                            </Text>
+                          </View>
+                        ))}
+                        {hiddenCount > 0 ? (
+                          <Text
+                            testID="poster-overflow-label"
+                            style={{
+                              color: posterPalette.inkTertiary,
+                              fontFamily: fonts.monoRegular,
                               fontSize: typeScale.monoMicro.fontSize,
-                            },
-                          ]}
-                        >
-                          {`${row.workingSetsCount} sets   ${row.topSetLabel}`}
-                        </Text>
+                            }}
+                          >
+                            {`+${hiddenCount} more ${hiddenCount === 1 ? 'exercise' : 'exercises'}`}
+                          </Text>
+                        ) : null}
                       </View>
-                    ))}
-                    {dayModel.overflowLabel ? (
-                      <Text
-                        style={{
-                          color: posterPalette.inkTertiary,
-                          fontFamily: fonts.monoRegular,
-                          fontSize: typeScale.monoMicro.fontSize,
-                        }}
-                      >
-                        {dayModel.overflowLabel}
-                      </Text>
-                    ) : null}
-                  </View>
+                    );
+                  })()}
 
                   <View style={styles.posterFoot}>
                     <ArchivalPixelSeal
@@ -545,7 +577,7 @@ export function PosterStudioScreen({
                     >
                       {dayModel.prCount > 0
                         ? `${dayModel.prCount} PERSONAL RECORD${dayModel.prCount === 1 ? '' : 'S'}`
-                        : `${dayModel.totalLiftsCount} LIFTS LOGGED`}
+                        : `${dayModel.totalLiftsCount} ${dayModel.totalLiftsCount === 1 ? 'EXERCISE' : 'EXERCISES'} LOGGED`}
                     </Text>
                   </View>
                 </View>
@@ -737,34 +769,30 @@ export function PosterStudioScreen({
               </View>
             )}
           </View>
-        </View>
-
-        {/* Formatting Controls */}
-        <View style={{ gap: spacing.sm }}>
-          <View style={[styles.twoUp, { gap: spacing.sm }]}>
-            <View style={styles.flexCol}>
-              <SlidingTrackSelector
-                testID="poster-aspect-track"
-                selectedValue={aspect}
-                onChange={(val) => setAspect(val as PosterAspect)}
-                options={[
-                  { value: '4:5', label: '4:5 Card', testID: 'poster-aspect-4-5' },
-                  { value: '9:16', label: '9:16 Story', testID: 'poster-aspect-9-16' },
-                ]}
-              />
-            </View>
-            <View style={styles.flexCol}>
-              <SlidingTrackSelector
-                testID="poster-theme-track"
-                selectedValue={posterTheme}
-                onChange={(val) => setPosterTheme(val as ThemeMode)}
-                options={[
-                  { value: 'dark', label: 'Dark Carbon', testID: 'poster-theme-dark' },
-                  { value: 'light', label: 'Daylight Paper', testID: 'poster-theme-light' },
-                ]}
-              />
-            </View>
           </View>
+        </DirectionPanel>
+
+        {/* Stacked Full-Width Formatting Controls (`A6` zero truncation, `B1` light-first) */}
+        <View style={{ gap: spacing.sm }}>
+          <SlidingTrackSelector
+            testID="poster-theme-track"
+            selectedValue={posterTheme}
+            onChange={(val) => setPosterTheme(val as ThemeMode)}
+            options={[
+              { value: 'light', label: 'Daylight Paper', testID: 'poster-theme-light' },
+              { value: 'dark', label: 'Dark Carbon', testID: 'poster-theme-dark' },
+            ]}
+          />
+
+          <SlidingTrackSelector
+            testID="poster-aspect-track"
+            selectedValue={aspect}
+            onChange={(val) => setAspect(val as PosterAspect)}
+            options={[
+              { value: '4:5', label: '4:5 Feed', testID: 'poster-aspect-4-5' },
+              { value: '9:16', label: '9:16 Story', testID: 'poster-aspect-9-16' },
+            ]}
+          />
 
           <SlidingTrackSelector
             testID="poster-frame-track"
@@ -772,7 +800,7 @@ export function PosterStudioScreen({
             onChange={(val) => setFrameMode(val as PosterFrameMode)}
             options={[
               { value: 'framed', label: 'Framed', testID: 'poster-frame-framed' },
-              { value: 'full', label: 'Full Bleed', testID: 'poster-frame-full' },
+              { value: 'full', label: 'Full', testID: 'poster-frame-full' },
             ]}
           />
 
@@ -803,6 +831,7 @@ export function PosterStudioScreen({
               label="Save PNG"
               variant="secondary"
               style={styles.flexCol}
+              loading={busyExport}
               disabled={busyExport}
               onPress={() => void handleSaveToLibrary()}
             />
@@ -811,34 +840,59 @@ export function PosterStudioScreen({
               label={busyExport ? 'Rendering…' : 'Share Poster'}
               variant="primary"
               style={styles.flexCol}
+              loading={busyExport}
               disabled={busyExport}
               onPress={() => void handleSharePoster()}
             />
           </View>
 
-          {exportNote ? (
-            <View style={{ gap: spacing.xs }}>
-              <Text
-                testID="poster-export-note"
+          <ExpandableSection expanded={Boolean(exportNote)}>
+            {exportNote ? (
+              <View
                 style={{
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.sansRegular,
-                  fontSize: typeScale.meta.fontSize,
-                  textAlign: 'center',
+                  gap: spacing.xs,
+                  padding: spacing.sm,
+                  borderRadius: radii.md,
+                  backgroundColor: palette.well,
+                  borderWidth: 1,
+                  borderColor: palette.wellBorder,
                 }}
               >
-                {exportNote}
-              </Text>
-              {needsPhotoPermission ? (
-                <TactileButton
-                  testID="poster-open-settings-btn"
-                  label="Open App Permissions"
-                  variant="secondary"
-                  onPress={() => void Linking.openSettings()}
-                />
-              ) : null}
-            </View>
-          ) : null}
+                <Text
+                  testID="poster-export-note"
+                  style={{
+                    color: palette.inkSecondary,
+                    fontFamily: fonts.sansRegular,
+                    fontSize: typeScale.meta.fontSize,
+                    textAlign: 'center',
+                  }}
+                >
+                  {exportNote}
+                </Text>
+                <View style={[styles.twoUp, { gap: spacing.sm }]}>
+                  {needsPhotoPermission ? (
+                    <TactileButton
+                      testID="poster-open-settings-btn"
+                      label="Allow photo access"
+                      variant="secondary"
+                      style={styles.flexCol}
+                      onPress={() => void Linking.openSettings()}
+                    />
+                  ) : null}
+                  {exportNote !== 'Saved PNG to photo library.' &&
+                  exportNote !== 'Poster shared cleanly.' ? (
+                    <TactileButton
+                      testID="poster-share-fallback-btn"
+                      label="Share instead"
+                      variant="secondary"
+                      style={styles.flexCol}
+                      onPress={() => void handleSharePoster()}
+                    />
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
+          </ExpandableSection>
         </View>
       </ScrollView>
       {skiaLayer}

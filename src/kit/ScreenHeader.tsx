@@ -1,6 +1,8 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, { type AnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Press } from '../motion';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
 import { ChevronIcon } from './Icons';
@@ -17,6 +19,8 @@ export interface ScreenHeaderProps {
   readonly compact?: boolean;
   readonly padded?: boolean;
   readonly disableTopInset?: boolean;
+  /** Optional animated style from `useScrollDepth().headerDividerStyle` for scroll-linked depth. */
+  readonly scrollDividerStyle?: StyleProp<AnimatedStyle<ViewStyle>>;
   readonly style?: ViewStyle;
 }
 
@@ -24,7 +28,7 @@ export interface ScreenHeaderProps {
  * Unified Safe-Area Screen Header (`B1`, `L8`, `L9`, `N9`, `R6`, `R8`):
  * - Applies consistent `insets.top` across root tabs and pushed screens.
  * - Places `rightActions` on the title row so full-width subtitles never wrap into tiny columns.
- * - Enforces `>= 48 dp` back targets and `numberOfLines={2}` wrappable serif titles.
+ * - Supports scroll-linked hairline elevation reveal (`scrollDividerStyle`).
  */
 export function ScreenHeader({
   title,
@@ -38,6 +42,7 @@ export function ScreenHeader({
   compact = false,
   padded = false,
   disableTopInset = false,
+  scrollDividerStyle,
   style,
 }: ScreenHeaderProps): React.JSX.Element {
   const { palette, fonts, typeScale, spacing, targets } = useTheme();
@@ -60,11 +65,12 @@ export function ScreenHeader({
       {hasBackRow ? (
         <View style={styles.navBar}>
           {onBack ? (
-            <Pressable
+            <Press
               testID={backTestID}
               accessibilityRole="button"
               accessibilityLabel={backLabel ? `Return to ${backLabel}` : 'Go back'}
               hitSlop={6}
+              haptics={false}
               onPress={() => {
                 haptics.lightTick();
                 onBack();
@@ -82,7 +88,7 @@ export function ScreenHeader({
               >
                 {backLabel ?? 'Back'}
               </Text>
-            </Pressable>
+            </Press>
           ) : (
             <View />
           )}
@@ -136,6 +142,17 @@ export function ScreenHeader({
           {subtitle}
         </Text>
       ) : null}
+
+      {scrollDividerStyle ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.scrollDivider,
+            { backgroundColor: palette.hairline, marginTop: spacing.xxs },
+            scrollDividerStyle,
+          ]}
+        />
+      ) : null}
     </View>
   );
 }
@@ -169,5 +186,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 0,
+  },
+  scrollDivider: {
+    width: '100%',
+    height: 1,
   },
 });
