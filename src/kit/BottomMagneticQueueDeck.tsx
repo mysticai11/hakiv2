@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  FadeInDown,
   type SharedValue,
   useAnimatedStyle,
   useReducedMotion,
@@ -107,8 +106,9 @@ export function BottomMagneticQueueDeck({
   const pullUpGesture = React.useMemo(
     () =>
       Gesture.Pan()
-        .activeOffsetY([-8, 8])
-        .failOffsetX([-14, 14])
+        .enabled(Platform.OS !== 'web')
+        .activeOffsetY([-14, 14])
+        .failOffsetX([-12, 12])
         .onEnd((e) => {
           'worklet';
           if (e.translationY < -20 || e.velocityY < -240) {
@@ -164,24 +164,21 @@ export function BottomMagneticQueueDeck({
 
   const completedCount = exercises.filter(isExDone).length;
 
-  return (
-    <>
-      {/* Collapsed Magnetic Thumb-Zone Ticker (docked cleanly at the foot of lane3) */}
-      <GestureDetector gesture={pullUpGesture}>
-        <View
-          testID="logger-queue-ticker"
-          style={[
-            styles.tickerShell,
-            {
-              backgroundColor: palette.well,
-              borderColor: palette.wellBorder,
-              borderRadius: radii.md,
-              marginTop: spacing.xs,
-              paddingVertical: 4,
-              paddingStart: spacing.xs,
-            },
-          ]}
-        >
+  const tickerContent = (
+    <View
+      testID="logger-queue-ticker"
+      style={[
+        styles.tickerShell,
+        {
+          backgroundColor: palette.well,
+          borderColor: palette.wellBorder,
+          borderRadius: radii.md,
+          marginTop: spacing.xs,
+          paddingVertical: 4,
+          paddingStart: spacing.xs,
+        },
+      ]}
+    >
           <Press
             testID="logger-queue-expand-btn"
             accessibilityRole="button"
@@ -303,7 +300,12 @@ export function BottomMagneticQueueDeck({
             </Svg>
           </View>
         </View>
-      </GestureDetector>
+  );
+
+  return (
+    <>
+      {/* Collapsed Magnetic Thumb-Zone Ticker (docked cleanly at the foot of lane3) */}
+      {Platform.OS === 'web' ? tickerContent : <GestureDetector gesture={pullUpGesture}>{tickerContent}</GestureDetector>}
 
       {/* Unfolded Spring-Driven Bottom Magnetic Queue Deck */}
       {expanded ? (
@@ -345,79 +347,82 @@ export function BottomMagneticQueueDeck({
               drawerAnimStyle,
             ]}
           >
-            <GestureDetector gesture={dismissPanGesture}>
-              <View
-                style={[
-                  styles.drawerHeader,
-                  {
-                    borderBottomColor: palette.hairline,
-                    paddingHorizontal: spacing.xl,
-                    paddingTop: spacing.sm,
-                    paddingBottom: spacing.sm,
-                  },
-                ]}
-              >
-                <View style={[styles.sheetGrabber, { backgroundColor: palette.hairlineStrong }]} />
-                <View style={styles.drawerTitleRow}>
-                  <View>
-                    <Text
-                      style={{
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.displayMedium,
-                        fontSize: typeScale.liftTitle.fontSize,
-                      }}
-                    >
-                      Session Queue
-                    </Text>
-                    <Text
-                      style={[
-                        styles.tabnum,
-                        {
-                          color: palette.inkSecondary,
-                          fontFamily: fonts.monoRegular,
-                          fontSize: typeScale.monoMicro.fontSize,
-                        },
-                      ]}
-                    >
-                      {`${completedCount} of ${exercises.length} exercises done`}
-                    </Text>
-                  </View>
-                  <Press
-                    testID="logger-queue-close-btn"
-                    accessibilityRole="button"
-                    accessibilityLabel="Close session queue"
-                    onPress={closeDeck}
+            <View
+              style={[
+                styles.drawerHeader,
+                {
+                  borderBottomColor: palette.hairline,
+                  paddingHorizontal: spacing.xl,
+                  paddingTop: spacing.xs,
+                  paddingBottom: spacing.sm,
+                },
+              ]}
+            >
+              <GestureDetector gesture={dismissPanGesture}>
+                <View style={styles.grabberHitZone}>
+                  <View style={[styles.sheetGrabber, { backgroundColor: palette.hairlineStrong }]} />
+                </View>
+              </GestureDetector>
+              <View style={styles.drawerTitleRow}>
+                <View>
+                  <Text
+                    style={{
+                      color: palette.inkPrimary,
+                      fontFamily: fonts.displayMedium,
+                      fontSize: typeScale.sheetTitle.fontSize,
+                      lineHeight: typeScale.sheetTitle.lineHeight,
+                    }}
+                  >
+                    Session Queue
+                  </Text>
+                  <Text
                     style={[
-                      styles.closePill,
+                      styles.tabnum,
                       {
-                        minHeight: targets.min,
-                        paddingHorizontal: spacing.md,
-                        backgroundColor: palette.well,
-                        borderColor: palette.wellBorder,
-                        borderRadius: radii.pill,
+                        color: palette.inkSecondary,
+                        fontFamily: fonts.monoRegular,
+                        fontSize: typeScale.monoMicro.fontSize,
                       },
                     ]}
                   >
-                    <Text
-                      style={{
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.sansSemiBold,
-                        fontSize: typeScale.meta.fontSize,
-                      }}
-                    >
-                      Done
-                    </Text>
-                  </Press>
+                    {`${completedCount} of ${exercises.length} exercises done`}
+                  </Text>
                 </View>
-                <View style={{ width: '100%' }}>
-                  <AnimatedProgressBar
-                    progress={exercises.length > 0 ? completedCount / exercises.length : 0}
-                    tone="sage"
-                    height={5}
-                  />
-                </View>
+                <Press
+                  testID="logger-queue-close-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Close session queue"
+                  onPress={closeDeck}
+                  style={[
+                    styles.closePill,
+                    {
+                      minHeight: targets.min,
+                      paddingHorizontal: spacing.md,
+                      backgroundColor: palette.well,
+                      borderColor: palette.wellBorder,
+                      borderRadius: radii.pill,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: palette.inkPrimary,
+                      fontFamily: fonts.sansSemiBold,
+                      fontSize: typeScale.meta.fontSize,
+                    }}
+                  >
+                    Done
+                  </Text>
+                </Press>
               </View>
-            </GestureDetector>
+              <View style={{ width: '100%' }}>
+                <AnimatedProgressBar
+                  progress={exercises.length > 0 ? completedCount / exercises.length : 0}
+                  tone="sage"
+                  height={5}
+                />
+              </View>
+            </View>
 
             <ScrollView
               showsVerticalScrollIndicator={false}
@@ -432,18 +437,7 @@ export function BottomMagneticQueueDeck({
                 const done = isExDone(ex);
                 const doneSets = ex.sets.filter((s) => s.isCompleted).length;
                 return (
-                  <Animated.View
-                    key={ex.id}
-                    entering={
-                      reducedMotion
-                        ? undefined
-                        : FadeInDown.delay(Math.min(idx, 5) * 32)
-                            .springify()
-                            .damping(spring.screen.damping)
-                            .stiffness(spring.screen.stiffness)
-                            .mass(spring.screen.mass)
-                    }
-                  >
+                  <View key={ex.id}>
                     <View
                       style={[
                         styles.deckRow,
@@ -552,7 +546,7 @@ export function BottomMagneticQueueDeck({
                         </Press>
                       ) : null}
                     </View>
-                  </Animated.View>
+                  </View>
                 );
               })}
             </ScrollView>
@@ -607,7 +601,8 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     justifyContent: 'flex-end',
-    zIndex: 80,
+    zIndex: 9999,
+    elevation: 9999,
   },
   drawer: {
     borderTopWidth: 1,
@@ -619,6 +614,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     alignItems: 'center',
     gap: 8,
+  },
+  grabberHitZone: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
   },
   sheetGrabber: {
     width: 36,

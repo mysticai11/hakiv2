@@ -7,7 +7,6 @@ import {
   View,
 } from 'react-native';
 import Animated, {
-  FadeInDown,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -18,7 +17,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { programStudio } from '../../src/domain';
 import { formatLoadNumber } from '../../src/domain/formatters';
 import { BrandMark, EarnedVfxBurst, EditorialSheet, EditorialSurface, SlidingTrackSelector, TactileButton } from '../../src/kit';
-import { AnimatedProgressBar, DirectionPanel, Press, haptic, press, spring } from '../../src/motion';
+import { AnimatedProgressBar, DirectionPanel, MotionStage, Press, haptic, press, spring } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -294,7 +293,8 @@ export function OnboardingScreen({
                   <Press
                     testID="onboarding-theme-light"
                     depth={press.card}
-                    tilt={press.tiltCard}
+                    scaleOnTap="card"
+                    tilt={0}
                     haptics={false}
                     accessibilityRole="radio"
                     accessibilityLabel="Daylight Paper light mode"
@@ -348,7 +348,8 @@ export function OnboardingScreen({
                   <Press
                     testID="onboarding-theme-dark"
                     depth={press.card}
-                    tilt={press.tiltCard}
+                    scaleOnTap="card"
+                    tilt={0}
                     haptics={false}
                     accessibilityRole="radio"
                     accessibilityLabel="Dark Carbon mode"
@@ -549,7 +550,8 @@ export function OnboardingScreen({
                     key={plan.id}
                     testID={`onboarding-plan-${plan.id}`}
                     depth={press.card}
-                    tilt={press.tiltCard}
+                    scaleOnTap="card"
+                    tilt={0}
                     haptics={false}
                     accessibilityRole="radio"
                     accessibilityLabel={plan.title}
@@ -615,7 +617,8 @@ export function OnboardingScreen({
               <Press
                 testID="onboarding-import-btn"
                 depth={press.card}
-                tilt={press.tiltCard}
+                scaleOnTap="card"
+                tilt={0}
                 accessibilityRole="button"
                 accessibilityLabel="Bring workouts from Notes or CSV"
                 onPress={() => {
@@ -691,16 +694,8 @@ export function OnboardingScreen({
         ) : null}
 
         {step === 3 ? (
-          <Animated.View
-            key="onb-step-3"
-            entering={
-              reducedMotion
-                ? undefined
-                : FadeInDown.springify()
-                    .damping(spring.screen.damping)
-                    .stiffness(spring.screen.stiffness)
-                    .mass(spring.screen.mass)
-            }
+          <MotionStage
+            personality="depth"
             style={[styles.revealCenter, { paddingHorizontal: spacing.xl }]}
           >
             <View style={styles.revealEmblemWrap}>
@@ -820,7 +815,7 @@ export function OnboardingScreen({
                 </View>
               </View>
             )}
-          </Animated.View>
+          </MotionStage>
         ) : null}
       </View>
 

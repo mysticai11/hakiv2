@@ -6,8 +6,6 @@ import {
   View,
 } from 'react-native';
 import Animated, {
-  Easing,
-  FadeIn,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -355,15 +353,7 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
         {/* Active Gallery Workspace with Calm Critically-Damped Reveal */}
         <View style={styles.workspace}>
           {activeTab === 'train' ? (
-            <Animated.View
-              key="tab-train"
-              entering={
-                reducedMotion
-                  ? undefined
-                  : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
-              }
-              style={styles.trainRoot}
-            >
+            <View key="tab-train" style={styles.trainRoot}>
               <View
                 style={[
                   styles.trainTitleRow,
@@ -448,19 +438,11 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                   onPress={() => setActiveTab('log')}
                 />
               </View>
-            </Animated.View>
+            </View>
           ) : null}
 
           {activeTab === 'log' ? (
-            <Animated.View
-              key="tab-log"
-              entering={
-                reducedMotion
-                  ? undefined
-                  : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
-              }
-              style={styles.trainRoot}
-            >
+            <View key="tab-log" style={styles.trainRoot}>
               <EffortlessLoggerStage
                 sessionTitle="Full Body A"
                 unit={unit}
@@ -497,19 +479,11 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                 }}
                 onSkipRest={() => restTimer.cancel()}
               />
-            </Animated.View>
+            </View>
           ) : null}
 
           {activeTab === 'lab' ? (
-            <Animated.View
-              key="tab-lab"
-              entering={
-                reducedMotion
-                  ? undefined
-                  : FadeIn.duration(motion.durationMs.normal).easing(Easing.out(Easing.cubic))
-              }
-              style={styles.trainRoot}
-            >
+            <View key="tab-lab" style={styles.trainRoot}>
               <ScrollView
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{
@@ -714,7 +688,7 @@ export function PrototypeGallery({ unit = 'kg' }: PrototypeGalleryProps): React.
                   />
                 </View>
               </ScrollView>
-            </Animated.View>
+            </View>
           ) : null}
         </View>
 

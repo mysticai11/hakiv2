@@ -301,6 +301,7 @@ jest.mock('react-native-gesture-handler', () => {
       'failOffsetY',
       'minDuration',
       'maxDuration',
+      'maxDistance',
       'runOnJS',
       'onStart',
       'onUpdate',

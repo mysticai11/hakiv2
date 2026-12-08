@@ -93,7 +93,8 @@ function SkiaIrisCanvas({
         start: 0,
         width,
         height,
-        zIndex: 99,
+        zIndex: 9999,
+        elevation: 9999,
       }}
     >
       <Fill>
@@ -219,7 +220,7 @@ export function ThemeWipeOverlay(): React.JSX.Element | null {
           width: diameter,
           height: diameter,
           borderRadius: diameter * 0.5,
-          backgroundColor: targetPalette.surfaceSubtle,
+          backgroundColor: targetPalette.ground,
           borderColor: targetPalette.accent,
         },
       ]}
@@ -232,7 +233,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     start: 0,
-    borderWidth: 2,
-    zIndex: 99,
+    borderWidth: 3,
+    zIndex: 9999,
+    elevation: 9999,
   },
 });

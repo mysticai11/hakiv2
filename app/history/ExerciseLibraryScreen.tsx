@@ -236,7 +236,8 @@ export function ExerciseLibraryScreen({
             <Press
               testID={`library-item-${item.id}`}
               depth={press.card}
-              tilt={press.tiltCard}
+              scaleOnTap="card"
+              tilt={0}
               haptics={false}
               accessibilityRole="button"
               accessibilityLabel={`Open progress dossier for ${item.name}`}

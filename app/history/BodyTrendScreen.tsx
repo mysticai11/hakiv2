@@ -24,7 +24,6 @@ import {
   LIST_LAYOUT_SPRING,
   MotionInput,
   Press,
-  StaggerSection,
   press,
   useScrollDepth,
 } from '../../src/motion';
@@ -231,21 +230,18 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
           }
         />
 
-        <StaggerSection index={0}>
-          <WeightConeChart
-            headline="Smoothed weight trend"
-            samples={chartSamples}
-            goalValue={goalKg ? kgToUnit(goalKg, unit) : null}
-            goalLabel={goalKg ? `Goal: ${formatBodyweight(goalKg, unit)}` : undefined}
-            unitLabel={unit}
-            accessibilitySummary={trendResult.message}
-          />
-        </StaggerSection>
+        <WeightConeChart
+          headline="Smoothed weight trend"
+          samples={chartSamples}
+          goalValue={goalKg ? kgToUnit(goalKg, unit) : null}
+          goalLabel={goalKg ? `Goal: ${formatBodyweight(goalKg, unit)}` : undefined}
+          unitLabel={unit}
+          accessibilitySummary={trendResult.message}
+        />
 
         {/* Arrival Window & Goal Weight */}
-        <StaggerSection
-          index={1}
-          layoutSpring
+        <Animated.View
+          layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
           testID="body-goal-card"
           style={[
             styles.card,
@@ -283,12 +279,11 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
             />
             <TactileButton testID="body-save-goal-btn" label="Set Goal" variant="secondary" onPress={() => void handleSaveGoal()} />
           </View>
-        </StaggerSection>
+        </Animated.View>
 
         {/* Tape Measurements Section */}
-        <StaggerSection
-          index={2}
-          layoutSpring
+        <Animated.View
+          layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
           testID="tape-measurements-card"
           style={[
             styles.card,
@@ -470,12 +465,11 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
               </Press>
             </Animated.View>
           ))}
-        </StaggerSection>
+        </Animated.View>
 
         {/* Recent Weigh-Ins */}
-        <StaggerSection
-          index={3}
-          layoutSpring
+        <Animated.View
+          layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
           style={[
             styles.card,
             elevation.surface,
@@ -528,7 +522,7 @@ export function BodyTrendScreen({ onBack }: BodyTrendScreenProps): React.JSX.Ele
               </Animated.View>
             ))
           )}
-        </StaggerSection>
+        </Animated.View>
       </ScrollView>
 
       <WeighInSheet visible={weighInOpen} onDismiss={() => setWeighInOpen(false)} />

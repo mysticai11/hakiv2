@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Platform, StyleSheet } from 'react-native';
+import { AppState, BackHandler, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -15,7 +15,7 @@ import { AppNavigator, getAndroidBackArbiterHandlers } from './navigation/AppNav
 import { resolveAndroidBackPress } from './navigation/backArbiter';
 import { useActiveSessionStore } from './state/activeSessionStore';
 import { usePreferencesStore } from './state/preferencesStore';
-import { ThemeProvider } from './theme';
+import { ThemeProvider, useTheme } from './theme';
 
 interface RenderBoundaryProps {
   readonly onCaptureError: (message: string) => void;
@@ -117,28 +117,32 @@ export default function App(): React.JSX.Element {
         <SafeAreaProvider>
           <ThemeProvider mode={theme} onModeChange={(next) => void setThemeMode(next)}>
             <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-            <ToastProvider>
-              {storeStatus === 'error' || storeStatus === 'loading' || renderError ? (
-                <BlankSlateRoot
-                  mode={theme}
-                  vaultStatus={renderError ? 'error' : storeStatus}
-                  errorMessage={renderError ?? errorMessage}
-                  onRetry={() => {
-                    setRenderError(null);
-                    setBoundaryKey((k) => k + 1);
-                    void initAndHydrate();
-                  }}
-                />
-              ) : (
-                <HakiRenderErrorBoundary
-                  key={boundaryKey}
-                  onCaptureError={(msg) => setRenderError(msg)}
-                >
-                  <AppNavigator />
-                </HakiRenderErrorBoundary>
-              )}
-              <ThemeWipeOverlay />
-            </ToastProvider>
+            <WebStageFrame>
+              <ToastProvider>
+                <View style={styles.navLayer}>
+                  {storeStatus === 'error' || storeStatus === 'loading' || renderError ? (
+                    <BlankSlateRoot
+                      mode={theme}
+                      vaultStatus={renderError ? 'error' : storeStatus}
+                      errorMessage={renderError ?? errorMessage}
+                      onRetry={() => {
+                        setRenderError(null);
+                        setBoundaryKey((k) => k + 1);
+                        void initAndHydrate();
+                      }}
+                    />
+                  ) : (
+                    <HakiRenderErrorBoundary
+                      key={boundaryKey}
+                      onCaptureError={(msg) => setRenderError(msg)}
+                    >
+                      <AppNavigator />
+                    </HakiRenderErrorBoundary>
+                  )}
+                </View>
+                <ThemeWipeOverlay />
+              </ToastProvider>
+            </WebStageFrame>
           </ThemeProvider>
         </SafeAreaProvider>
       </KeyboardProvider>
@@ -146,8 +150,51 @@ export default function App(): React.JSX.Element {
   );
 }
 
+function WebStageFrame({ children }: { readonly children: React.ReactNode }): React.JSX.Element {
+  const { palette, elevation } = useTheme();
+  const { width } = useWindowDimensions();
+
+  if (Platform.OS !== 'web' || width <= 520) {
+    return <View style={styles.root}>{children}</View>;
+  }
+
+  return (
+    <View style={[styles.webBackdrop, { backgroundColor: palette.well }]}>
+      <View
+        style={[
+          styles.webColumn,
+          elevation.floating,
+          {
+            backgroundColor: palette.ground,
+            borderColor: palette.hairline,
+          },
+        ]}
+      >
+        {children}
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  navLayer: {
+    flex: 1,
+    zIndex: 10,
+    elevation: 0,
+  },
+  webBackdrop: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  webColumn: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 460,
+    borderStartWidth: 1,
+    borderEndWidth: 1,
+    overflow: 'hidden',
   },
 });

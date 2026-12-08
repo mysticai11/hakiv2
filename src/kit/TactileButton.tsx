@@ -136,6 +136,8 @@ export function TactileButton({
         ? palette.danger
         : palette.hairlineStrong;
 
+  const isMultiCharStepper = variant === 'stepper' && label.trim().length > 1;
+
   return (
     <Press
       testID={testID}
@@ -161,18 +163,21 @@ export function TactileButton({
           borderRadius: variant === 'stepper' ? radii.sm : radii.pill,
           minHeight: variant === 'primary' ? targets.primary : targets.stepper,
           minWidth: variant === 'stepper' ? targets.stepper : undefined,
-          paddingHorizontal: variant === 'stepper' ? 0 : spacing.lg,
+          paddingHorizontal:
+            variant === 'stepper' ? (isMultiCharStepper ? spacing.sm : 0) : spacing.lg,
+          paddingVertical: variant === 'stepper' ? 0 : spacing.xs,
         },
         style,
       ]}
     >
       {variant === 'stepper' ? (
         <Text
+          numberOfLines={1}
           style={[
-            styles.stepperText,
+            isMultiCharStepper ? styles.stepperCompactText : styles.stepperText,
             {
               color: textColor,
-              fontFamily: fonts.sansMedium,
+              fontFamily: isMultiCharStepper ? fonts.monoMedium : fonts.sansMedium,
             },
           ]}
         >
@@ -260,8 +265,13 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   stepperText: {
-    fontSize: 20,
-    lineHeight: 22,
+    fontSize: 18,
+    lineHeight: 20,
+  },
+  stepperCompactText: {
+    fontSize: 12.5,
+    lineHeight: 16,
+    fontVariant: ['tabular-nums'],
   },
   meta: {
     flexShrink: 0,

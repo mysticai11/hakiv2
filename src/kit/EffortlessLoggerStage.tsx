@@ -7,15 +7,11 @@ import {
   View,
 } from 'react-native';
 import Animated, {
-  FadeInDown,
-  FadeInLeft,
-  FadeInRight,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSequence,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
@@ -42,9 +38,7 @@ import {
 } from '../motion';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
-import { useAmbientSurface } from './AmbientSurfaceContext';
 import { BottomMagneticQueueDeck } from './BottomMagneticQueueDeck';
-import { EarnedVfxBurst } from './EarnedVfxBurst';
 import { MoreDotsIcon } from './Icons';
 import { SlidingTrackSelector } from './SlidingTrackSelector';
 import { TactileButton } from './TactileButton';
@@ -263,9 +257,8 @@ export function EffortlessLoggerStage({
   exerciseNote,
   supersetBadge,
 }: EffortlessLoggerStageProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
-  const ambient = useAmbientSurface();
   const insets = useSafeAreaInsets();
   const { showToast, setToastAnchor, dismissIfExerciseChanged } = useToast();
 
@@ -282,9 +275,10 @@ export function EffortlessLoggerStage({
   const onUndoLastLogRef = useRef(onUndoLastLog);
   onUndoLastLogRef.current = onUndoLastLog;
 
-  const [earnedBurstCount, setEarnedBurstCount] = useState(0);
-  const recoilY = useSharedValue(0);
   const queueDeckProgress = useSharedValue(0);
+  const exEnterProgress = useSharedValue(1);
+  const exEnterDir = useSharedValue(1);
+  const nextCardProgress = useSharedValue(0);
 
   const setWeightDraft = (next: string | null) => {
     editingWeightRef.current = next;
@@ -325,10 +319,37 @@ export function EffortlessLoggerStage({
     };
   }, [setToastAnchor]);
 
-  // Immediately clear any exercise-bound Undo toast if user switches exercises (`A2`)
+  // Immediately clear any exercise-bound Undo toast & trigger spring exercise arrival (`A2`)
+  const prevExerciseIdRef = useRef<string | null>(activeExerciseId);
   useEffect(() => {
     dismissIfExerciseChanged(activeExerciseId);
-  }, [activeExerciseId, dismissIfExerciseChanged]);
+    if (prevExerciseIdRef.current !== activeExerciseId) {
+      prevExerciseIdRef.current = activeExerciseId;
+      if (reducedMotion) {
+        exEnterProgress.value = 1;
+      } else {
+        exEnterDir.value = exSlideDirRef.current;
+        exEnterProgress.value = 0;
+        exEnterProgress.value = withSpring(1, spring.screen);
+      }
+    }
+  }, [activeExerciseId, dismissIfExerciseChanged, exEnterDir, exEnterProgress, reducedMotion]);
+
+  const showNextExerciseCard = Boolean(
+    viewState?.allWorkingSetsComplete && viewState?.nextExerciseTarget
+  );
+  useEffect(() => {
+    if (showNextExerciseCard) {
+      if (reducedMotion) {
+        nextCardProgress.value = 1;
+      } else {
+        nextCardProgress.value = 0;
+        nextCardProgress.value = withSpring(1, spring.cardExpand);
+      }
+    } else {
+      nextCardProgress.value = 0;
+    }
+  }, [showNextExerciseCard, nextCardProgress, reducedMotion]);
 
   useEffect(() => {
     setWeightDraft(null);
@@ -416,9 +437,22 @@ export function EffortlessLoggerStage({
   const stageTransformStyle = useAnimatedStyle(() => {
     const recessScale = reducedMotion ? 1 : 1 - queueDeckProgress.value * 0.03;
     const recessOpacity = reducedMotion ? 1 : 1 - queueDeckProgress.value * 0.14;
+    const slideX = reducedMotion ? 0 : (1 - exEnterProgress.value) * 38 * exEnterDir.value;
+    const enterOpacity = reducedMotion ? 1 : 0.25 + exEnterProgress.value * 0.75;
     return {
-      opacity: recessOpacity,
-      transform: [{ translateY: recoilY.value }, { scale: recessScale }],
+      opacity: recessOpacity * enterOpacity,
+      transform: [{ translateX: slideX }, { scale: recessScale }],
+    };
+  }, [reducedMotion]);
+
+  const nextCardStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    return {
+      opacity: Math.min(1, nextCardProgress.value * 1.3),
+      transform: [
+        { translateY: (1 - nextCardProgress.value) * 20 },
+        { scale: 0.96 + nextCardProgress.value * 0.04 },
+      ],
     };
   }, [reducedMotion]);
 
@@ -582,13 +616,6 @@ export function EffortlessLoggerStage({
         </View>
 
         <View style={styles.lane1RightCluster}>
-          <EarnedVfxBurst
-            testID="logger-earned-vfx"
-            tier={1}
-            triggerCount={earnedBurstCount}
-            size={44}
-            style={{ marginEnd: spacing.xxs }}
-          />
           <View
             testID="rest-timer-lane"
             style={[
@@ -701,23 +728,7 @@ export function EffortlessLoggerStage({
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
-        <Animated.View
-          key={activeExercise.id}
-          entering={
-            reducedMotion
-              ? undefined
-              : exSlideDirRef.current >= 0
-                ? FadeInRight.springify()
-                    .damping(spring.screen.damping)
-                    .stiffness(spring.screen.stiffness)
-                    .mass(spring.screen.mass)
-                : FadeInLeft.springify()
-                    .damping(spring.screen.damping)
-                    .stiffness(spring.screen.stiffness)
-                    .mass(spring.screen.mass)
-          }
-          style={stageTransformStyle}
-        >
+        <Animated.View style={stageTransformStyle}>
           <View style={styles.titleRow}>
             <Text
               numberOfLines={2}
@@ -950,7 +961,7 @@ export function EffortlessLoggerStage({
                 borderColor: weightFocused ? palette.accentBorder : palette.hairline,
                 borderTopColor: weightFocused ? palette.accent : palette.bevelTop,
                 borderRadius: radii.lg,
-                padding: spacing.xs,
+                padding: spacing.sm,
                 gap: spacing.sm,
               },
             ]}
@@ -1040,6 +1051,7 @@ export function EffortlessLoggerStage({
                     if (draft !== null) commitWeightText(draft);
                     repsInputRef.current?.focus();
                   }}
+                  caretHidden={!weightFocused}
                   style={[
                     styles.heroInput,
                     {
@@ -1047,7 +1059,7 @@ export function EffortlessLoggerStage({
                       fontFamily: fonts.displayMedium,
                       fontSize: typeScale.statHero.fontSize,
                       lineHeight: typeScale.statHero.lineHeight,
-                      opacity: weightFocused ? 1 : 0.02,
+                      opacity: weightFocused ? 1 : 0,
                     },
                   ]}
                 />
@@ -1090,7 +1102,7 @@ export function EffortlessLoggerStage({
                 borderColor: repsFocused ? palette.accentBorder : palette.hairline,
                 borderTopColor: repsFocused ? palette.accent : palette.bevelTop,
                 borderRadius: radii.lg,
-                padding: spacing.xs,
+                padding: spacing.sm,
                 gap: spacing.sm,
                 marginTop: spacing.xs,
               },
@@ -1179,6 +1191,7 @@ export function EffortlessLoggerStage({
                     const draft = editingRepsRef.current;
                     if (draft !== null) commitRepsText(draft);
                   }}
+                  caretHidden={!repsFocused}
                   style={[
                     styles.heroInput,
                     {
@@ -1186,7 +1199,7 @@ export function EffortlessLoggerStage({
                       fontFamily: fonts.displayMedium,
                       fontSize: typeScale.statHero.fontSize,
                       lineHeight: typeScale.statHero.lineHeight,
-                      opacity: repsFocused ? 1 : 0.02,
+                      opacity: repsFocused ? 1 : 0,
                     },
                   ]}
                 />
@@ -1266,18 +1279,13 @@ export function EffortlessLoggerStage({
       {/* Inline "Next exercise ->" Card (`A2`, Q3 Lock — appears when final set completes) */}
       {viewState.allWorkingSetsComplete && viewState.nextExerciseTarget ? (
         <Animated.View
-          entering={
-            reducedMotion
-              ? undefined
-              : FadeInDown.springify()
-                  .damping(spring.cardExpand.damping)
-                  .stiffness(spring.cardExpand.stiffness)
-                  .mass(spring.cardExpand.mass)
-          }
-          style={{
-            paddingHorizontal: spacing.xl,
-            paddingBottom: spacing.xs,
-          }}
+          style={[
+            {
+              paddingHorizontal: spacing.xl,
+              paddingBottom: spacing.xs,
+            },
+            nextCardStyle,
+          ]}
         >
           <Press
             testID="logger-next-exercise-btn"
@@ -1411,20 +1419,6 @@ export function EffortlessLoggerStage({
               const loggedSetId = activeSet.id;
               const loggedExerciseId = activeExercise.id;
               const loggedExerciseName = activeExercise.name;
-              const isFreshCompletion = !activeSet.isCompleted;
-              const remainingOtherSets = activeExercise.sets.filter(
-                (s, idx) => !s.isCompleted && idx !== safeSetIdx
-              ).length;
-              if (isFreshCompletion && remainingOtherSets === 0) {
-                setEarnedBurstCount((prev) => prev + 1);
-                ambient.triggerRipple();
-                if (!reducedMotion) {
-                  recoilY.value = withSequence(
-                    withTiming(3, { duration: motion.durationMs.hitStop }),
-                    withSpring(0, spring.press)
-                  );
-                }
-              }
               haptics.logSet();
               onLogActiveSet(
                 'weightKg' in overrides || 'reps' in overrides ? overrides : undefined
@@ -1542,8 +1536,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   valueStack: {
-    minHeight: 36,
-    minWidth: 96,
+    minHeight: 44,
+    minWidth: 108,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent, type ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  FadeInDown,
+import {
   useDerivedValue,
   useReducedMotion,
   useSharedValue,
@@ -303,7 +302,7 @@ export function LineCurveChart({
     const innerW = Math.max(40, chartWidth - padX * 2);
     return Gesture.Pan()
       .enabled(count >= 2)
-      .activeOffsetX([-6, 6])
+      .activeOffsetX([-8, 8])
       .failOffsetY([-12, 12])
       .onUpdate((e) => {
         if (e.x < 16 || e.x > chartWidth - 16) {
@@ -328,15 +327,7 @@ export function LineCurveChart({
     scrubIndex !== null && geometry ? geometry.coords[scrubIndex] ?? null : null;
 
   return (
-    <Animated.View
-      entering={
-        reducedMotion
-          ? undefined
-          : FadeInDown.springify()
-              .damping(spring.screen.damping)
-              .stiffness(spring.screen.stiffness)
-              .mass(spring.screen.mass)
-      }
+    <View
       accessible
       accessibilityLabel={accessibilitySummary}
       style={[
@@ -519,7 +510,7 @@ export function LineCurveChart({
           ) : null}
         </View>
       </GestureDetector>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -806,7 +797,7 @@ export function WeightConeChart({
     const innerW = Math.max(40, chartWidth - padX * 2);
     return Gesture.Pan()
       .enabled(count >= 3)
-      .activeOffsetX([-6, 6])
+      .activeOffsetX([-8, 8])
       .failOffsetY([-12, 12])
       .onUpdate((e) => {
         if (e.x < 16 || e.x > chartWidth - 16) return;
@@ -868,15 +859,7 @@ export function WeightConeChart({
   const skiaDeps = getSkiaChartDeps();
 
   return (
-    <Animated.View
-      entering={
-        reducedMotion
-          ? undefined
-          : FadeInDown.springify()
-              .damping(spring.screen.damping)
-              .stiffness(spring.screen.stiffness)
-              .mass(spring.screen.mass)
-      }
+    <View
       onLayout={(e) => {
         if (e.nativeEvent.layout.width > 120) setChartWidth(e.nativeEvent.layout.width);
       }}
@@ -1028,7 +1011,7 @@ export function WeightConeChart({
           ) : null}
         </View>
       </GestureDetector>
-    </Animated.View>
+    </View>
   );
 }
 

@@ -1,5 +1,8 @@
 import React from 'react';
 import {
+  Platform,
+  Pressable,
+  type GestureResponderEvent,
   type LayoutChangeEvent,
   type StyleProp,
   StyleSheet,
@@ -21,10 +24,15 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { haptic } from './haptics';
 import { spring } from './tokens';
 
+export interface RailOrigin {
+  readonly x: number;
+  readonly y: number;
+}
+
 export interface RailProps {
   readonly items: readonly string[];
   readonly index: number;
-  readonly onChange: (index: number) => void;
+  readonly onChange: (index: number, origin?: RailOrigin) => void;
   readonly height?: number;
   readonly pad?: number;
   readonly trackColor: string;
@@ -47,6 +55,7 @@ export interface RailProps {
 function RailLabel(props: {
   readonly label: string;
   readonly i: number;
+  readonly itemCount: number;
   readonly selected: boolean;
   readonly pos: SharedValue<number>;
   readonly textColor: string;
@@ -54,11 +63,12 @@ function RailLabel(props: {
   readonly labelStyle?: StyleProp<TextStyle>;
   readonly testID?: string;
   readonly accessibilityLabel?: string;
-  readonly onAccessibilitySelect: (index: number) => void;
+  readonly onDirectSelect: (index: number, originX?: number, originY?: number) => void;
 }) {
   const {
     label,
     i,
+    itemCount,
     selected,
     pos,
     textColor,
@@ -66,8 +76,18 @@ function RailLabel(props: {
     labelStyle,
     testID,
     accessibilityLabel,
-    onAccessibilitySelect,
+    onDirectSelect,
   } = props;
+
+  const selectRef = React.useRef(onDirectSelect);
+  selectRef.current = onDirectSelect;
+
+  const invokeSelect = React.useCallback(
+    (ox?: number, oy?: number) => {
+      selectRef.current(i, ox, oy);
+    },
+    [i]
+  );
 
   const animatedTextStyle = useAnimatedStyle(() => ({
     color: interpolateColor(
@@ -79,14 +99,48 @@ function RailLabel(props: {
 
   const cellTap = React.useMemo(
     () =>
-      Gesture.Tap().onEnd((_e, success) => {
+      Gesture.Tap().onEnd((e, success) => {
         'worklet';
         if (success) {
-          scheduleOnRN(onAccessibilitySelect, i);
+          scheduleOnRN(invokeSelect, e.absoluteX, e.absoluteY);
         }
       }),
-    [i, onAccessibilitySelect]
+    [invokeSelect]
   );
+
+  const compactLabelStyle = itemCount >= 4 ? styles.labelCompact : styles.label;
+
+  if (Platform.OS === 'web') {
+    const handleWebPress = (e: GestureResponderEvent) => {
+      const px = e.nativeEvent?.pageX;
+      const py = e.nativeEvent?.pageY;
+      invokeSelect(
+        typeof px === 'number' && Number.isFinite(px) ? px : undefined,
+        typeof py === 'number' && Number.isFinite(py) ? py : undefined
+      );
+    };
+    return (
+      <Pressable
+        testID={testID}
+        accessible
+        accessibilityRole="tab"
+        accessibilityLabel={accessibilityLabel ?? label}
+        accessibilityState={{ selected }}
+        onPress={handleWebPress}
+        style={styles.cell}
+      >
+        <Animated.Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.82}
+          ellipsizeMode="clip"
+          style={[compactLabelStyle, labelStyle, animatedTextStyle]}
+        >
+          {label}
+        </Animated.Text>
+      </Pressable>
+    );
+  }
 
   return (
     <GestureDetector gesture={cellTap}>
@@ -96,13 +150,15 @@ function RailLabel(props: {
         accessibilityRole="tab"
         accessibilityLabel={accessibilityLabel ?? label}
         accessibilityState={{ selected }}
-        onAccessibilityTap={() => onAccessibilitySelect(i)}
+        onAccessibilityTap={() => invokeSelect()}
         style={styles.cell}
       >
         <Animated.Text
           numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.82}
           ellipsizeMode="clip"
-          style={[styles.label, labelStyle, animatedTextStyle]}
+          style={[compactLabelStyle, labelStyle, animatedTextStyle]}
         >
           {label}
         </Animated.Text>
@@ -115,7 +171,8 @@ function RailLabel(props: {
  * Single-layer segmented control (`A7`):
  * - One `Animated.Text` per segment driven by `interpolateColor` (zero double-vision ghosting).
  * - Velocity-driven capsule smear, logarithmic edge rubber-banding, and velocity-projected snap.
- * - Vertical-scroll-safe pan thresholds (`activeOffsetX: [-6, 6]`, `failOffsetY: [-12, 12]`, `T11`).
+ * - Zero competing tap GestureDetectors: outer `Gesture.Pan()` handles drag-scrubbing while each
+ *   segment handles direct clicks/taps cleanly on both Web and Native.
  */
 export function Rail({
   items,
@@ -150,58 +207,74 @@ export function Rail({
   const slot = useSharedValue(80);
   const velocitySlots = useSharedValue(0);
   const lastDet = useSharedValue(clampedIndex);
+  const isDragging = useSharedValue(0);
   const lastEmitted = React.useRef(clampedIndex);
 
-  const emit = React.useCallback(
-    (i: number, originX?: number, originY?: number) => {
-      if (originX !== undefined && originY !== undefined) {
-        onPressOrigin?.(originX, originY, i);
-      }
-      if (lastEmitted.current !== i) {
-        lastEmitted.current = i;
-        onChange(i);
-      }
-    },
-    [onChange, onPressOrigin]
-  );
+  const callbacksRef = React.useRef({
+    onChange,
+    onSwipeDetent,
+    onPressOrigin,
+  });
+  callbacksRef.current = {
+    onChange,
+    onSwipeDetent,
+    onPressOrigin,
+  };
 
-  const notifyDetent = React.useCallback(
-    (i: number) => {
-      haptic.tick();
-      onSwipeDetent?.(i);
-    },
-    [onSwipeDetent]
-  );
+  const emit = React.useCallback((i: number, originX?: number, originY?: number) => {
+    const cb = callbacksRef.current;
+    const hasOrigin =
+      typeof originX === 'number' &&
+      Number.isFinite(originX) &&
+      typeof originY === 'number' &&
+      Number.isFinite(originY);
+    if (lastEmitted.current !== i) {
+      lastEmitted.current = i;
+      if (hasOrigin) {
+        cb.onPressOrigin?.(originX, originY, i);
+      }
+      cb.onChange(i, hasOrigin ? { x: originX, y: originY } : undefined);
+    } else if (hasOrigin && cb.onPressOrigin) {
+      cb.onPressOrigin(originX, originY, i);
+    }
+  }, []);
+
+  const notifyDetent = React.useCallback((i: number) => {
+    haptic.tick();
+    callbacksRef.current.onSwipeDetent?.(i);
+  }, []);
 
   const handleDirectSelect = React.useCallback(
-    (i: number) => {
+    (i: number, originX?: number, originY?: number) => {
       const target = Math.min(count - 1, Math.max(0, i));
       if (target !== lastEmitted.current) {
         haptic.tick();
       }
       lastDet.value = target;
       pos.value = reducedMotion ? target : withSpring(target, spring.thumb);
-      emit(target);
+      emit(target, originX, originY);
     },
     [count, emit, lastDet, pos, reducedMotion]
   );
 
   React.useEffect(() => {
-    if (lastEmitted.current !== clampedIndex) {
+    if (isDragging.value) return;
+    if (lastEmitted.current !== clampedIndex || Math.round(pos.value) !== clampedIndex) {
       lastEmitted.current = clampedIndex;
       lastDet.value = clampedIndex;
       pos.value = reducedMotion ? clampedIndex : withSpring(clampedIndex, spring.thumb);
     }
-  }, [clampedIndex, pos, lastDet, reducedMotion]);
+  }, [clampedIndex, isDragging, pos, lastDet, reducedMotion]);
 
   const pan = React.useMemo(
     () =>
       Gesture.Pan()
-        .enabled(count > 1)
-        .activeOffsetX([-6, 6])
+        .enabled(count > 1 && Platform.OS !== 'web')
+        .activeOffsetX([-8, 8])
         .failOffsetY([-12, 12])
         .onBegin(() => {
           'worklet';
+          isDragging.value = 1;
           cancelAnimation(pos);
           start.value = pos.value;
           velocitySlots.value = 0;
@@ -233,29 +306,11 @@ export function Rail({
         })
         .onFinalize(() => {
           'worklet';
+          isDragging.value = 0;
           velocitySlots.value = 0;
         }),
-    [count, emit, lastDet, notifyDetent, pos, reducedMotion, slot, start, velocitySlots]
+    [count, emit, isDragging, lastDet, notifyDetent, pos, reducedMotion, slot, start, velocitySlots]
   );
-
-  const tap = React.useMemo(
-    () =>
-      Gesture.Tap().onEnd((e, success) => {
-        'worklet';
-        if (!success) return;
-        const safeSlot = Math.max(1, slot.value);
-        const i = Math.min(count - 1, Math.max(0, Math.floor((e.x - pad) / safeSlot)));
-        if (i !== Math.round(pos.value)) {
-          scheduleOnRN(notifyDetent, i);
-        }
-        pos.value = reducedMotion ? i : withSpring(i, spring.thumb);
-        lastDet.value = i;
-        scheduleOnRN(emit, i, e.absoluteX, e.absoluteY);
-      }),
-    [count, emit, lastDet, notifyDetent, pad, pos, reducedMotion, slot]
-  );
-
-  const gesture = React.useMemo(() => Gesture.Race(pan, tap), [pan, tap]);
 
   const onLayout = (e: LayoutChangeEvent) => {
     const nextW = e.nativeEvent.layout.width;
@@ -272,73 +327,78 @@ export function Rail({
       };
     }
     const dist = Math.abs(pos.value - Math.round(pos.value));
-    const speedStretch = Math.min(0.08, Math.abs(velocitySlots.value) / 3200);
-    const travelStretch = Math.min(0.14, dist * 0.28);
-    const stretch = Math.min(0.16, Math.max(speedStretch, travelStretch));
+    const speedStretch = Math.min(0.1, Math.abs(velocitySlots.value) / 2800);
+    const travelStretch = Math.min(0.18, dist * 0.34);
+    const stretch = Math.min(0.2, Math.max(speedStretch, travelStretch));
     return {
       width: slot.value,
       transform: [
         { translateX: pos.value * slot.value },
         { scaleX: 1 + stretch },
-        { scaleY: 1 - stretch * 0.42 },
+        { scaleY: 1 - stretch * 0.38 },
       ],
     };
   }, [reducedMotion]);
 
-  return (
-    <GestureDetector gesture={gesture}>
-      <View
-        testID={testID}
-        accessibilityRole="tablist"
-        onLayout={onLayout}
+  const trackContent = (
+    <View
+      testID={testID}
+      accessibilityRole="tablist"
+      onLayout={onLayout}
+      style={[
+        styles.track,
+        {
+          minHeight: resolvedHeight,
+          padding: pad,
+          borderRadius: r + pad,
+          backgroundColor: trackColor,
+          borderColor: trackBorderColor ?? trackColor,
+          borderWidth: trackBorderColor ? 1 : 0,
+        },
+        style,
+      ]}
+    >
+      <Animated.View
+        pointerEvents="none"
         style={[
-          styles.track,
+          styles.thumb,
           {
-            minHeight: resolvedHeight,
-            padding: pad,
-            borderRadius: r + pad,
-            backgroundColor: trackColor,
-            borderColor: trackBorderColor ?? trackColor,
-            borderWidth: trackBorderColor ? 1 : 0,
+            top: pad,
+            bottom: pad,
+            start: pad,
+            borderRadius: r,
+            backgroundColor: thumbColor,
+            borderColor: thumbBorderColor ?? thumbColor,
+            borderTopColor: thumbTopRimColor ?? thumbBorderColor ?? thumbColor,
+            borderWidth: thumbBorderColor ? 1 : 0,
           },
-          style,
+          thumb,
         ]}
-      >
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.thumb,
-            {
-              top: pad,
-              bottom: pad,
-              start: pad,
-              borderRadius: r,
-              backgroundColor: thumbColor,
-              borderColor: thumbBorderColor ?? thumbColor,
-              borderTopColor: thumbTopRimColor ?? thumbBorderColor ?? thumbColor,
-              borderWidth: thumbBorderColor ? 1 : 0,
-            },
-            thumb,
-          ]}
+      />
+      {items.map((label, i) => (
+        <RailLabel
+          key={`${i}-${label}`}
+          label={label}
+          i={i}
+          itemCount={count}
+          selected={i === clampedIndex}
+          pos={pos}
+          textColor={textColor}
+          thumbTextColor={thumbTextColor}
+          labelStyle={labelStyle}
+          testID={itemTestIDs?.[i]}
+          accessibilityLabel={itemAccessibilityLabels?.[i]}
+          onDirectSelect={handleDirectSelect}
         />
-        {items.map((label, i) => (
-          <RailLabel
-            key={`${i}-${label}`}
-            label={label}
-            i={i}
-            selected={i === clampedIndex}
-            pos={pos}
-            textColor={textColor}
-            thumbTextColor={thumbTextColor}
-            labelStyle={labelStyle}
-            testID={itemTestIDs?.[i]}
-            accessibilityLabel={itemAccessibilityLabels?.[i]}
-            onAccessibilitySelect={handleDirectSelect}
-          />
-        ))}
-      </View>
-    </GestureDetector>
+      ))}
+    </View>
   );
+
+  if (Platform.OS === 'web') {
+    return trackContent;
+  }
+
+  return <GestureDetector gesture={pan}>{trackContent}</GestureDetector>;
 }
 
 const styles = StyleSheet.create({
@@ -355,11 +415,16 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 8,
     zIndex: 2,
   },
   label: {
     fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  labelCompact: {
+    fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },

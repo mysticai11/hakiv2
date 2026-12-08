@@ -1,16 +1,14 @@
 import React, { useEffect, useMemo, type ComponentRef, type RefObject } from 'react';
 import { Modal, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
-  FadeIn,
-  FadeInDown,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { Press, dur, ease, spring } from '../motion';
+import { Press, spring } from '../motion';
 import { registerOpenSheet, unregisterOpenSheet } from '../navigation/sheetRegistry';
 import { useTheme } from '../theme';
 
@@ -27,8 +25,9 @@ export interface EditorialSheetProps {
 }
 
 /**
- * Web-safe `EditorialSheet` fallback rendering inside `react-native` `Modal` with
- * 3-plane surface bevels, critically-damped spring entrance, and grabber drag-to-dismiss physics.
+ * Web-safe `EditorialSheet` fallback rendering inside `react-native` `Modal` wrapped in its own
+ * `GestureHandlerRootView` with explicit shared-value critically-damped spring entrance,
+ * 3-plane surface bevels, and grabber drag-to-dismiss physics.
  */
 export function EditorialSheet({
   sheetId,
@@ -40,19 +39,27 @@ export function EditorialSheet({
 }: EditorialSheetProps): React.JSX.Element {
   const { palette, radii, spacing, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
+  const openProgress = useSharedValue(visible ? 1 : 0);
   const dragY = useSharedValue(0);
 
   useEffect(() => {
     if (visible) {
       dragY.value = 0;
+      if (reducedMotion) {
+        openProgress.value = 1;
+      } else {
+        openProgress.value = 0;
+        openProgress.value = withSpring(1, spring.sheet);
+      }
       registerOpenSheet(sheetId, onDismiss);
     } else {
+      openProgress.value = 0;
       unregisterOpenSheet(sheetId);
     }
     return () => {
       unregisterOpenSheet(sheetId);
     };
-  }, [sheetId, visible, onDismiss, dragY]);
+  }, [sheetId, visible, onDismiss, dragY, openProgress, reducedMotion]);
 
   const grabberPan = useMemo(
     () =>
@@ -89,9 +96,21 @@ export function EditorialSheet({
     [dragY, onDismiss, reducedMotion]
   );
 
-  const sheetDragStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: dragY.value }],
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: reducedMotion ? 1 : Math.min(1, openProgress.value * 1.15),
   }));
+
+  const sheetAnimStyle = useAnimatedStyle(() => {
+    if (reducedMotion) {
+      return { transform: [{ translateY: dragY.value }] };
+    }
+    const entranceY = (1 - openProgress.value) * 140;
+    const scale = 0.96 + openProgress.value * 0.04;
+    return {
+      opacity: Math.min(1, openProgress.value * 1.35),
+      transform: [{ translateY: entranceY + dragY.value }, { scale }],
+    };
+  }, [reducedMotion]);
 
   return (
     <Modal
@@ -100,69 +119,70 @@ export function EditorialSheet({
       animationType="none"
       onRequestClose={onDismiss}
     >
-      <Animated.View
-        entering={reducedMotion ? undefined : FadeIn.duration(dur.component).easing(ease.out)}
-        style={[styles.backdrop, { backgroundColor: palette.scrim }]}
-      >
-        <Press
-          depth={0}
-          haptics={false}
-          accessibilityRole="button"
-          accessibilityLabel="Close sheet"
-          style={StyleSheet.absoluteFill}
-          onPress={onDismiss}
-        >
-          <View />
-        </Press>
+      <GestureHandlerRootView style={styles.root}>
         <Animated.View
-          testID={testID}
-          entering={
-            reducedMotion
-              ? undefined
-              : FadeInDown.springify()
-                  .damping(spring.sheet.damping)
-                  .stiffness(spring.sheet.stiffness)
-                  .mass(spring.sheet.mass)
-          }
-          style={[
-            styles.sheet,
-            elevation.floating,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-              borderTopColor: palette.bevelTop,
-              borderTopLeftRadius: radii.sheet,
-              borderTopRightRadius: radii.sheet,
-              paddingHorizontal: spacing.xl,
-              paddingTop: spacing.sm,
-              paddingBottom: spacing.xl,
-            },
-            contentStyle,
-            sheetDragStyle,
-          ]}
+          style={[styles.backdrop, { backgroundColor: palette.scrim }, backdropStyle]}
         >
-          <GestureDetector gesture={grabberPan}>
-            <View style={[styles.grabberHit, { marginBottom: spacing.xs }]}>
-              <View style={[styles.grabber, { backgroundColor: palette.hairlineStrong }]} />
-            </View>
-          </GestureDetector>
-          <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
-            {children}
-          </ScrollView>
+          <Press
+            depth={0}
+            haptics={false}
+            accessibilityRole="button"
+            accessibilityLabel="Close sheet"
+            style={StyleSheet.absoluteFill}
+            onPress={onDismiss}
+          >
+            <View style={StyleSheet.absoluteFill} />
+          </Press>
+          <Animated.View
+            testID={testID}
+            style={[
+              styles.sheet,
+              elevation.floating,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.hairline,
+                borderTopColor: palette.bevelTop,
+                borderTopLeftRadius: radii.sheet,
+                borderTopRightRadius: radii.sheet,
+                paddingHorizontal: spacing.xl,
+                paddingTop: spacing.sm,
+                paddingBottom: spacing.xl,
+              },
+              contentStyle,
+              sheetAnimStyle,
+            ]}
+          >
+            <GestureDetector gesture={grabberPan}>
+              <View style={[styles.grabberHit, { marginBottom: spacing.xs }]}>
+                <View style={[styles.grabber, { backgroundColor: palette.hairlineStrong }]} />
+              </View>
+            </GestureDetector>
+            <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+              {children}
+            </ScrollView>
+          </Animated.View>
         </Animated.View>
-      </Animated.View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    zIndex: 9999,
+    elevation: 9999,
+  },
   backdrop: {
     flex: 1,
     justifyContent: 'flex-end',
   },
   sheet: {
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
     borderWidth: 1,
-    maxHeight: '82%',
+    maxHeight: '84%',
   },
   grabberHit: {
     alignItems: 'center',

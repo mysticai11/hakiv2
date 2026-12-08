@@ -7,7 +7,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { spring } from './tokens';
+import { dur, spring } from './tokens';
 
 interface GlyphProps {
   readonly ch: string;
@@ -17,7 +17,11 @@ interface GlyphProps {
   readonly reducedMotion: boolean;
 }
 
-/** Single character drum. Only changed columns roll vertically via spring.drum; instant under Reduce Motion. */
+/**
+ * Single character drum. Only changed columns roll vertically via `spring.drum`;
+ * instant under Reduce Motion. Guarantees `prev` always clears cleanly (both via spring callback
+ * and safety fallback timer) so digits never double/ghost during rapid stepping.
+ */
 function Glyph({ ch, dir, lineHeight, textStyle, reducedMotion }: GlyphProps) {
   const [cur, setCur] = React.useState(ch);
   const [prev, setPrev] = React.useState<string | null>(null);
@@ -42,15 +46,19 @@ function Glyph({ ch, dir, lineHeight, textStyle, reducedMotion }: GlyphProps) {
         scheduleOnRN(setPrev, null);
       }
     });
+    const fallbackTimer = setTimeout(() => {
+      setPrev(null);
+    }, dur.slow);
+    return () => clearTimeout(fallbackTimer);
   }, [ch, cur, dir, d, p, reducedMotion]);
 
   const incoming = useAnimatedStyle(() => ({
-    opacity: p.value,
+    opacity: Math.min(1, p.value * 1.15),
     transform: [{ translateY: (1 - p.value) * lineHeight * d.value }],
   }));
 
   const outgoing = useAnimatedStyle(() => ({
-    opacity: 1 - p.value,
+    opacity: p.value >= 0.94 ? 0 : Math.max(0, 1 - p.value * 1.18),
     transform: [{ translateY: -p.value * lineHeight * d.value }],
   }));
 
@@ -58,11 +66,11 @@ function Glyph({ ch, dir, lineHeight, textStyle, reducedMotion }: GlyphProps) {
     <View style={{ height: lineHeight, overflow: 'hidden' }}>
       <Text style={[textStyle, styles.sizer, { lineHeight }]}>{cur}</Text>
       {prev !== null ? (
-        <Animated.Text style={[textStyle, styles.abs, { lineHeight }, outgoing]}>
+        <Animated.Text pointerEvents="none" style={[textStyle, styles.abs, { lineHeight }, outgoing]}>
           {prev}
         </Animated.Text>
       ) : null}
-      <Animated.Text style={[textStyle, styles.abs, { lineHeight }, incoming]}>
+      <Animated.Text pointerEvents="none" style={[textStyle, styles.abs, { lineHeight }, incoming]}>
         {cur}
       </Animated.Text>
     </View>

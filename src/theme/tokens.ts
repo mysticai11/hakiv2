@@ -175,17 +175,17 @@ export const FONT_FAMILIES = {
 } as const;
 
 export const TYPE_SCALE = {
-  heroTitle: { fontSize: 32, lineHeight: 36, letterSpacing: -0.5 },
-  sheetTitle: { fontSize: 30, lineHeight: 34, letterSpacing: -0.4 },
-  liftTitle: { fontSize: 28, lineHeight: 33, letterSpacing: -0.4 },
-  numericHero: { fontSize: 38, lineHeight: 42, letterSpacing: -0.5 },
-  statHero: { fontSize: 32, lineHeight: 34, letterSpacing: -0.4 },
-  rowTitle: { fontSize: 16, lineHeight: 22, letterSpacing: -0.1 },
-  ctaLabel: { fontSize: 15, lineHeight: 20, letterSpacing: 0 },
+  heroTitle: { fontSize: 28, lineHeight: 34, letterSpacing: -0.45 },
+  sheetTitle: { fontSize: 22, lineHeight: 28, letterSpacing: -0.3 },
+  liftTitle: { fontSize: 24, lineHeight: 30, letterSpacing: -0.35 },
+  numericHero: { fontSize: 32, lineHeight: 38, letterSpacing: -0.5 },
+  statHero: { fontSize: 26, lineHeight: 32, letterSpacing: -0.35 },
+  rowTitle: { fontSize: 15, lineHeight: 21, letterSpacing: -0.1 },
+  ctaLabel: { fontSize: 14, lineHeight: 19, letterSpacing: 0 },
   body: { fontSize: 14, lineHeight: 20, letterSpacing: 0 },
-  meta: { fontSize: 13, lineHeight: 18, letterSpacing: 0 },
-  monoMeta: { fontSize: 12, lineHeight: 16, letterSpacing: 0.2 },
-  monoMicro: { fontSize: 11, lineHeight: 14, letterSpacing: 0.3 },
+  meta: { fontSize: 12.5, lineHeight: 18, letterSpacing: 0 },
+  monoMeta: { fontSize: 11.5, lineHeight: 16, letterSpacing: 0.2 },
+  monoMicro: { fontSize: 10.5, lineHeight: 14, letterSpacing: 0.35 },
 } as const;
 
 export const SPACING = {
@@ -222,6 +222,7 @@ export const TOUCH_TARGETS = {
 export const MOTION = {
   durationMs: {
     instant: 1,
+    cardHold: 35,
     hitStop: 40,
     shakeStep: 55,
     tap: 90,
@@ -257,22 +258,22 @@ export const MOTION = {
     toastHold: 5000,
   },
   springs: {
-    press: { damping: 32, stiffness: 420, mass: 0.7 },
-    thumb: { damping: 31, stiffness: 360, mass: 0.8 },
-    drum: { damping: 31, stiffness: 380, mass: 0.75 },
-    tactile: { damping: 32, stiffness: 380, mass: 0.8 },
-    switch: { damping: 30, stiffness: 340, mass: 0.75 },
-    settle: { damping: 34, stiffness: 300, mass: 0.85 },
-    sheet: { damping: 34, stiffness: 280, mass: 0.9 },
-    glide: { damping: 32, stiffness: 320, mass: 0.85 },
-    magnetic: { damping: 34, stiffness: 380, mass: 0.8 },
-    detent: { damping: 36, stiffness: 420, mass: 0.75 },
-    recoil: { damping: 30, stiffness: 360, mass: 0.7 },
-    screen: { damping: 36, stiffness: 260, mass: 1.0 },
-    cardExpand: { damping: 32, stiffness: 290, mass: 0.9 },
-    tab: { damping: 33, stiffness: 310, mass: 0.85 },
-    progress: { damping: 34, stiffness: 220, mass: 1.0 },
-    ambient: { damping: 42, stiffness: 180, mass: 1.2 },
+    press: { damping: 24, stiffness: 460, mass: 0.36 },
+    thumb: { damping: 26, stiffness: 360, mass: 0.55 },
+    drum: { damping: 24, stiffness: 340, mass: 0.5 },
+    tactile: { damping: 26, stiffness: 360, mass: 0.56 },
+    switch: { damping: 25, stiffness: 340, mass: 0.54 },
+    settle: { damping: 26, stiffness: 260, mass: 0.78 },
+    sheet: { damping: 27, stiffness: 220, mass: 0.95 },
+    glide: { damping: 25, stiffness: 240, mass: 0.78 },
+    magnetic: { damping: 26, stiffness: 320, mass: 0.62 },
+    detent: { damping: 28, stiffness: 420, mass: 0.55 },
+    recoil: { damping: 24, stiffness: 360, mass: 0.48 },
+    screen: { damping: 27, stiffness: 230, mass: 0.92 },
+    cardExpand: { damping: 26, stiffness: 250, mass: 0.8 },
+    tab: { damping: 26, stiffness: 270, mass: 0.72 },
+    progress: { damping: 28, stiffness: 190, mass: 1.15 },
+    ambient: { damping: 30, stiffness: 150, mass: 1.65 },
   },
 } as const;
 
@@ -283,34 +284,34 @@ export function getElevationStyle(mode: ThemeMode, level: ElevationLevel): Eleva
     case 'surface':
       return {
         shadowColor,
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: isDark ? 0.42 : 0.14,
-        shadowRadius: isDark ? 8 : 9,
-        elevation: isDark ? 3 : 2,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: isDark ? 0.36 : 0.12,
+        shadowRadius: isDark ? 6 : 8,
+        elevation: isDark ? 0 : 1,
       };
     case 'raised':
       return {
         shadowColor,
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: isDark ? 0.52 : 0.18,
-        shadowRadius: isDark ? 14 : 14,
-        elevation: isDark ? 6 : 4,
+        shadowOffset: { width: 0, height: 5 },
+        shadowOpacity: isDark ? 0.46 : 0.16,
+        shadowRadius: isDark ? 12 : 12,
+        elevation: 1,
       };
     case 'cta':
       return {
         shadowColor,
-        shadowOffset: { width: 0, height: 5 },
-        shadowOpacity: isDark ? 0.44 : 0.22,
-        shadowRadius: isDark ? 12 : 12,
-        elevation: isDark ? 5 : 5,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: isDark ? 0.42 : 0.2,
+        shadowRadius: isDark ? 10 : 10,
+        elevation: isDark ? 1 : 2,
       };
     case 'floating':
       return {
         shadowColor,
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: isDark ? 0.6 : 0.2,
-        shadowRadius: 20,
-        elevation: 9,
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: isDark ? 0.54 : 0.18,
+        shadowRadius: 18,
+        elevation: isDark ? 2 : 3,
       };
   }
 }

@@ -6,8 +6,6 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withDelay,
-  withRepeat,
-  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import sealClubDark from '../../assets/stamps/seal_club_dark.png';
@@ -129,24 +127,17 @@ export function ArchivalPixelSeal({
       return;
     }
     sheenX.value = -size;
-    sheenX.value = withRepeat(
-      withSequence(
-        withDelay(
-          motion.durationMs.breath,
-          withTiming(size * 1.6, {
-            duration: motion.durationMs.foilSweep,
-            easing: Easing.inOut(Easing.cubic),
-          })
-        ),
-        withTiming(-size, { duration: motion.durationMs.instant })
-      ),
-      -1,
-      false
+    sheenX.value = withDelay(
+      motion.durationMs.normal,
+      withTiming(size * 1.8, {
+        duration: motion.durationMs.foilSweep,
+        easing: Easing.inOut(Easing.cubic),
+      })
     );
-  }, [reducedMotion, size, sheenX, motion.durationMs.breath, motion.durationMs.foilSweep, motion.durationMs.instant]);
+  }, [reducedMotion, size, sheenX, motion.durationMs.normal, motion.durationMs.foilSweep]);
 
   const foilStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 0 : 0.72,
+    opacity: reducedMotion ? 0 : 0.58,
     transform: [{ translateX: sheenX.value }, { rotate: '24deg' }],
   }));
 

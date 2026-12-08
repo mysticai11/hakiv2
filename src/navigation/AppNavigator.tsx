@@ -9,13 +9,9 @@ import { createBottomTabNavigator, type BottomTabBarProps } from '@react-navigat
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import Animated, {
   Easing,
-  FadeInDown,
-  FadeOutDown,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
-  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -46,7 +42,7 @@ import {
   TrainIcon,
   useAmbientSurface,
 } from '../kit';
-import { Press, dur, ease, press, useClockNow } from '../motion';
+import { Press, press, useClockNow } from '../motion';
 import { haptics } from '../native/haptics';
 import { useActiveSessionStore } from '../state/activeSessionStore';
 import { usePreferencesStore } from '../state/preferencesStore';
@@ -128,8 +124,8 @@ function TabIconLift({
     if (reducedMotion) return {};
     return {
       transform: [
-        { translateY: -focusProgress.value * 1.5 },
-        { scale: 1 + focusProgress.value * 0.06 },
+        { translateY: -focusProgress.value * 3 },
+        { scale: 1 + focusProgress.value * 0.12 },
       ],
     };
   }, [reducedMotion]);
@@ -158,7 +154,7 @@ function QuietTabBar({
   const nowMs = useClockNow(Boolean(activeSession) && !isPaused, 1000);
 
   const tabIndexValue = useSharedValue(state.index);
-  const livePulse = useSharedValue(1);
+  const resumeProgress = useSharedValue(activeSession ? 1 : 0);
 
   useEffect(() => {
     onIndexChange?.(state.index);
@@ -173,23 +169,28 @@ function QuietTabBar({
   }, [state.index, state.routes, reducedMotion, tabIndexValue, motion.springs.tab, ambient, onIndexChange]);
 
   useEffect(() => {
-    if (!activeSession || isPaused || reducedMotion) {
-      livePulse.value = 1;
+    if (!activeSession) {
+      resumeProgress.value = 0;
       return;
     }
-    livePulse.value = withRepeat(
-      withSequence(
-        withTiming(0.35, { duration: dur.breath / 2, easing: Easing.inOut(Easing.sin) }),
-        withTiming(1, { duration: dur.breath / 2, easing: Easing.inOut(Easing.sin) })
-      ),
-      -1,
-      false
-    );
-  }, [activeSession, isPaused, livePulse, reducedMotion]);
+    if (reducedMotion) {
+      resumeProgress.value = 1;
+      return;
+    }
+    resumeProgress.value = 0;
+    resumeProgress.value = withSpring(1, motion.springs.tab);
+  }, [activeSession, motion.springs.tab, reducedMotion, resumeProgress]);
 
-  const liveDotStyle = useAnimatedStyle(() => ({
-    opacity: livePulse.value,
-  }));
+  const resumeBarAnimStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    return {
+      opacity: Math.min(1, resumeProgress.value * 1.3),
+      transform: [
+        { translateY: (1 - resumeProgress.value) * 20 },
+        { scale: 0.96 + resumeProgress.value * 0.04 },
+      ],
+    };
+  }, [reducedMotion]);
 
   const horizontalPadding = 12;
   const tabWidth = Math.max(80, (barWidth - horizontalPadding * 2) / Math.max(1, state.routes.length));
@@ -198,7 +199,7 @@ function QuietTabBar({
 
   const thumbStyle = useAnimatedStyle(() => {
     const dist = Math.abs(tabIndexValue.value - Math.round(tabIndexValue.value));
-    const stretch = reducedMotion ? 0 : Math.min(0.11, dist * 0.24);
+    const stretch = reducedMotion ? 0 : Math.min(0.18, dist * 0.36);
     return {
       width: thumbWidth,
       transform: [
@@ -206,7 +207,7 @@ function QuietTabBar({
           translateX: horizontalPadding + tabIndexValue.value * tabWidth + pillInset,
         },
         { scaleX: 1 + stretch },
-        { scaleY: 1 - stretch * 0.35 },
+        { scaleY: 1 - stretch * 0.36 },
       ],
     };
   }, [horizontalPadding, pillInset, reducedMotion, tabWidth, thumbWidth]);
@@ -223,29 +224,20 @@ function QuietTabBar({
     <View style={{ backgroundColor: palette.ground }}>
       {activeSession ? (
         <Animated.View
-          entering={
-            reducedMotion
-              ? undefined
-              : FadeInDown.springify()
-                  .damping(motion.springs.tab.damping)
-                  .stiffness(motion.springs.tab.stiffness)
-                  .mass(motion.springs.tab.mass)
-          }
-          exiting={
-            reducedMotion
-              ? undefined
-              : FadeOutDown.duration(motion.durationMs.fast).easing(ease.exit)
-          }
-          style={{
-            paddingHorizontal: spacing.xl,
-            paddingBottom: spacing.xs,
-            paddingTop: spacing.xxs,
-          }}
+          style={[
+            {
+              paddingHorizontal: spacing.xl,
+              paddingBottom: spacing.xs,
+              paddingTop: spacing.xxs,
+            },
+            resumeBarAnimStyle,
+          ]}
         >
           <Press
             testID="resume-workout-strip"
             depth={press.card}
-            tilt={press.tiltCard}
+            scaleOnTap="card"
+            tilt={0}
             haptics={false}
             accessibilityRole="button"
             accessibilityLabel={`Resume active workout ${activeSession.name}, ${currentExName}`}
@@ -267,8 +259,11 @@ function QuietTabBar({
               },
             ]}
           >
-            <Animated.View
-              style={[styles.liveDot, { backgroundColor: palette.accent }, liveDotStyle]}
+            <View
+              style={[
+                styles.liveDot,
+                { backgroundColor: palette.accent, opacity: isPaused ? 0.45 : 1 },
+              ]}
             />
             <View style={styles.resumeTitleWrap}>
               <Text
@@ -420,18 +415,21 @@ function TabSceneShell({
     if (isFocused) {
       dir.value = delta >= 0 ? 1 : -1;
       progress.value = 0;
-      progress.value = withSpring(1, motion.springs.tab);
+      progress.value = withTiming(1, {
+        duration: motion.durationMs.fast,
+        easing: Easing.out(Easing.cubic),
+      });
     } else {
       progress.value = 0;
     }
-  }, [activeIndex, dir, isFocused, motion.springs.tab, progress, reducedMotion]);
+  }, [activeIndex, dir, isFocused, motion.durationMs.fast, progress, reducedMotion]);
 
   const sceneStyle = useAnimatedStyle(() => {
     if (reducedMotion) return { flex: 1 };
-    const travel = (1 - progress.value) * 10 * dir.value;
+    const travel = (1 - progress.value) * 6 * dir.value;
     return {
       flex: 1,
-      opacity: 0.92 + progress.value * 0.08,
+      opacity: 0.88 + progress.value * 0.12,
       transform: [{ translateX: travel }],
     };
   }, [reducedMotion]);
@@ -519,7 +517,7 @@ function MainTabsNavigator(): React.JSX.Element {
  *   - Analytical & detail pushes: directional lateral slide (`slide_from_right`, `screen` 340ms)
  */
 export function AppNavigator(): React.JSX.Element {
-  const { motion } = useTheme();
+  const { palette, motion } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
   const onboardingCompleted = usePreferencesStore((s) => s.onboardingCompleted);
   const unit = usePreferencesStore((s) => s.unit);
@@ -536,8 +534,9 @@ export function AppNavigator(): React.JSX.Element {
           initialRouteName={onboardingCompleted ? 'MainTabs' : 'Onboarding'}
           screenOptions={{
             headerShown: false,
+            contentStyle: { backgroundColor: palette.ground },
             animation: lateralAnimation,
-            animationDuration: motion.durationMs.screen,
+            animationDuration: motion.durationMs.sheet,
             fullScreenGestureEnabled: true,
           }}
         >

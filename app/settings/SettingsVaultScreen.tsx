@@ -26,7 +26,6 @@ import {
   Press,
   Rail,
   RollingNumber,
-  StaggerSection,
   haptic,
   setHaptics,
   useScrollDepth,
@@ -403,8 +402,7 @@ export function SettingsVaultScreen({
         />
 
         {/* Athlete Profile */}
-        <StaggerSection
-          index={0}
+        <View
           style={[
             styles.card,
             elevation.surface,
@@ -451,11 +449,10 @@ export function SettingsVaultScreen({
               }}
             />
           </View>
-        </StaggerSection>
+        </View>
 
         {/* Units & Theme */}
-        <StaggerSection
-          index={1}
+        <View
           style={[
             styles.card,
             elevation.surface,
@@ -499,13 +496,13 @@ export function SettingsVaultScreen({
               items={['Daylight Paper', 'Dark Carbon']}
               itemTestIDs={['settings-theme-light', 'settings-theme-dark']}
               index={mode === 'light' ? 0 : 1}
-              onChange={(idx) => {
+              onChange={(idx, origin) => {
                 const nextMode = idx === 0 ? 'light' : 'dark';
-                handleThemeSelect(nextMode, idx === 0 ? 110 : 270, 320);
-              }}
-              onPressOrigin={(ox, oy, idx) => {
-                const nextMode = idx === 0 ? 'light' : 'dark';
-                handleThemeSelect(nextMode, ox, oy);
+                handleThemeSelect(
+                  nextMode,
+                  origin?.x ?? (idx === 0 ? 110 : 270),
+                  origin?.y ?? 320
+                );
               }}
               trackColor={palette.well}
               trackBorderColor={palette.wellBorder}
@@ -517,11 +514,10 @@ export function SettingsVaultScreen({
               labelStyle={{ fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}
             />
           </View>
-        </StaggerSection>
+        </View>
 
         {/* Gym Defaults & Steppers */}
-        <StaggerSection
-          index={2}
+        <View
           style={[
             styles.card,
             elevation.surface,
@@ -634,10 +630,10 @@ export function SettingsVaultScreen({
               })}
             </View>
           </View>
-        </StaggerSection>
+        </View>
 
         {/* Toggles */}
-        <StaggerSection index={3} style={{ gap: spacing.sm }}>
+        <View style={{ gap: spacing.sm }}>
           <EditorialToggleRow
             testID="settings-haptics-toggle"
             title="Tactile Haptics"
@@ -681,11 +677,10 @@ export function SettingsVaultScreen({
             value={trainingInsightsEnabled}
             onValueChange={(v) => void setTrainingInsightsEnabled(v)}
           />
-        </StaggerSection>
+        </View>
 
         {/* Encrypted Vault & Importers */}
-        <StaggerSection
-          index={4}
+        <View
           testID="settings-vault-card"
           style={[
             styles.card,
@@ -827,12 +822,10 @@ export function SettingsVaultScreen({
               {vaultStatus}
             </Text>
           ) : null}
-        </StaggerSection>
+        </View>
 
         {/* Danger Zone (Separated) */}
-        <StaggerSection
-          index={5}
-          layoutSpring
+        <View
           style={[
             styles.card,
             {
@@ -893,7 +886,7 @@ export function SettingsVaultScreen({
               onPress={() => void handleResetAllData()}
             />
           ) : null}
-        </StaggerSection>
+        </View>
 
         {__DEV__ ? (
           <TactileButton

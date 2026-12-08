@@ -163,8 +163,10 @@ export function HistoryScreen({
     const order: readonly HistoryViewMode[] = ['timeline', 'calendar', 'stats', 'prs'];
     const prevIdx = order.indexOf(mode);
     const nextIdx = order.indexOf(nextMode);
-    setModeDirection(nextIdx >= prevIdx ? 1 : -1);
-    setMode(nextMode);
+    React.startTransition(() => {
+      setModeDirection(nextIdx >= prevIdx ? 1 : -1);
+      setMode(nextMode);
+    });
   };
 
   const loadCtx = useMemo(
@@ -401,7 +403,8 @@ export function HistoryScreen({
         <Press
           testID="history-body-trend-btn"
           depth={press.card}
-          tilt={press.tiltCard}
+          scaleOnTap="card"
+          tilt={0}
           haptics={false}
           accessibilityRole="button"
           accessibilityLabel="Open Weight Trend and measurements"
@@ -450,7 +453,8 @@ export function HistoryScreen({
         <Press
           testID="history-passport-btn"
           depth={press.card}
-          tilt={press.tiltCard}
+          scaleOnTap="card"
+          tilt={0}
           haptics={false}
           accessibilityRole="button"
           accessibilityLabel="Open Strength Record and milestones"
@@ -740,7 +744,8 @@ export function HistoryScreen({
               <Press
                 testID={`workout-card-${workout.id}`}
                 depth={press.card}
-                tilt={press.tiltCard}
+                scaleOnTap="card"
+                tilt={0}
                 haptics={false}
                 accessibilityRole="button"
                 accessibilityLabel={`Inspect ${workout.name} from ${formatDateShort(workout.dateKey)}`}
@@ -1111,7 +1116,11 @@ export function HistoryScreen({
           <SlidingTrackSelector
             testID="stats-window-track"
             selectedValue={statsWindowStr}
-            onChange={(val) => setStatsWindowStr(val as '7' | '30' | '90')}
+            onChange={(val) => {
+              React.startTransition(() => {
+                setStatsWindowStr(val as '7' | '30' | '90');
+              });
+            }}
             options={[
               { value: '7', label: '7D', testID: 'stats-window-7' },
               { value: '30', label: '30D', testID: 'stats-window-30' },
@@ -1268,14 +1277,30 @@ export function HistoryScreen({
           >
             MUSCLE BALANCE HEAT MAP
           </Text>
-          <SculptedAnatomyStage
-            side={statsAnatomySide}
-            onChangeSide={setStatsAnatomySide}
-            selectedRegionId={activeRegionSpec.id}
-            focusSetsSummary={formatSetCount(periodStats.muscleSets[activeRegionSpec.canonicalMuscle] ?? 0)}
-            focusRestSummary={`${recoveryByRegion[activeRegionSpec.id]?.freshnessPct ?? 100}% fresh`}
-            onInspectMuscle={(region) => setSelectedMuscleRegionId(region.id)}
-          />
+          <View
+            style={[
+              styles.card,
+              elevation.surface,
+              {
+                height: 368,
+                backgroundColor: palette.surface,
+                borderColor: palette.hairline,
+                borderTopColor: palette.bevelTop,
+                borderRadius: radii.lg,
+                paddingVertical: spacing.xs,
+                overflow: 'hidden',
+              },
+            ]}
+          >
+            <SculptedAnatomyStage
+              side={statsAnatomySide}
+              onChangeSide={setStatsAnatomySide}
+              selectedRegionId={activeRegionSpec.id}
+              focusSetsSummary={formatSetCount(periodStats.muscleSets[activeRegionSpec.canonicalMuscle] ?? 0)}
+              focusRestSummary={`${recoveryByRegion[activeRegionSpec.id]?.freshnessPct ?? 100}% fresh`}
+              onInspectMuscle={(region) => setSelectedMuscleRegionId(region.id)}
+            />
+          </View>
 
           <View
             style={[
@@ -1394,7 +1419,8 @@ export function HistoryScreen({
                 key={item.exerciseKey}
                 testID={`best-lift-${item.exerciseKey}`}
                 depth={press.card}
-                tilt={press.tiltCard}
+                scaleOnTap="card"
+                tilt={0}
                 haptics={false}
                 accessibilityRole="button"
                 accessibilityLabel={`Open dossier for ${item.name}`}

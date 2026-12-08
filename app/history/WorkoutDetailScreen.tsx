@@ -26,7 +26,6 @@ import {
   LIST_LAYOUT_SPRING,
   MotionInput,
   Press,
-  StaggerSection,
   press,
   useScrollDepth,
 } from '../../src/motion';
@@ -248,48 +247,45 @@ export function WorkoutDetailScreen({
           }
         />
 
-        <StaggerSection index={0}>
-          <TactileButton
-            testID="detail-repeat-workout-btn"
-            label={
-              repeating
-                ? 'Starting…'
-                : confirmReplaceActive && activeSession
-                  ? `Replace "${activeSession.name}" & Repeat`
-                  : 'Repeat Workout'
+        <TactileButton
+          testID="detail-repeat-workout-btn"
+          label={
+            repeating
+              ? 'Starting…'
+              : confirmReplaceActive && activeSession
+                ? `Replace "${activeSession.name}" & Repeat`
+                : 'Repeat Workout'
+          }
+          secondaryMeta={
+            confirmReplaceActive && activeSession
+              ? 'Tap again to replace in-progress workout'
+              : 'Start again today'
+          }
+          variant="primary"
+          loading={repeating}
+          disabled={repeating}
+          onPress={() => {
+            if (repeating) return;
+            if (activeSession && !confirmReplaceActive) {
+              haptics.lightTick();
+              setConfirmReplaceActive(true);
+              return;
             }
-            secondaryMeta={
-              confirmReplaceActive && activeSession
-                ? 'Tap again to replace in-progress workout'
-                : 'Start again today'
-            }
-            variant="primary"
-            loading={repeating}
-            disabled={repeating}
-            onPress={() => {
-              if (repeating) return;
-              if (activeSession && !confirmReplaceActive) {
-                haptics.lightTick();
-                setConfirmReplaceActive(true);
-                return;
-              }
-              setRepeating(true);
-              void repeatWorkoutSession(workout, getLocalDateKey(Date.now()), Date.now())
-                .then(() => {
-                  setConfirmReplaceActive(false);
-                  onRepeatWorkout?.();
-                })
-                .finally(() => {
-                  setRepeating(false);
-                });
-            }}
-          />
-        </StaggerSection>
+            setRepeating(true);
+            void repeatWorkoutSession(workout, getLocalDateKey(Date.now()), Date.now())
+              .then(() => {
+                setConfirmReplaceActive(false);
+                onRepeatWorkout?.();
+              })
+              .finally(() => {
+                setRepeating(false);
+              });
+          }}
+        />
 
         {/* Tape Review Card */}
         {review ? (
-          <StaggerSection
-            index={1}
+          <View
             testID="detail-tape-review-card"
             style={[
               styles.card,
@@ -362,13 +358,11 @@ export function WorkoutDetailScreen({
                 ))}
               </View>
             ) : null}
-          </StaggerSection>
+          </View>
         ) : null}
 
         {restBars.length > 0 ? (
-          <StaggerSection index={2}>
-            <RestPacingStrip title="Rest interval pacing" intervals={restBars} />
-          </StaggerSection>
+          <RestPacingStrip title="Rest interval pacing" intervals={restBars} />
         ) : null}
 
         {workout.notes ? (
@@ -408,10 +402,9 @@ export function WorkoutDetailScreen({
         {/* Exercise & Set Ledger (with inline B6 edit/delete) */}
         <View style={{ gap: spacing.md }}>
           {workout.exercises.map((ex, eIdx) => (
-            <StaggerSection
+            <Animated.View
               key={ex.id}
-              index={Math.min(5, eIdx + 2)}
-              layoutSpring
+              layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
               style={[
                 styles.card,
                 elevation.surface,
@@ -576,7 +569,7 @@ export function WorkoutDetailScreen({
                   </Animated.View>
                 );
               })}
-            </StaggerSection>
+            </Animated.View>
           ))}
         </View>
 

@@ -14,7 +14,6 @@ import {
 import {
   AnimatedProgressBar,
   MotionInput,
-  StaggerSection,
   useScrollDepth,
 } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
@@ -116,7 +115,7 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
           options={dossier.DOSSIER_RANGES.map((r) => ({ value: r, label: r, testID: `dossier-range-${r}` }))}
         />
 
-        <StaggerSection index={0}>
+        <View>
           <LineCurveChart
             headline="Estimated 1-Rep Max curve"
             points={curvePoints}
@@ -129,11 +128,10 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
                 : 'Estimated strength trend'
             }
           />
-        </StaggerSection>
+        </View>
 
         {/* Plateau & Momentum Note */}
-        <StaggerSection
-          index={1}
+        <View
           style={[
             styles.card,
             elevation.surface,
@@ -153,12 +151,11 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
           <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.body.fontSize }}>
             {dossierModel.plateau.message}
           </Text>
-        </StaggerSection>
+        </View>
 
         {/* Estimated Rep-Max Matrix */}
         {dossierModel.repMaxMatrix.length > 0 ? (
-          <StaggerSection
-            index={2}
+          <View
             testID="dossier-repmax-card"
             style={[
               styles.card,
@@ -189,12 +186,11 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
                 </Text>
               </View>
             ))}
-          </StaggerSection>
+          </View>
         ) : null}
 
         {/* Approximate Strength Standards */}
-        <StaggerSection
-          index={3}
+        <View
           testID="dossier-standards-card"
           style={[
             styles.card,
@@ -243,11 +239,10 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
               Approximate guide available once bodyweight weigh-ins and compound sets are logged.
             </Text>
           )}
-        </StaggerSection>
+        </View>
 
         {/* Persistent Lift Cue Note */}
-        <StaggerSection
-          index={4}
+        <View
           style={[
             styles.card,
             elevation.surface,
@@ -288,7 +283,7 @@ export function LiftDossierScreen({ exerciseId, onBack }: LiftDossierScreenProps
               setNoteSavedFlash((c) => c + 1);
             }}
           />
-        </StaggerSection>
+        </View>
       </ScrollView>
     </EditorialSurface>
   );

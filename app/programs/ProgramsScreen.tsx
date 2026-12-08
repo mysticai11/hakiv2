@@ -10,7 +10,6 @@ import { ScreenHeader, TactileButton, useBottomOverlayHeight } from '../../src/k
 import {
   AnimatedProgressBar,
   Press,
-  StaggerSection,
   press,
   useScrollDepth,
 } from '../../src/motion';
@@ -88,17 +87,14 @@ export function ProgramsScreen({
           gap: spacing.lg,
         }}
       >
-        <StaggerSection index={0}>
-          <ScreenHeader
-            title="Programs"
-            subtitle="Your weekly routine, muscle balance, and training blocks."
-            scrollDividerStyle={scrollDepth.headerDividerStyle}
-          />
-        </StaggerSection>
+        <ScreenHeader
+          title="Programs"
+          subtitle="Your weekly routine, muscle balance, and training blocks."
+          scrollDividerStyle={scrollDepth.headerDividerStyle}
+        />
 
         {/* Active Plan Card */}
-        <StaggerSection
-          index={1}
+        <View
           style={[
             styles.card,
             elevation.surface,
@@ -162,10 +158,20 @@ export function ProgramsScreen({
             variant="primary"
             onPress={onOpenSplitSimulator}
           />
-        </StaggerSection>
+        </View>
 
         {/* Calm Pushed Destinations */}
         <View style={{ gap: spacing.sm }}>
+          <Text
+            style={{
+              color: palette.inkTertiary,
+              fontFamily: fonts.monoMedium,
+              fontSize: typeScale.monoMicro.fontSize,
+              letterSpacing: 0.6,
+            }}
+          >
+            PLANNING &amp; LIBRARY
+          </Text>
           {[
             {
               testID: 'programs-mesocycle-row',
@@ -185,66 +191,65 @@ export function ProgramsScreen({
               subtitle: 'Paste plain-text training logs into your history vault',
               onPress: () => setNotesSheetVisible(true),
             },
-          ].map((item, idx) => (
-            <StaggerSection key={item.testID} index={idx + 2}>
-              <Press
-                testID={item.testID}
-                depth={press.card}
-                scaleOnTap="card"
-                tilt={press.tiltCard}
-                haptics={false}
-                accessibilityRole="button"
-                accessibilityLabel={item.title}
-                onPress={() => {
-                  haptics.keyTap();
-                  item.onPress();
-                }}
-                style={[
-                  styles.navRow,
-                  elevation.surface,
-                  {
-                    minHeight: targets.primary * 1.3,
-                    backgroundColor: palette.surface,
-                    borderColor: palette.hairline,
-                    borderTopColor: palette.bevelTop,
-                    borderRadius: radii.lg,
-                    padding: spacing.md,
-                    gap: spacing.md,
-                  },
-                ]}
-              >
-                <View style={styles.navCopy}>
-                  <Text
-                    style={{
-                      color: palette.inkPrimary,
-                      fontFamily: fonts.sansSemiBold,
-                      fontSize: typeScale.rowTitle.fontSize,
-                    }}
-                  >
-                    {item.title}
-                  </Text>
-                  <Text
-                    style={{
-                      color: palette.inkSecondary,
-                      fontFamily: fonts.sansRegular,
-                      fontSize: typeScale.meta.fontSize,
-                      marginTop: 2,
-                    }}
-                  >
-                    {item.subtitle}
-                  </Text>
-                </View>
-                <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-                  <Path
-                    d="M6 3.5L10.5 8L6 12.5"
-                    stroke={palette.inkTertiary}
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </Svg>
-              </Press>
-            </StaggerSection>
+          ].map((item) => (
+            <Press
+              key={item.testID}
+              testID={item.testID}
+              depth={press.card}
+              scaleOnTap="card"
+              tilt={0}
+              haptics={false}
+              accessibilityRole="button"
+              accessibilityLabel={item.title}
+              onPress={() => {
+                haptics.keyTap();
+                item.onPress();
+              }}
+              style={[
+                styles.navRow,
+                elevation.surface,
+                {
+                  minHeight: targets.primary * 1.3,
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairline,
+                  borderTopColor: palette.bevelTop,
+                  borderRadius: radii.lg,
+                  padding: spacing.md,
+                  gap: spacing.md,
+                },
+              ]}
+            >
+              <View style={styles.navCopy}>
+                <Text
+                  style={{
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.sansSemiBold,
+                    fontSize: typeScale.rowTitle.fontSize,
+                  }}
+                >
+                  {item.title}
+                </Text>
+                <Text
+                  style={{
+                    color: palette.inkSecondary,
+                    fontFamily: fonts.sansRegular,
+                    fontSize: typeScale.meta.fontSize,
+                    marginTop: 2,
+                  }}
+                >
+                  {item.subtitle}
+                </Text>
+              </View>
+              <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+                <Path
+                  d="M6 3.5L10.5 8L6 12.5"
+                  stroke={palette.inkTertiary}
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            </Press>
           ))}
         </View>
       </ScrollView>

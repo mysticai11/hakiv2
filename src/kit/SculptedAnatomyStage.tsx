@@ -14,13 +14,12 @@ import {
   useReducedMotion,
   useSharedValue,
   withDecay,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import Animated, { Easing, useAnimatedStyle } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 import backDarkImg from '../../assets/anatomy/back_dark.png';
@@ -232,7 +231,6 @@ export function SculptedAnatomyStage({
   const dragStartAngle = useSharedValue(side === 'front' ? 0 : 180);
   const lastCrossingParity = useSharedValue(side === 'front' ? 0 : 1);
   const sideProgress = useSharedValue(side === 'front' ? 0 : 1);
-  const pulse = useSharedValue(0);
 
   useEffect(() => {
     return () => {
@@ -271,27 +269,6 @@ export function SculptedAnatomyStage({
     motion.springs.switch,
     motion.springs.settle,
   ]);
-
-  useEffect(() => {
-    if (reducedMotion) {
-      pulse.value = 0;
-      return;
-    }
-    pulse.value = withRepeat(
-      withSequence(
-        withTiming(1, {
-          duration: motion.durationMs.breath,
-          easing: Easing.inOut(Easing.sin),
-        }),
-        withTiming(0, {
-          duration: motion.durationMs.breath,
-          easing: Easing.inOut(Easing.sin),
-        })
-      ),
-      -1,
-      false
-    );
-  }, [reducedMotion, pulse, motion.durationMs.breath]);
 
   const handleDragCrossSide = useCallback(
     (nextSide: AnatomySide) => {
@@ -412,7 +389,7 @@ export function SculptedAnatomyStage({
       Gesture.Pan()
         .enabled(!reducedMotion)
         .activeOffsetX([-8, 8])
-        .failOffsetY([-20, 20])
+        .failOffsetY([-12, 12])
         .onBegin(() => {
           dragStartAngle.value = rotationDeg.value;
         })
@@ -533,11 +510,6 @@ export function SculptedAnatomyStage({
   }, [reducedMotion]);
   const skiaAnatomyDeps = volumetricEffect ? getSkiaAnatomyDeps() : null;
   const highlightYNorm = (activeRegion?.centroid.y ?? 126) / ANATOMY_VIEWBOX_HEIGHT;
-
-  const haloStyle = useAnimatedStyle(() => ({
-    opacity: reducedMotion ? 0 : 0.42 * (1 - pulse.value * 0.55),
-    transform: [{ scale: 1 + pulse.value * 0.28 }],
-  }));
 
   return (
     <View style={styles.container}>
@@ -694,15 +666,15 @@ export function SculptedAnatomyStage({
                 />
               </Svg>
 
-              <Animated.View
+              <View
                 pointerEvents="none"
                 style={[
                   styles.pulseHalo,
-                  haloStyle,
                   {
                     start: dotX - 8,
                     top: dotY - 8,
                     borderColor: palette.accent,
+                    opacity: 0.36,
                   },
                 ]}
               />
@@ -883,6 +855,7 @@ const styles = StyleSheet.create({
   },
   stage: {
     flex: 1,
+    minHeight: 320,
     position: 'relative',
   },
   stageTapLayer: {

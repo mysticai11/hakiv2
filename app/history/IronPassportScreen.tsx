@@ -14,7 +14,6 @@ import {
   ExpandableSection,
   LIST_LAYOUT_SPRING,
   Press,
-  StaggerSection,
   press,
   useScrollDepth,
 } from '../../src/motion';
@@ -77,8 +76,7 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
         />
 
         {/* Lifetime Totals */}
-        <StaggerSection
-          index={0}
+        <View
           testID="passport-lifetime-card"
           style={[
             styles.card,
@@ -125,13 +123,13 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
           <Text style={[styles.tabnum, { color: palette.accent, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMeta.fontSize }]}>
             {`Combined Squat + Bench + Deadlift est. total: ${formatLoadWithUnit(model.clubTotalKg, unit)}`}
           </Text>
-        </StaggerSection>
+        </View>
 
         {/* Archival Stamps */}
         <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
           MILESTONE STAMPS
         </Text>
-        <StaggerSection index={1} style={{ gap: spacing.xs }}>
+        <View style={{ gap: spacing.xs }}>
           {model.stamps.map((stamp) => {
             const achieved = Boolean(stamp.achievedDateKey);
             const expanded = selectedStampId === stamp.id;
@@ -143,7 +141,8 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
                 <Press
                   testID={`stamp-${stamp.id}`}
                   depth={press.card}
-                  tilt={press.tiltCard}
+                  scaleOnTap="card"
+                  tilt={0}
                   haptics={false}
                   accessibilityRole="button"
                   accessibilityState={{ expanded }}
@@ -201,10 +200,10 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
               </Animated.View>
             );
           })}
-        </StaggerSection>
+        </View>
 
         {model.chapters.length > 0 ? (
-          <StaggerSection index={2} style={{ gap: spacing.xs }}>
+          <View style={{ gap: spacing.xs }}>
             <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
               COMPLETED CHAPTERS
             </Text>
@@ -231,7 +230,7 @@ export function IronPassportScreen({ onBack }: IronPassportScreenProps): React.J
                 </Text>
               </View>
             ))}
-          </StaggerSection>
+          </View>
         ) : null}
       </ScrollView>
     </EditorialSurface>

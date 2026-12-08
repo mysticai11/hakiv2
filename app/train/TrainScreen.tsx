@@ -27,7 +27,6 @@ import {
 import {
   AnimatedProgressBar,
   Press,
-  StaggerSection,
   press,
   useScrollDepth,
 } from '../../src/motion';
@@ -297,8 +296,7 @@ export function TrainScreen({
       showsVerticalScrollIndicator={false}
     >
       {/* Top Instrument Header Bar: Brand + Body weight Pill + Quiet Settings Orb */}
-      <StaggerSection index={0} direction="fade">
-        <View style={[styles.headerBar, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
+      <View style={[styles.headerBar, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
         <View style={styles.brandGroup}>
           <BrandMark size={18} />
           <Text
@@ -380,10 +378,19 @@ export function TrainScreen({
           </Press>
         </View>
       </View>
-      </StaggerSection>
 
-      {/* Hero Title + Quiet 1-Line Factual Telemetry Strip */}
-      <StaggerSection index={1} style={{ paddingHorizontal: spacing.xl, paddingTop: spacing.xs }}>
+      {/* Hero Title + Structured Recessed Telemetry Strip */}
+      <View style={{ paddingHorizontal: spacing.xl, paddingTop: spacing.sm, gap: spacing.xs }}>
+        <Text
+          style={{
+            color: palette.inkTertiary,
+            fontFamily: fonts.monoMedium,
+            fontSize: typeScale.monoMicro.fontSize,
+            letterSpacing: 0.6,
+          }}
+        >
+          {activeSession ? 'LIVE WORKOUT IN PROGRESS' : "TODAY'S SESSION"}
+        </Text>
         <Text
           numberOfLines={1}
           style={{
@@ -398,88 +405,93 @@ export function TrainScreen({
         </Text>
         <View
           style={[
-            styles.telemetryStrip,
+            styles.telemetryWell,
             {
-              minHeight: targets.min,
-              borderBottomColor: palette.hairline,
+              backgroundColor: palette.well,
+              borderColor: palette.wellBorder,
+              borderRadius: radii.md,
+              paddingHorizontal: spacing.md,
+              paddingVertical: spacing.xs,
+              gap: spacing.xs,
             },
           ]}
         >
-          <Press
-            testID="train-telemetry-strip"
-            depth={press.card}
-            haptics={false}
-            accessibilityRole="button"
-            accessibilityLabel="Open training history and weekly recap"
-            onPress={() => {
-              haptics.lightTick();
-              onOpenHistory?.();
-            }}
-            style={{
-              flex: 1,
-              minHeight: targets.min,
-              justifyContent: 'center',
-            }}
-          >
-            <Text
-              numberOfLines={2}
-              style={[
-                styles.tabnum,
-                {
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.monoMedium,
-                  fontSize: typeScale.monoMicro.fontSize,
-                },
-              ]}
-            >
-              {`${streakWeeks}w streak   ${weeklyDone} of ${weeklyTarget} workouts\n${sevenDayLoad} past 7 days`}
-            </Text>
-          </Press>
-          {firstMissedSession ? (
+          <View style={styles.telemetryStrip}>
             <Press
-              testID="train-catchup-pill"
-              depth={press.button}
+              testID="train-telemetry-strip"
+              depth={press.card}
               haptics={false}
               accessibilityRole="button"
-              accessibilityLabel={`Resolve missed session ${firstMissedSession.dayTitle}`}
+              accessibilityLabel="Open training history and weekly recap"
               onPress={() => {
                 haptics.lightTick();
-                setCatchUpVisible(true);
+                onOpenHistory?.();
               }}
-              style={[
-                styles.catchUpBadge,
-                {
-                  backgroundColor: palette.accentSoft,
-                  borderColor: palette.accentBorder,
-                  borderRadius: radii.pill,
-                  paddingHorizontal: spacing.sm,
-                  minHeight: targets.min,
-                },
-              ]}
+              style={{
+                flex: 1,
+                minHeight: targets.min,
+                justifyContent: 'center',
+              }}
             >
               <Text
-                style={{
-                  color: palette.accent,
-                  fontFamily: fonts.monoMedium,
-                  fontSize: typeScale.monoMicro.fontSize,
-                }}
+                numberOfLines={2}
+                style={[
+                  styles.tabnum,
+                  {
+                    color: palette.inkSecondary,
+                    fontFamily: fonts.monoMedium,
+                    fontSize: typeScale.monoMicro.fontSize,
+                    lineHeight: 16,
+                  },
+                ]}
               >
-                Catch up ›
+                {`${streakWeeks}w streak   ${weeklyDone} of ${weeklyTarget} workouts\n${sevenDayLoad} past 7 days`}
               </Text>
             </Press>
-          ) : null}
-        </View>
-        <View style={{ paddingTop: spacing.xs }}>
+            {firstMissedSession ? (
+              <Press
+                testID="train-catchup-pill"
+                depth={press.button}
+                haptics={false}
+                accessibilityRole="button"
+                accessibilityLabel={`Resolve missed session ${firstMissedSession.dayTitle}`}
+                onPress={() => {
+                  haptics.lightTick();
+                  setCatchUpVisible(true);
+                }}
+                style={[
+                  styles.catchUpBadge,
+                  {
+                    backgroundColor: palette.accentSoft,
+                    borderColor: palette.accentBorder,
+                    borderRadius: radii.pill,
+                    paddingHorizontal: spacing.sm,
+                    minHeight: targets.min,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: palette.accent,
+                    fontFamily: fonts.monoMedium,
+                    fontSize: typeScale.monoMicro.fontSize,
+                  }}
+                >
+                  Catch up ›
+                </Text>
+              </Press>
+            ) : null}
+          </View>
           <AnimatedProgressBar
             progress={weeklyTarget > 0 ? Math.min(1, weeklyDone / weeklyTarget) : 0}
             tone="sage"
             height={4}
           />
         </View>
-      </StaggerSection>
+      </View>
 
       {/* Full Head-to-Toe Sculpted 3D Turntable Anatomy */}
-      <StaggerSection index={2} style={styles.atlasStage}>
+      <View style={styles.atlasStage}>
         <SculptedAnatomyStage
           hideSubHeader
           side={side}
@@ -492,13 +504,13 @@ export function TrainScreen({
             setInspectRegion(region);
           }}
         />
-      </StaggerSection>
+      </View>
 
       {/* Anti-Accidental-Touch Launch Dock (>= 12dp gap everywhere) */}
-      <StaggerSection
-        index={3}
+      <View
         style={{
           paddingHorizontal: spacing.xl,
+          paddingTop: spacing.xs,
           paddingBottom: spacing.sm,
           gap: spacing.sm,
         }}
@@ -511,24 +523,33 @@ export function TrainScreen({
           onPress={() => void handlePrimaryLaunch()}
         />
 
-        <TactileButton
-          testID="train-quick-fresh-btn"
-          label="Quick Fresh Workout"
-          secondaryMeta={activeSession ? 'Active workout running' : 'Tailored to recovery'}
-          variant="secondary"
-          onPress={() => setFreshSheetVisible(true)}
-        />
-
         {!activeSession ? (
+          <View style={[styles.secondaryDockRow, { gap: spacing.sm }]}>
+            <TactileButton
+              testID="train-quick-fresh-btn"
+              label="Quick Fresh"
+              variant="secondary"
+              style={styles.secondaryDockBtn}
+              onPress={() => setFreshSheetVisible(true)}
+            />
+            <TactileButton
+              testID="train-empty-workout-btn"
+              label="+ Empty Workout"
+              variant="secondary"
+              style={styles.secondaryDockBtn}
+              onPress={() => void handleEmptyLaunch()}
+            />
+          </View>
+        ) : (
           <TactileButton
-            testID="train-empty-workout-btn"
-            label="+ Empty Workout"
-            secondaryMeta="Build set-by-set"
+            testID="train-quick-fresh-btn"
+            label="Quick Fresh Workout"
+            secondaryMeta="Active workout running"
             variant="secondary"
-            onPress={() => void handleEmptyLaunch()}
+            onPress={() => setFreshSheetVisible(true)}
           />
-        ) : null}
-      </StaggerSection>
+        )}
+      </View>
 
       <MuscleDiveSheet
         visible={inspectRegion !== null}
@@ -633,11 +654,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  telemetryWell: {
+    borderWidth: 1,
+  },
   telemetryStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: 1,
     gap: 8,
   },
   catchUpBadge: {
@@ -650,6 +673,13 @@ const styles = StyleSheet.create({
   },
   atlasStage: {
     flex: 1,
-    minHeight: 260,
+    minHeight: 330,
+  },
+  secondaryDockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  secondaryDockBtn: {
+    flex: 1,
   },
 });

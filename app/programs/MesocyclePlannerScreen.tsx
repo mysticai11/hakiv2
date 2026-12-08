@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { programStudio } from '../../src/domain';
 import { formatDateShort } from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
@@ -16,8 +16,6 @@ import {
 import {
   AnimatedProgressBar,
   LIST_LAYOUT_SPRING,
-  StaggerSection,
-  spring,
   useScrollDepth,
 } from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
@@ -100,20 +98,17 @@ export function MesocyclePlannerScreen({ onBack }: MesocyclePlannerScreenProps):
         }}
         showsVerticalScrollIndicator={false}
       >
-        <StaggerSection index={0}>
-          <ScreenHeader
-            title="Training Blocks"
-            subtitle="Build progressive multi-week training cycles with automatic recovery weeks."
-            backLabel="Programs"
-            backTestID="meso-back-btn"
-            onBack={onBack}
-            scrollDividerStyle={scrollDepth.headerDividerStyle}
-          />
-        </StaggerSection>
+        <ScreenHeader
+          title="Training Blocks"
+          subtitle="Build progressive multi-week training cycles with automatic recovery weeks."
+          backLabel="Programs"
+          backTestID="meso-back-btn"
+          onBack={onBack}
+          scrollDividerStyle={scrollDepth.headerDividerStyle}
+        />
 
-        <StaggerSection
-          index={1}
-          layoutSpring
+        <Animated.View
+          layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
           style={[
             styles.card,
             elevation.surface,
@@ -169,14 +164,6 @@ export function MesocyclePlannerScreen({ onBack }: MesocyclePlannerScreenProps):
             {previewBlock.weeks.map((wk) => (
               <Animated.View
                 key={`${weeksStr}-${wk.index}-${wk.kind}`}
-                entering={
-                  reducedMotion
-                    ? undefined
-                    : FadeInDown.springify()
-                        .damping(spring.cardExpand.damping)
-                        .stiffness(spring.cardExpand.stiffness)
-                        .mass(spring.cardExpand.mass)
-                }
                 layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
                 style={styles.weekPreviewRow}
               >
@@ -197,28 +184,23 @@ export function MesocyclePlannerScreen({ onBack }: MesocyclePlannerScreenProps):
             loading={saving}
             onPress={() => void handleCreateBlock()}
           />
-        </StaggerSection>
+        </Animated.View>
 
-        <StaggerSection index={2}>
-          <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
-            SAVED BLOCKS
-          </Text>
-        </StaggerSection>
+        <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+          SAVED BLOCKS
+        </Text>
 
         {mesocycles.length === 0 ? (
-          <StaggerSection index={3}>
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
-              No saved training blocks yet. Start one above when ready.
-            </Text>
-          </StaggerSection>
+          <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
+            No saved training blocks yet. Start one above when ready.
+          </Text>
         ) : (
-          mesocycles.map((m, idx) => {
+          mesocycles.map((m) => {
             const progress = programStudio.getMesocycleProgress(m, todayKey);
             return (
-              <StaggerSection
+              <Animated.View
                 key={m.id}
-                index={idx + 3}
-                layoutSpring
+                layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
                 testID={`meso-card-${m.id}`}
                 style={[
                   styles.card,
@@ -255,7 +237,7 @@ export function MesocyclePlannerScreen({ onBack }: MesocyclePlannerScreenProps):
                     }}
                   />
                 </View>
-              </StaggerSection>
+              </Animated.View>
             );
           })
         )}

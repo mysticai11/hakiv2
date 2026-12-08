@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   interpolateColor,
@@ -50,14 +50,19 @@ export function EditorialToggle({
   const pressed = useSharedValue(0);
   const dragStart = useSharedValue(value ? 1 : 0);
   const crossedHalf = useSharedValue(value ? 1 : 0);
+  const isDragging = useSharedValue(0);
 
   useEffect(() => {
+    if (isDragging.value) return;
+    const target = value ? 1 : 0;
     if (reducedMotion) {
-      progress.value = value ? 1 : 0;
+      progress.value = target;
       return;
     }
-    progress.value = withSpring(value ? 1 : 0, motion.springs.switch);
-  }, [value, reducedMotion, progress, motion.springs.switch]);
+    if (Math.abs(progress.value - target) > 0.01) {
+      progress.value = withSpring(target, motion.springs.switch);
+    }
+  }, [value, isDragging, reducedMotion, progress, motion.springs.switch]);
 
   const commitToggle = useCallback(
     (next: boolean) => {
@@ -76,10 +81,11 @@ export function EditorialToggle({
     () =>
       Gesture.Pan()
         .enabled(!disabled)
-        .activeOffsetX([-6, 6])
+        .activeOffsetX([-8, 8])
         .failOffsetY([-12, 12])
         .onBegin(() => {
           'worklet';
+          isDragging.value = 1;
           dragStart.value = progress.value;
           crossedHalf.value = progress.value >= 0.5 ? 1 : 0;
           if (!reducedMotion) {
@@ -112,6 +118,7 @@ export function EditorialToggle({
         })
         .onFinalize(() => {
           'worklet';
+          isDragging.value = 0;
           if (!reducedMotion) {
             pressed.value = withSpring(0, motion.springs.press);
           } else {
@@ -124,6 +131,7 @@ export function EditorialToggle({
       disabled,
       dragStart,
       fireDetent,
+      isDragging,
       motion.springs.press,
       motion.springs.switch,
       pressed,
@@ -172,51 +180,55 @@ export function EditorialToggle({
     commitToggle(!value);
   };
 
-  return (
-    <GestureDetector gesture={panGesture}>
-      <Press
-        testID={testID}
-        depth={0}
-        haptics={false}
-        accessibilityRole="switch"
-        accessibilityLabel={accessibilityLabel}
-        accessibilityState={{ checked: value, disabled }}
-        disabled={disabled}
-        hitSlop={4}
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        onPress={handleToggle}
+  const toggleContent = (
+    <Press
+      testID={testID}
+      depth={0}
+      haptics={false}
+      accessibilityRole="switch"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ checked: value, disabled }}
+      disabled={disabled}
+      hitSlop={4}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      onPress={handleToggle}
+      style={[
+        styles.hitArea,
+        {
+          minWidth: targets.toggleHit,
+          minHeight: targets.toggleHit,
+        },
+      ]}
+    >
+      <Animated.View
         style={[
-          styles.hitArea,
+          styles.track,
+          trackAnimStyle,
           {
-            minWidth: targets.toggleHit,
-            minHeight: targets.toggleHit,
+            borderRadius: radii.pill,
           },
         ]}
       >
         <Animated.View
           style={[
-            styles.track,
-            trackAnimStyle,
+            styles.thumb,
+            thumbAnimStyle,
+            elevation.surface,
             {
               borderRadius: radii.pill,
             },
           ]}
-        >
-          <Animated.View
-            style={[
-              styles.thumb,
-              thumbAnimStyle,
-              elevation.surface,
-              {
-                borderRadius: radii.pill,
-              },
-            ]}
-          />
-        </Animated.View>
-      </Press>
-    </GestureDetector>
+        />
+      </Animated.View>
+    </Press>
   );
+
+  if (Platform.OS === 'web') {
+    return toggleContent;
+  }
+
+  return <GestureDetector gesture={panGesture}>{toggleContent}</GestureDetector>;
 }
 
 /**

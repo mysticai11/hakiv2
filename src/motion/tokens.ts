@@ -28,6 +28,7 @@ export const spring = {
 
 export const dur = {
   instant: MOTION.durationMs.instant,
+  cardHold: MOTION.durationMs.cardHold,
   hitStop: MOTION.durationMs.hitStop,
   shakeStep: MOTION.durationMs.shakeStep,
   tap: MOTION.durationMs.tap,
@@ -63,26 +64,26 @@ export const ease = {
 
 /** Press depth (scale-down amount), physical depression travel (dp), and 3D card tilt (deg). */
 export const press = {
-  button: 0.048,
-  card: 0.028,
-  tiltCard: 3.5,
+  button: 0.045,
+  card: 0.025,
+  tiltCard: 0,
   displacementButton: 1.5,
-  displacementCard: 1.0,
+  displacementCard: 0.8,
 } as const;
 
 /** Stagger choreography — capped at `max` items so long lists stay immediate. */
 export const stagger = {
-  step: 48,
-  fastStep: 32,
+  step: 56,
+  fastStep: 36,
   max: 5,
-  delayFor: (index: number, stepMs = 48): number => Math.min(Math.max(0, index), 5) * stepMs,
+  delayFor: (index: number, stepMs = 56): number => Math.min(Math.max(0, index), 5) * stepMs,
 } as const;
 
 /** Spatial offsets used across screen transitions and choreographed reveals. */
 export const spatial = {
-  liftY: 14,
-  screenSlideX: 28,
-  tabSlideX: 18,
-  modalScale: 0.965,
-  parallaxRatio: 0.18,
+  liftY: 26,
+  screenSlideX: 44,
+  tabSlideX: 32,
+  modalScale: 0.95,
+  parallaxRatio: 0.22,
 } as const;

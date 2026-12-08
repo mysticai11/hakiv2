@@ -41,7 +41,6 @@ import {
   MotionInput,
   Press,
   RollingNumber,
-  StaggerSection,
   press,
   useScrollDepth,
 } from '../../src/motion';
@@ -483,7 +482,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
           </View>
         </ExpandableSection>
 
-        <StaggerSection index={0} style={{ gap: spacing.xs }}>
+        <View style={{ gap: spacing.xs }}>
           <MotionInput
             testID="split-name-input"
             accessibilityLabel="Weekly plan name"
@@ -493,11 +492,10 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
             placeholder="Custom Split Name"
             inputStyle={{ fontFamily: fonts.sansSemiBold }}
           />
-        </StaggerSection>
+        </View>
 
         {/* Live Analysis Ribbon */}
-        <StaggerSection
-          index={1}
+        <View
           testID="split-analysis-ribbon"
           style={[
             styles.ribbon,
@@ -539,7 +537,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
               textStyle={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}
             />
           </View>
-        </StaggerSection>
+        </View>
 
         {saveBanner ? (
           <Text
@@ -562,9 +560,8 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
 
         {/* Science-Backed Suggestions + Non-Punitive Skip Controls */}
         {addMissingSuggestions.length > 0 ? (
-          <StaggerSection
-            index={2}
-            layoutSpring
+          <Animated.View
+            layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
             testID="split-gaps-card"
             style={[
               styles.card,
@@ -684,7 +681,7 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
                 </View>
               );
             })}
-          </StaggerSection>
+          </Animated.View>
         ) : (
           <Text
             style={{
@@ -1248,7 +1245,8 @@ export function SplitSimulatorScreen({ onBack }: SplitSimulatorScreenProps): Rea
               key={tpl.id}
               testID={`split-template-${tpl.id}`}
               depth={press.card}
-              tilt={press.tiltCard}
+              scaleOnTap="card"
+              tilt={0}
               haptics={false}
               accessibilityRole="button"
               accessibilityLabel={`Load ${tpl.name}`}

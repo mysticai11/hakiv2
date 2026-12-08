@@ -1,14 +1,6 @@
 import React from 'react';
-import { type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
-  FadeIn,
-  FadeInDown,
-  FadeInLeft,
-  FadeInRight,
-  FadeInUp,
-  FadeOut,
-  FadeOutLeft,
-  FadeOutRight,
   LinearTransition,
   useAnimatedStyle,
   useReducedMotion,
@@ -18,16 +10,20 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '../theme';
 import { Press } from './Press';
-import { dur, ease, press as pressTokens, spatial, spring, stagger } from './tokens';
+import { press as pressTokens, spatial, spring, stagger } from './tokens';
 
 /**
  * Shared critically-damped structural layout transition for dynamic lists,
  * expanding cards, and reflowing form sections (`zeta >= 0.90`).
+ * Guarded to `undefined` on Web where Reanimated layout transitions can glitch inside ScrollViews.
  */
-export const LIST_LAYOUT_SPRING = LinearTransition.springify()
-  .damping(spring.cardExpand.damping)
-  .stiffness(spring.cardExpand.stiffness)
-  .mass(spring.cardExpand.mass);
+export const LIST_LAYOUT_SPRING =
+  Platform.OS === 'web'
+    ? undefined
+    : LinearTransition.springify()
+        .damping(spring.cardExpand.damping)
+        .stiffness(spring.cardExpand.stiffness)
+        .mass(spring.cardExpand.mass);
 
 export type StagePersonality = 'lift' | 'depth' | 'forward' | 'backward' | 'sheet' | 'fade';
 
@@ -43,7 +39,8 @@ export interface MotionStageProps {
 
 /**
  * Screen & view-mode choreography container:
- * Runs compositor-only (`transform` + `opacity`) critically-damped spring entrance transitions,
+ * Runs compositor-only (`transform` + `opacity`) critically-damped spring entrance transitions
+ * via explicit `useSharedValue` (identical 120Hz behavior on Web and Native),
  * and becomes instant under Reduce Motion.
  */
 export function MotionStage({
@@ -92,7 +89,7 @@ export function MotionStage({
       case 'sheet':
         return {
           opacity: Math.min(1, t * 1.35),
-          transform: [{ translateY: (1 - t) * (spatial.liftY * 1.5) }],
+          transform: [{ translateY: (1 - t) * (spatial.liftY * 1.6) }],
         };
       case 'fade':
         return {
@@ -102,7 +99,10 @@ export function MotionStage({
       default:
         return {
           opacity: Math.min(1, t * 1.25),
-          transform: [{ translateY: (1 - t) * spatial.liftY }],
+          transform: [
+            { translateY: (1 - t) * spatial.liftY },
+            { scale: 0.978 + t * 0.022 },
+          ],
         };
     }
   }, [personality, reducedMotion]);
@@ -126,7 +126,8 @@ export interface StaggerSectionProps {
 }
 
 /**
- * Controlled staggered section reveal backed by critically-damped screen springs.
+ * Controlled staggered section reveal backed by explicit shared-value critically-damped
+ * screen springs so entrance choreography is unmistakably smooth on both Web and Native.
  */
 export function StaggerSection({
   index,
@@ -138,48 +139,58 @@ export function StaggerSection({
 }: StaggerSectionProps): React.JSX.Element {
   const reducedMotion = Boolean(useReducedMotion());
   const delayMs = stagger.delayFor(index, stagger.step);
+  const progress = useSharedValue(reducedMotion ? 1 : 0);
 
-  const entering = React.useMemo(() => {
-    if (reducedMotion) return undefined;
+  React.useEffect(() => {
+    if (reducedMotion) {
+      progress.value = 1;
+      return;
+    }
+    progress.value = 0;
+    const anim = withSpring(1, spring.screen);
+    progress.value = delayMs > 0 ? withDelay(delayMs, anim) : anim;
+  }, [delayMs, reducedMotion, progress]);
+
+  const animatedStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    const t = progress.value;
+    const opacity = Math.min(1, t * 1.3);
+    const scale = 0.972 + t * 0.028;
     switch (direction) {
       case 'down':
-        return FadeInUp.delay(delayMs)
-          .springify()
-          .damping(spring.screen.damping)
-          .stiffness(spring.screen.stiffness)
-          .mass(spring.screen.mass);
+        return {
+          opacity,
+          transform: [{ translateY: -(1 - t) * spatial.liftY }, { scale }],
+        };
       case 'right':
-        return FadeInRight.delay(delayMs)
-          .springify()
-          .damping(spring.screen.damping)
-          .stiffness(spring.screen.stiffness)
-          .mass(spring.screen.mass);
+        return {
+          opacity,
+          transform: [{ translateX: (1 - t) * spatial.screenSlideX }, { scale }],
+        };
       case 'left':
-        return FadeInLeft.delay(delayMs)
-          .springify()
-          .damping(spring.screen.damping)
-          .stiffness(spring.screen.stiffness)
-          .mass(spring.screen.mass);
+        return {
+          opacity,
+          transform: [{ translateX: -(1 - t) * spatial.screenSlideX }, { scale }],
+        };
       case 'fade':
-        return FadeIn.delay(delayMs).duration(dur.component).easing(ease.out);
+        return {
+          opacity: t,
+        };
       case 'up':
       default:
-        return FadeInDown.delay(delayMs)
-          .springify()
-          .damping(spring.screen.damping)
-          .stiffness(spring.screen.stiffness)
-          .mass(spring.screen.mass);
+        return {
+          opacity,
+          transform: [{ translateY: (1 - t) * spatial.liftY }, { scale }],
+        };
     }
-  }, [delayMs, direction, reducedMotion]);
+  }, [direction, reducedMotion]);
 
   return (
     <Animated.View
       testID={testID}
-      entering={entering}
       layout={!reducedMotion && layoutSpring ? LIST_LAYOUT_SPRING : undefined}
-      style={style}
     >
-      {children}
+      <Animated.View style={[style, animatedStyle]}>{children}</Animated.View>
     </Animated.View>
   );
 }
@@ -194,8 +205,9 @@ export interface DirectionPanelProps {
 }
 
 /**
- * Direction-aware spatial content swapper with critically-damped spring arrival
- * for sub-tabs, calendar months, onboarding steps, and exercise transitions.
+ * Direction-aware spatial content swapper using ONE persistent `Animated.View` driven by
+ * `useSharedValue` (`spring.screen`) — eliminates dual-mount stacking/ghosting on Web and Native
+ * while delivering unmistakable directional slide + subtle depth scale on every tab/step switch.
  */
 export function DirectionPanel({
   activeKey,
@@ -204,30 +216,35 @@ export function DirectionPanel({
   children,
 }: DirectionPanelProps): React.JSX.Element {
   const reducedMotion = Boolean(useReducedMotion());
+  const progress = useSharedValue(1);
+  const dirShared = useSharedValue<number>(direction);
+  const prevKeyRef = React.useRef(activeKey);
 
-  const entering = reducedMotion
-    ? undefined
-    : direction >= 0
-      ? FadeInRight.springify()
-          .damping(spring.screen.damping)
-          .stiffness(spring.screen.stiffness)
-          .mass(spring.screen.mass)
-      : FadeInLeft.springify()
-          .damping(spring.screen.damping)
-          .stiffness(spring.screen.stiffness)
-          .mass(spring.screen.mass);
+  React.useEffect(() => {
+    if (prevKeyRef.current === activeKey) return;
+    prevKeyRef.current = activeKey;
+    if (reducedMotion) {
+      progress.value = 1;
+      return;
+    }
+    dirShared.value = direction >= 0 ? 1 : -1;
+    progress.value = 0;
+    progress.value = withSpring(1, spring.screen);
+  }, [activeKey, direction, dirShared, progress, reducedMotion]);
 
-  const exiting = reducedMotion
-    ? undefined
-    : direction >= 0
-      ? FadeOutLeft.duration(dur.exit).easing(ease.exit)
-      : FadeOutRight.duration(dur.exit).easing(ease.exit);
+  const animatedStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    const t = progress.value;
+    return {
+      opacity: 0.2 + t * 0.8,
+      transform: [
+        { translateX: (1 - t) * spatial.screenSlideX * dirShared.value },
+        { scale: 0.976 + t * 0.024 },
+      ],
+    };
+  }, [reducedMotion]);
 
-  return (
-    <Animated.View key={activeKey} entering={entering} exiting={exiting} style={style}>
-      {children}
-    </Animated.View>
-  );
+  return <Animated.View style={[style, animatedStyle]}>{children}</Animated.View>;
 }
 
 export interface ExpandableSectionProps {
@@ -245,22 +262,37 @@ export function ExpandableSection({
   children,
 }: ExpandableSectionProps): React.JSX.Element | null {
   const reducedMotion = Boolean(useReducedMotion());
+  const progress = useSharedValue(expanded ? 1 : 0);
+
+  React.useEffect(() => {
+    if (!expanded) {
+      progress.value = 0;
+      return;
+    }
+    if (reducedMotion) {
+      progress.value = 1;
+      return;
+    }
+    progress.value = 0;
+    progress.value = withSpring(1, spring.cardExpand);
+  }, [expanded, progress, reducedMotion]);
+
+  const animatedStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    const t = progress.value;
+    return {
+      opacity: Math.min(1, t * 1.3),
+      transform: [
+        { translateY: (1 - t) * 18 },
+        { scale: 0.97 + t * 0.03 },
+      ],
+    };
+  }, [reducedMotion]);
+
   if (!expanded) return null;
   return (
-    <Animated.View
-      entering={
-        reducedMotion
-          ? undefined
-          : FadeInDown.springify()
-              .damping(spring.cardExpand.damping)
-              .stiffness(spring.cardExpand.stiffness)
-              .mass(spring.cardExpand.mass)
-      }
-      exiting={reducedMotion ? undefined : FadeOut.duration(dur.exit).easing(ease.exit)}
-      layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
-      style={style}
-    >
-      {children}
+    <Animated.View layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}>
+      <Animated.View style={[style, animatedStyle]}>{children}</Animated.View>
     </Animated.View>
   );
 }
@@ -286,7 +318,7 @@ export function MotionCard({
   onPress,
   selected = false,
   elevated = false,
-  tilt = true,
+  tilt = false,
   layoutSpring = false,
   style,
   testID,
