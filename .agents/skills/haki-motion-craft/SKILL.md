@@ -58,4 +58,11 @@ Every pushed studio screen (`SplitSimulator`, `MesocyclePlanner`, `WorkoutDetail
 ## 8. ESLint Token & Verification Discipline
 
 - Never write hex colors, `rgba(...)`, physical `marginLeft`/`Right`, `.toFixed()`, inline `kg`/`lb`, `runOnJS`, or raw numeric animation `duration` literals outside `src/theme/` and `src/domain/formatters/`. Register every animation timing in `MOTION.durationMs` and keep every `MOTION.springs` entry critically damped (`zeta >= 0.90`).
+
+## 9. `HAKI_Motion_Kit` Primitives & Reanimated 4 Bridge (`src/motion/*`)
+
+- **Standardized Motion Kit:** Place portable physics primitives in `src/motion/` (adapted from `docs/blueprint/motion-kit/`): `<Press>` (volume-preserving squash `sy = 1 - depth * d`, `sx = 1 + (1 - sy) * 0.45`, `perspective: 800` corner tilt, forwarding `testID` / `accessibility*` / `hitSlop`), `<Rail>` (single-label `interpolateColor`, velocity smear `scaleX`/`scaleY`, logarithmic edge rubber-band, projected-velocity snap, pan edge safety `activeOffsetX: [-6, 6]` / `failOffsetY: [-12, 12]`), `<RollingNumber>` (right-anchored character `Glyph` odometer keyed from right), `useHoldRepeat` (`400 ms -> 120 ms -> 60 ms` halts at `min`/`max`), `useRestTimer` (`Date.now()` end-timestamp), and `haptics.ts` (70 ms tick gate bridged directly to `hapticsEnabled` in `src/native/haptics.ts`).
+- **Reanimated 4 & ESLint Compliance:** Always import `scheduleOnRN` from `react-native-worklets` (NEVER `runOnJS` from `react-native-reanimated`), route unit math/formatting cleanly through `src/domain/formatters/` (zero `.toFixed()` or inline unit literals in `src/motion/`), and consume animation timings from `MOTION.durationMs`.
+- **Authentic GPU Radial Theme Wipe (`ThemeWipeOverlay`):** Theme transitions must animate a true circular GPU iris reveal anchored to the tapped toggle coordinates (`radial` shader + soft rim luminance over `MOTION.durationMs.slow`), never a 1-frame translucent alpha flash, degrading instantly under `useReducedMotion()`.
+- **Verification Gate:** Run `bash scripts/verify-motion.sh` (scanning both `src/` and `app/`) alongside `CI=true npm.cmd run verify`.
 - Verify every brick with `npm.cmd run verify` AND `npm.cmd run build` (cleaning `dist/` after check).
