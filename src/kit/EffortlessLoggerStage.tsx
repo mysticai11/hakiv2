@@ -12,6 +12,7 @@ import Animated, {
   useSharedValue,
   withSequence,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
@@ -29,6 +30,8 @@ import {
   LIST_LAYOUT_SPRING,
   Press,
   RollingNumber,
+  dur,
+  ease,
   formatClock,
   haptic,
   press,
@@ -128,6 +131,8 @@ function AnimatedSetPill({
   const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
   const focusSpring = useSharedValue(isCurrent ? 1 : 0);
   const popScale = useSharedValue(1);
+  const fillSweep = useSharedValue(setItem.isCompleted ? 1 : 0);
+  const [pillWidth, setPillWidth] = useState(0);
   const prevCompletedRef = useRef(setItem.isCompleted);
 
   useEffect(() => {
@@ -141,13 +146,23 @@ function AnimatedSetPill({
   useEffect(() => {
     const justCompleted = !prevCompletedRef.current && setItem.isCompleted;
     prevCompletedRef.current = setItem.isCompleted;
-    if (justCompleted && !reducedMotion) {
-      popScale.value = withSequence(
-        withSpring(1.06, spring.detent),
-        withSpring(1, spring.settle)
-      );
+    if (setItem.isCompleted) {
+      if (reducedMotion) {
+        fillSweep.value = 1;
+      } else if (justCompleted) {
+        fillSweep.value = 0;
+        fillSweep.value = withTiming(1, { duration: dur.base, easing: ease.out });
+        popScale.value = withSequence(
+          withSpring(1.06, spring.detent),
+          withSpring(1, spring.settle)
+        );
+      } else {
+        fillSweep.value = 1;
+      }
+    } else {
+      fillSweep.value = reducedMotion ? 0 : withTiming(0, { duration: dur.fast, easing: ease.out });
     }
-  }, [popScale, reducedMotion, setItem.isCompleted]);
+  }, [fillSweep, popScale, reducedMotion, setItem.isCompleted]);
 
   const pillAnimStyle = useAnimatedStyle(() => {
     if (reducedMotion) return {};
@@ -158,6 +173,21 @@ function AnimatedSetPill({
       ],
     };
   }, [reducedMotion]);
+
+  const fillSweepStyle = useAnimatedStyle(() => {
+    const p = Math.max(0, Math.min(1, fillSweep.value));
+    if (pillWidth <= 0) {
+      return {
+        opacity: p > 0.01 ? 1 : 0,
+        transform: [{ scaleX: Math.max(0.001, p) }],
+      };
+    }
+    const tx = -((1 - p) * pillWidth) / 2;
+    return {
+      opacity: p > 0.01 ? 1 : 0,
+      transform: [{ translateX: tx }, { scaleX: Math.max(0.001, p) }],
+    };
+  }, [pillWidth]);
 
   const prefix = setItem.isCompleted ? '✓ ' : '';
   const tag =
@@ -178,6 +208,10 @@ function AnimatedSetPill({
         accessibilityState={{ selected: isCurrent }}
         haptics={false}
         onPress={onSelect}
+        onLayout={(e) => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0 && w !== pillWidth) setPillWidth(w);
+        }}
         style={[
           styles.setPill,
           {
@@ -185,11 +219,8 @@ function AnimatedSetPill({
             paddingHorizontal: spacing.md,
             borderRadius: radii.pill,
             borderWidth: 1,
-            backgroundColor: setItem.isCompleted
-              ? palette.sageSoft
-              : isCurrent
-                ? palette.accentSoft
-                : palette.well,
+            overflow: 'hidden',
+            backgroundColor: isCurrent ? palette.accentSoft : palette.well,
             borderColor: isCurrent
               ? palette.accent
               : setItem.isCompleted
@@ -198,6 +229,14 @@ function AnimatedSetPill({
           },
         ]}
       >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: palette.sageSoft },
+            fillSweepStyle,
+          ]}
+        />
         <Text
           style={[
             styles.tabnum,
@@ -237,7 +276,7 @@ export function EffortlessLoggerStage({
   activeSetIndex,
   restRemainingSec,
   restTotalSec,
-  canUndoLastLog,
+  canUndoLastLog: _canUndoLastLog,
   onSelectSet,
   onSelectExercise,
   onSwapExercise,
@@ -275,10 +314,21 @@ export function EffortlessLoggerStage({
   const onUndoLastLogRef = useRef(onUndoLastLog);
   onUndoLastLogRef.current = onUndoLastLog;
 
+  const [ctaMorphing, setCtaMorphing] = useState(false);
+  const ctaMorphTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queueDeckProgress = useSharedValue(0);
   const exEnterProgress = useSharedValue(1);
   const exEnterDir = useSharedValue(1);
   const nextCardProgress = useSharedValue(0);
+  const stepperRecoilY = useSharedValue(0);
+
+  useEffect(() => {
+    return () => {
+      if (ctaMorphTimerRef.current) {
+        clearTimeout(ctaMorphTimerRef.current);
+      }
+    };
+  }, []);
 
   const setWeightDraft = (next: string | null) => {
     editingWeightRef.current = next;
@@ -456,6 +506,13 @@ export function EffortlessLoggerStage({
     };
   }, [reducedMotion]);
 
+  const stepperRecoilStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    return {
+      transform: [{ translateY: stepperRecoilY.value }],
+    };
+  }, [reducedMotion]);
+
   if (!activeExercise || !activeSet || !viewState) {
     return (
       <View style={[styles.emptyWrap, { paddingHorizontal: spacing.xl, gap: spacing.md }]}>
@@ -558,9 +615,7 @@ export function EffortlessLoggerStage({
   const primaryCtaLabel = viewState.primaryCtaLabel;
   const displayWeightSummary =
     formattedWeight.length > 0 ? formattedWeight : isBodyweightExercise ? 'BW' : 'Enter load';
-  const primaryCtaMeta = canUndoLastLog
-    ? `${displayWeightSummary} × ${activeSet.reps}`
-    : `${displayWeightSummary} × ${activeSet.reps}   ${formatRest(activeExercise.defaultRestSec)}`;
+  const primaryCtaMeta = `${displayWeightSummary} × ${activeSet.reps}   ${formatRest(activeExercise.defaultRestSec)}`;
 
   const handleSelectExercise = (idx: number) => {
     if (idx === safeExIdx) return;
@@ -657,7 +712,7 @@ export function EffortlessLoggerStage({
                   testID="rest-add-30-btn"
                   accessibilityRole="button"
                   accessibilityLabel="Add 30 seconds rest"
-                  hitSlop={6}
+                  hitSlop={8}
                   haptics={false}
                   onPress={() => {
                     haptic.light();
@@ -686,7 +741,7 @@ export function EffortlessLoggerStage({
                   testID="rest-skip-btn"
                   accessibilityRole="button"
                   accessibilityLabel="Skip active rest timer"
-                  hitSlop={6}
+                  hitSlop={8}
                   haptics={false}
                   onPress={() => {
                     haptic.tick();
@@ -700,7 +755,7 @@ export function EffortlessLoggerStage({
                     },
                   ]}
                 >
-                  <Svg width={14} height={14} viewBox="0 0 14 14" fill="none">
+                  <Svg width={12} height={12} viewBox="0 0 14 14" fill="none">
                     <Path
                       d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5"
                       stroke={palette.inkSecondary}
@@ -950,285 +1005,291 @@ export function EffortlessLoggerStage({
             </Press>
           </ScrollView>
 
-          {/* Compact Weight Input Slab (48dp Hold-to-Step + RollingNumber + Tap-to-Type) */}
-          <Animated.View
-            layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
-            style={[
-              styles.inputSlab,
-              weightFocused ? elevation.floating : elevation.raised,
-              {
-                backgroundColor: palette.surface,
-                borderColor: weightFocused ? palette.accentBorder : palette.hairline,
-                borderTopColor: weightFocused ? palette.accent : palette.bevelTop,
-                borderRadius: radii.lg,
-                padding: spacing.sm,
-                gap: spacing.sm,
-              },
-            ]}
-          >
-            <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
-              <Defs>
-                <LinearGradient id="weightSlabGrad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.92" />
-                  <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.98" />
-                </LinearGradient>
-              </Defs>
-              <Rect width="100%" height="100%" rx={radii.lg} fill="url(#weightSlabGrad)" />
-            </Svg>
-            <Press
-              testID="weight-step-minus"
-              accessibilityRole="button"
-              accessibilityLabel="Decrease weight"
-              haptics={false}
-              depth={press.button}
-              onPressIn={weightMinusHold.start}
-              onPressOut={weightMinusHold.stop}
+          {/* Compact Weight Input Slab (48dp Hold-to-Step + RollingNumber + Sympathetic Recoil) */}
+          <Animated.View layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}>
+            <Animated.View
               style={[
-                styles.stepperBtn,
+                styles.inputSlab,
+                weightFocused ? elevation.floating : elevation.raised,
                 {
-                  minHeight: targets.stepper,
-                  minWidth: targets.stepper,
-                  borderRadius: radii.md,
-                  backgroundColor: palette.surfaceElevated,
-                  borderColor: palette.hairlineStrong,
+                  backgroundColor: palette.surface,
+                  borderColor: weightFocused ? palette.accentBorder : palette.hairline,
+                  borderTopColor: weightFocused ? palette.accent : palette.bevelTop,
+                  borderRadius: radii.lg,
+                  padding: spacing.sm,
+                  gap: spacing.sm,
                 },
+                stepperRecoilStyle,
               ]}
             >
-              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
-                −
-              </Text>
-            </Press>
-
-            <View style={styles.inputCenter}>
-              <Text
-                style={{
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.monoRegular,
-                  fontSize: typeScale.monoMicro.fontSize,
-                  letterSpacing: 0.4,
-                }}
+              <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+                <Defs>
+                  <LinearGradient id="weightSlabGrad" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.92" />
+                    <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.98" />
+                  </LinearGradient>
+                </Defs>
+                <Rect width="100%" height="100%" rx={radii.lg} fill="url(#weightSlabGrad)" />
+              </Svg>
+              <Press
+                testID="weight-step-minus"
+                accessibilityRole="button"
+                accessibilityLabel="Decrease weight"
+                haptics={false}
+                depth={press.button}
+                onPressIn={weightMinusHold.start}
+                onPressOut={weightMinusHold.stop}
+                style={[
+                  styles.stepperBtn,
+                  {
+                    minHeight: targets.stepper,
+                    minWidth: targets.stepper,
+                    borderRadius: radii.md,
+                    backgroundColor: palette.surfaceElevated,
+                    borderColor: palette.hairlineStrong,
+                  },
+                ]}
               >
-                {`LOAD (${unit.toUpperCase()})`}
-              </Text>
-              <View style={styles.valueStack}>
-                {!weightFocused ? (
-                  <View pointerEvents="none" style={styles.rollingOverlay}>
-                    <RollingNumber
-                      value={weightDisplayStr}
-                      numeric={activeSet.weightKg ?? 0}
-                      lineHeight={typeScale.statHero.lineHeight}
-                      textStyle={{
-                        color: activeSet.weightKg === null && !isBodyweightExercise ? palette.inkTertiary : palette.inkPrimary,
-                        fontFamily: fonts.displayMedium,
-                        fontSize: typeScale.statHero.fontSize,
-                        fontVariant: ['tabular-nums'],
-                      }}
-                    />
-                  </View>
-                ) : null}
-                <TextInput
-                  testID="weight-input"
-                  accessibilityLabel={`Weight in ${unit}`}
-                  accessibilityHint={`Enter load in ${unit}`}
-                  keyboardType="decimal-pad"
-                  returnKeyType="next"
-                  placeholder={isBodyweightExercise ? 'BW' : '—'}
-                  placeholderTextColor={palette.inkTertiary}
-                  value={editingWeight ?? formattedWeight}
-                  onFocus={() => {
-                    setWeightFocused(true);
-                    setWeightDraft(formattedWeight);
-                  }}
-                  onChangeText={setWeightDraft}
-                  onBlur={() => {
-                    setWeightFocused(false);
-                    const draft = editingWeightRef.current;
-                    if (draft !== null) commitWeightText(draft);
-                  }}
-                  onSubmitEditing={() => {
-                    setWeightFocused(false);
-                    const draft = editingWeightRef.current;
-                    if (draft !== null) commitWeightText(draft);
-                    repsInputRef.current?.focus();
-                  }}
-                  caretHidden={!weightFocused}
-                  style={[
-                    styles.heroInput,
-                    {
-                      color: palette.inkPrimary,
-                      fontFamily: fonts.displayMedium,
-                      fontSize: typeScale.statHero.fontSize,
-                      lineHeight: typeScale.statHero.lineHeight,
-                      opacity: weightFocused ? 1 : 0,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
+                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
+                  −
+                </Text>
+              </Press>
 
-            <Press
-              testID="weight-step-plus"
-              accessibilityRole="button"
-              accessibilityLabel="Increase weight"
-              haptics={false}
-              depth={press.button}
-              onPressIn={weightPlusHold.start}
-              onPressOut={weightPlusHold.stop}
-              style={[
-                styles.stepperBtn,
-                {
-                  minHeight: targets.stepper,
-                  minWidth: targets.stepper,
-                  borderRadius: radii.md,
-                  backgroundColor: palette.surfaceElevated,
-                  borderColor: palette.hairlineStrong,
-                },
-              ]}
-            >
-              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
-                +
-              </Text>
-            </Press>
-          </Animated.View>
-
-          {/* Compact Reps Input Slab (48dp Hold-to-Step + RollingNumber) */}
-          <Animated.View
-            layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
-            style={[
-              styles.inputSlab,
-              repsFocused ? elevation.floating : elevation.raised,
-              {
-                backgroundColor: palette.surface,
-                borderColor: repsFocused ? palette.accentBorder : palette.hairline,
-                borderTopColor: repsFocused ? palette.accent : palette.bevelTop,
-                borderRadius: radii.lg,
-                padding: spacing.sm,
-                gap: spacing.sm,
-                marginTop: spacing.xs,
-              },
-            ]}
-          >
-            <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
-              <Defs>
-                <LinearGradient id="repsSlabGrad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.92" />
-                  <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.98" />
-                </LinearGradient>
-              </Defs>
-              <Rect width="100%" height="100%" rx={radii.lg} fill="url(#repsSlabGrad)" />
-            </Svg>
-            <Press
-              testID="reps-step-minus"
-              accessibilityRole="button"
-              accessibilityLabel="Decrease reps"
-              haptics={false}
-              depth={press.button}
-              onPressIn={repsMinusHold.start}
-              onPressOut={repsMinusHold.stop}
-              style={[
-                styles.stepperBtn,
-                {
-                  minHeight: targets.stepper,
-                  minWidth: targets.stepper,
-                  borderRadius: radii.md,
-                  backgroundColor: palette.surfaceElevated,
-                  borderColor: palette.hairlineStrong,
-                },
-              ]}
-            >
-              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
-                −
-              </Text>
-            </Press>
-
-            <View style={styles.inputCenter}>
-              <Text
-                style={{
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.monoRegular,
-                  fontSize: typeScale.monoMicro.fontSize,
-                  letterSpacing: 0.4,
-                }}
-              >
-                REPS COMPLETED
-              </Text>
-              <View style={styles.valueStack}>
-                {!repsFocused ? (
-                  <View pointerEvents="none" style={styles.rollingOverlay}>
-                    <RollingNumber
-                      value={String(activeSet.reps)}
-                      numeric={activeSet.reps}
-                      lineHeight={typeScale.statHero.lineHeight}
-                      textStyle={{
+              <View style={styles.inputCenter}>
+                <Text
+                  style={{
+                    color: palette.inkSecondary,
+                    fontFamily: fonts.monoRegular,
+                    fontSize: typeScale.monoMicro.fontSize,
+                    letterSpacing: 0.4,
+                  }}
+                >
+                  {`LOAD (${unit.toUpperCase()})`}
+                </Text>
+                <View style={styles.valueStack}>
+                  {!weightFocused ? (
+                    <View pointerEvents="none" style={styles.rollingOverlay}>
+                      <RollingNumber
+                        value={weightDisplayStr}
+                        numeric={activeSet.weightKg ?? 0}
+                        lineHeight={typeScale.statHero.lineHeight}
+                        textStyle={{
+                          color: activeSet.weightKg === null && !isBodyweightExercise ? palette.inkTertiary : palette.inkPrimary,
+                          fontFamily: fonts.displayMedium,
+                          fontSize: typeScale.statHero.fontSize,
+                          fontVariant: ['tabular-nums'],
+                        }}
+                      />
+                    </View>
+                  ) : null}
+                  <TextInput
+                    testID="weight-input"
+                    accessibilityLabel={`Weight in ${unit}`}
+                    accessibilityHint={`Enter load in ${unit}`}
+                    keyboardType="decimal-pad"
+                    returnKeyType="next"
+                    placeholder={isBodyweightExercise ? 'BW' : '—'}
+                    placeholderTextColor={palette.inkTertiary}
+                    value={editingWeight ?? formattedWeight}
+                    onFocus={() => {
+                      setWeightFocused(true);
+                      setWeightDraft(formattedWeight);
+                    }}
+                    onChangeText={setWeightDraft}
+                    onBlur={() => {
+                      setWeightFocused(false);
+                      const draft = editingWeightRef.current;
+                      if (draft !== null) commitWeightText(draft);
+                    }}
+                    onSubmitEditing={() => {
+                      setWeightFocused(false);
+                      const draft = editingWeightRef.current;
+                      if (draft !== null) commitWeightText(draft);
+                      repsInputRef.current?.focus();
+                    }}
+                    caretHidden={!weightFocused}
+                    style={[
+                      styles.heroInput,
+                      {
                         color: palette.inkPrimary,
                         fontFamily: fonts.displayMedium,
                         fontSize: typeScale.statHero.fontSize,
-                        fontVariant: ['tabular-nums'],
-                      }}
-                    />
-                  </View>
-                ) : null}
-                <TextInput
-                  ref={repsInputRef}
-                  testID="reps-input"
-                  accessibilityLabel="Reps completed"
-                  accessibilityHint="Enter number of repetitions completed"
-                  keyboardType="number-pad"
-                  returnKeyType="done"
-                  value={editingReps ?? String(activeSet.reps)}
-                  onFocus={() => {
-                    setRepsFocused(true);
-                    setRepsDraft(String(activeSet.reps));
-                  }}
-                  onChangeText={setRepsDraft}
-                  onBlur={() => {
-                    setRepsFocused(false);
-                    const draft = editingRepsRef.current;
-                    if (draft !== null) commitRepsText(draft);
-                  }}
-                  onSubmitEditing={() => {
-                    setRepsFocused(false);
-                    const draft = editingRepsRef.current;
-                    if (draft !== null) commitRepsText(draft);
-                  }}
-                  caretHidden={!repsFocused}
-                  style={[
-                    styles.heroInput,
-                    {
-                      color: palette.inkPrimary,
-                      fontFamily: fonts.displayMedium,
-                      fontSize: typeScale.statHero.fontSize,
-                      lineHeight: typeScale.statHero.lineHeight,
-                      opacity: repsFocused ? 1 : 0,
-                    },
-                  ]}
-                />
+                        lineHeight: typeScale.statHero.lineHeight,
+                        opacity: weightFocused ? 1 : 0,
+                      },
+                    ]}
+                  />
+                </View>
               </View>
-            </View>
 
-            <Press
-              testID="reps-step-plus"
-              accessibilityRole="button"
-              accessibilityLabel="Increase reps"
-              haptics={false}
-              depth={press.button}
-              onPressIn={repsPlusHold.start}
-              onPressOut={repsPlusHold.stop}
+              <Press
+                testID="weight-step-plus"
+                accessibilityRole="button"
+                accessibilityLabel="Increase weight"
+                haptics={false}
+                depth={press.button}
+                onPressIn={weightPlusHold.start}
+                onPressOut={weightPlusHold.stop}
+                style={[
+                  styles.stepperBtn,
+                  {
+                    minHeight: targets.stepper,
+                    minWidth: targets.stepper,
+                    borderRadius: radii.md,
+                    backgroundColor: palette.surfaceElevated,
+                    borderColor: palette.hairlineStrong,
+                  },
+                ]}
+              >
+                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
+                  +
+                </Text>
+              </Press>
+            </Animated.View>
+          </Animated.View>
+
+          {/* Compact Reps Input Slab (48dp Hold-to-Step + RollingNumber + Sympathetic Recoil) */}
+          <Animated.View
+            layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
+            style={{ marginTop: spacing.xs }}
+          >
+            <Animated.View
               style={[
-                styles.stepperBtn,
+                styles.inputSlab,
+                repsFocused ? elevation.floating : elevation.raised,
                 {
-                  minHeight: targets.stepper,
-                  minWidth: targets.stepper,
-                  borderRadius: radii.md,
-                  backgroundColor: palette.surfaceElevated,
-                  borderColor: palette.hairlineStrong,
+                  backgroundColor: palette.surface,
+                  borderColor: repsFocused ? palette.accentBorder : palette.hairline,
+                  borderTopColor: repsFocused ? palette.accent : palette.bevelTop,
+                  borderRadius: radii.lg,
+                  padding: spacing.sm,
+                  gap: spacing.sm,
                 },
+                stepperRecoilStyle,
               ]}
             >
-              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
-                +
-              </Text>
-            </Press>
+              <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+                <Defs>
+                  <LinearGradient id="repsSlabGrad" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.92" />
+                    <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.98" />
+                  </LinearGradient>
+                </Defs>
+                <Rect width="100%" height="100%" rx={radii.lg} fill="url(#repsSlabGrad)" />
+              </Svg>
+              <Press
+                testID="reps-step-minus"
+                accessibilityRole="button"
+                accessibilityLabel="Decrease reps"
+                haptics={false}
+                depth={press.button}
+                onPressIn={repsMinusHold.start}
+                onPressOut={repsMinusHold.stop}
+                style={[
+                  styles.stepperBtn,
+                  {
+                    minHeight: targets.stepper,
+                    minWidth: targets.stepper,
+                    borderRadius: radii.md,
+                    backgroundColor: palette.surfaceElevated,
+                    borderColor: palette.hairlineStrong,
+                  },
+                ]}
+              >
+                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
+                  −
+                </Text>
+              </Press>
+
+              <View style={styles.inputCenter}>
+                <Text
+                  style={{
+                    color: palette.inkSecondary,
+                    fontFamily: fonts.monoRegular,
+                    fontSize: typeScale.monoMicro.fontSize,
+                    letterSpacing: 0.4,
+                  }}
+                >
+                  REPS COMPLETED
+                </Text>
+                <View style={styles.valueStack}>
+                  {!repsFocused ? (
+                    <View pointerEvents="none" style={styles.rollingOverlay}>
+                      <RollingNumber
+                        value={String(activeSet.reps)}
+                        numeric={activeSet.reps}
+                        lineHeight={typeScale.statHero.lineHeight}
+                        textStyle={{
+                          color: palette.inkPrimary,
+                          fontFamily: fonts.displayMedium,
+                          fontSize: typeScale.statHero.fontSize,
+                          fontVariant: ['tabular-nums'],
+                        }}
+                      />
+                    </View>
+                  ) : null}
+                  <TextInput
+                    ref={repsInputRef}
+                    testID="reps-input"
+                    accessibilityLabel="Reps completed"
+                    accessibilityHint="Enter number of repetitions completed"
+                    keyboardType="number-pad"
+                    returnKeyType="done"
+                    value={editingReps ?? String(activeSet.reps)}
+                    onFocus={() => {
+                      setRepsFocused(true);
+                      setRepsDraft(String(activeSet.reps));
+                    }}
+                    onChangeText={setRepsDraft}
+                    onBlur={() => {
+                      setRepsFocused(false);
+                      const draft = editingRepsRef.current;
+                      if (draft !== null) commitRepsText(draft);
+                    }}
+                    onSubmitEditing={() => {
+                      setRepsFocused(false);
+                      const draft = editingRepsRef.current;
+                      if (draft !== null) commitRepsText(draft);
+                    }}
+                    caretHidden={!repsFocused}
+                    style={[
+                      styles.heroInput,
+                      {
+                        color: palette.inkPrimary,
+                        fontFamily: fonts.displayMedium,
+                        fontSize: typeScale.statHero.fontSize,
+                        lineHeight: typeScale.statHero.lineHeight,
+                        opacity: repsFocused ? 1 : 0,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+
+              <Press
+                testID="reps-step-plus"
+                accessibilityRole="button"
+                accessibilityLabel="Increase reps"
+                haptics={false}
+                depth={press.button}
+                onPressIn={repsPlusHold.start}
+                onPressOut={repsPlusHold.stop}
+                style={[
+                  styles.stepperBtn,
+                  {
+                    minHeight: targets.stepper,
+                    minWidth: targets.stepper,
+                    borderRadius: radii.md,
+                    backgroundColor: palette.surfaceElevated,
+                    borderColor: palette.hairlineStrong,
+                  },
+                ]}
+              >
+                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
+                  +
+                </Text>
+              </Press>
+            </Animated.View>
           </Animated.View>
 
           {/* Single-Layer Gliding Effort Rail (`0..4` Reps left in tank, `A7`) */}
@@ -1376,6 +1437,7 @@ export function EffortlessLoggerStage({
             label={primaryCtaLabel}
             secondaryMeta={primaryCtaMeta}
             variant="primary"
+            checkMorph={ctaMorphing}
             disabled={!hasValidWeight}
             accessibilityHint={hasValidWeight ? 'Logs the active set' : `Enter weight in ${unit} first`}
             silentHaptic
@@ -1420,6 +1482,17 @@ export function EffortlessLoggerStage({
               const loggedExerciseId = activeExercise.id;
               const loggedExerciseName = activeExercise.name;
               haptics.logSet();
+              if (!reducedMotion) {
+                setCtaMorphing(true);
+                if (ctaMorphTimerRef.current) clearTimeout(ctaMorphTimerRef.current);
+                ctaMorphTimerRef.current = setTimeout(() => {
+                  setCtaMorphing(false);
+                }, dur.base);
+                stepperRecoilY.value = withSequence(
+                  withSpring(2.5, spring.recoil),
+                  withSpring(0, spring.settle)
+                );
+              }
               onLogActiveSet(
                 'weightKg' in overrides || 'reps' in overrides ? overrides : undefined
               );
@@ -1468,7 +1541,7 @@ const styles = StyleSheet.create({
   },
   lane1Meta: {
     flex: 1,
-    minWidth: 0,
+    minWidth: '44%',
   },
   lane1RightCluster: {
     flexDirection: 'row',
@@ -1476,13 +1549,13 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   restPill: {
-    height: 48,
-    borderRadius: 24,
+    height: 44,
+    borderRadius: 22,
     padding: 4,
-    paddingStart: 12,
+    paddingStart: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     borderWidth: 1,
     overflow: 'hidden',
     flexShrink: 0,
@@ -1490,12 +1563,12 @@ const styles = StyleSheet.create({
   restActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 4,
   },
   restActionChip: {
-    height: 40,
-    minWidth: 40,
-    borderRadius: 20,
+    height: 34,
+    minWidth: 34,
+    borderRadius: 17,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

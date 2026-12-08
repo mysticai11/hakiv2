@@ -241,7 +241,7 @@ export const MOTION = {
     radarMorph: 260,
     vfxTier1: 280,
     screen: 340,
-    wipe: 380,
+    wipe: 580,
     slow: 380,
     complex: 420,
     chartReveal: 420,

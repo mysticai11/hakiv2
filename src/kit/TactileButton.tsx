@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Animated, {
   Easing,
+  useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -9,9 +10,13 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import { Press, dur, press } from '../motion';
+import Svg, { Path } from 'react-native-svg';
+import { Press, dur, ease, press } from '../motion';
 import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
+
+const AnimatedPath = Animated.createAnimatedComponent(Path);
+const CHECK_PATH_LENGTH = 26;
 
 export type TactileButtonVariant = 'primary' | 'secondary' | 'stepper' | 'danger';
 
@@ -27,6 +32,8 @@ export interface TactileButtonProps {
   readonly loading?: boolean;
   /** Shows a brief mineral-sage completion confirmation state (`✓`). */
   readonly completed?: boolean;
+  /** Temporarily morphs CTA content into a drawn SVG checkmark (240ms). */
+  readonly checkMorph?: boolean;
   /** Double-tap protection window in ms (defaults to 200ms on primary/danger, 0 on steppers). */
   readonly debounceMs?: number;
   /** Suppresses built-in haptic when caller owns domain-specific impulse (e.g. `haptics.logSet`). */
@@ -40,7 +47,7 @@ export interface TactileButtonProps {
 /**
  * 3-plane editorial action button (`>= 48 dp` steppers, `>= 54 dp` primary CTA) backed by
  * `src/motion/Press` volume-preserving squash + physical depression physics, top specular bevel,
- * loading & completion states, double-tap protection, and crisp disabled contrast.
+ * loading & completion states, drawn check morph, double-tap protection, and crisp disabled contrast.
  */
 export function TactileButton({
   label,
@@ -51,6 +58,7 @@ export function TactileButton({
   disabled = false,
   loading = false,
   completed = false,
+  checkMorph = false,
   debounceMs,
   silentHaptic = false,
   style,
@@ -61,6 +69,7 @@ export function TactileButton({
   const { mode, palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
   const pulse = useSharedValue(1);
+  const checkDraw = useSharedValue(checkMorph ? 1 : 0);
 
   useEffect(() => {
     if (!loading || reducedMotion) {
@@ -77,8 +86,25 @@ export function TactileButton({
     );
   }, [loading, pulse, reducedMotion]);
 
+  useEffect(() => {
+    if (checkMorph) {
+      if (reducedMotion) {
+        checkDraw.value = 1;
+      } else {
+        checkDraw.value = 0;
+        checkDraw.value = withTiming(1, { duration: dur.base, easing: ease.out });
+      }
+    } else {
+      checkDraw.value = 0;
+    }
+  }, [checkDraw, checkMorph, reducedMotion]);
+
   const loadingDotStyle = useAnimatedStyle(() => ({
     opacity: pulse.value,
+  }));
+
+  const checkAnimatedProps = useAnimatedProps(() => ({
+    strokeDashoffset: CHECK_PATH_LENGTH * (1 - checkDraw.value),
   }));
 
   const isDisabled = disabled || loading;
@@ -183,6 +209,20 @@ export function TactileButton({
         >
           {label}
         </Text>
+      ) : checkMorph ? (
+        <View style={styles.checkMorphWrap} testID={testID ? `${testID}-check-morph` : undefined}>
+          <Svg width={22} height={22} viewBox="0 0 22 22" fill="none">
+            <AnimatedPath
+              d="M4.5 11.5L9 16L17.5 6.5"
+              stroke={textColor}
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray={CHECK_PATH_LENGTH}
+              animatedProps={checkAnimatedProps}
+            />
+          </Svg>
+        </View>
       ) : (
         <View
           style={[
@@ -239,6 +279,11 @@ const styles = StyleSheet.create({
   base: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  checkMorphWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 22,
   },
   row: {
     flexDirection: 'row',
