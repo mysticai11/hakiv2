@@ -65,6 +65,7 @@ describe('Clean-Slate Anti-Old-UI Guardrails & Phase 0 Invariants', () => {
       'docs/rebuild',
       'src/ui',
       'src/design-system',
+      'public/assets/aistudio',
     ];
     for (const rel of permanentlyDeletedPaths) {
       expect(fs.existsSync(path.join(root, rel))).toBe(false);
