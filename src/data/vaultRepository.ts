@@ -11,6 +11,7 @@
  */
 
 import {
+  computeVaultPayloadChecksum,
   decryptHakiVault,
   encryptHakiVault,
   inspectBackupHeader,
@@ -42,6 +43,7 @@ import type { DatabasePort } from './databasePort';
 
 export const EXPORTED_APP_SETTING_KEYS = [
   'theme',
+  'theme_preference',
   'activeProfileId',
   'bar_weight_kg',
   'available_plates_kg',
@@ -51,8 +53,8 @@ export const EXPORTED_APP_SETTING_KEYS = [
   'profile_display_name',
   'profile_avatar_uri',
   'profile_goal',
+  'gym_setup',
   'onboarding_completed',
-  'readiness_mode',
   'strategy_assignments',
   'schedule_overrides',
   'resolved_misses',
@@ -63,7 +65,11 @@ export const EXPORTED_APP_SETTING_KEYS = [
   'athlete_sex',
   'notes_date_order',
   'training_insights_enabled',
+  'sound_level',
   'excluded_muscles',
+  'exercise_baselines',
+  'exercise_setup_pins',
+  'import_batches',
 ] as const;
 
 function parseLoadMode(raw: string | null | undefined): LoadMode | null {
@@ -275,7 +281,7 @@ export class VaultRepository {
       defaultRestSeconds: 90,
       autoStartRest: true,
       hapticsEnabled: true,
-      soundEnabled: false,
+      soundEnabled: true,
       weightIncrementKg: 2.5,
       weightIncrementLb: 5,
       hasCompletedSetup: false,
@@ -298,6 +304,7 @@ export class VaultRepository {
       await this.upsertProfileRowWithDb(tx, defaultProfile);
       await this.setSetting('activeProfileId', defaultProfile.id, tx);
       await this.setSetting<ThemeMode>('theme', 'dark', tx);
+      await this.setSetting('theme_preference', 'dark', tx);
     });
 
     return defaultProfile;
@@ -310,11 +317,11 @@ export class VaultRepository {
     const [workouts, weightRows, measurementRows, customRows] = await Promise.all([
       this.getWorkoutsForProfileWithDb(dbPort, row.id),
       dbPort.getAll<WeightRow>(
-        'SELECT * FROM weight_entries WHERE profile_id = ? ORDER BY date_key DESC',
+        'SELECT * FROM weight_entries WHERE profile_id = ? ORDER BY date_key DESC, created_at DESC, id DESC',
         [row.id]
       ),
       dbPort.getAll<MeasurementRow>(
-        'SELECT * FROM measurement_entries WHERE profile_id = ? ORDER BY date_key DESC',
+        'SELECT * FROM measurement_entries WHERE profile_id = ? ORDER BY date_key DESC, created_at DESC, id DESC',
         [row.id]
       ),
       dbPort.getAll<{ definition_json: string }>(
@@ -596,6 +603,19 @@ export class VaultRepository {
   ): Promise<WorkoutRecord[]> {
     return this.db.withTransaction(async (tx) => {
       await tx.run('DELETE FROM workouts WHERE id = ?', [workoutId]);
+      return this.recomputePRsInTx(tx, profileId, customExercises);
+    });
+  }
+
+  async deleteWorkoutsByIdsAndRecomputePRs(
+    profileId: string,
+    workoutIds: readonly string[],
+    customExercises: readonly ExerciseDefinition[] = []
+  ): Promise<WorkoutRecord[]> {
+    return this.db.withTransaction(async (tx) => {
+      for (const workoutId of workoutIds) {
+        await tx.run('DELETE FROM workouts WHERE id = ?', [workoutId]);
+      }
       return this.recomputePRsInTx(tx, profileId, customExercises);
     });
   }
@@ -948,15 +968,25 @@ export class VaultRepository {
       ? activeProfileIdSetting
       : (profiles[0]?.id ?? 'default');
 
-    return {
+    const parsedMs = Date.parse(exportedAt);
+    const exportedAtMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
+
+    const baseBundle: Omit<VaultBundle, 'checksum'> = {
       app: 'haki',
-      version: '3.0.0',
-      schemaVersion: 3,
+      version: '4.0.0',
+      schemaVersion: 4,
       exportedAt,
+      exportedAtMs,
       theme,
       activeProfileId,
       profiles,
       ...(Object.keys(exportedSettings).length > 0 ? { settings: exportedSettings } : {}),
+    };
+    const checksum = computeVaultPayloadChecksum(baseBundle as unknown as Record<string, unknown>);
+
+    return {
+      ...baseBundle,
+      checksum,
     };
   }
 

@@ -15,11 +15,13 @@ import {
 import { getLocalDateKey } from '../../src/domain/program';
 import type { WorkoutRecord } from '../../src/domain/types';
 import {
+  CardSurface,
   EditorialSurface,
   RestPacingStrip,
   ScreenHeader,
   TactileButton,
   useBottomOverlayHeight,
+  useToast,
 } from '../../src/kit';
 import {
   ExpandableSection,
@@ -44,9 +46,10 @@ export interface WorkoutDetailScreenProps {
 
 /**
  * Detailed Workout Review & Backdated Editor (`AGENTS.md` §6 / B6):
- * - Displays `tapeReview` ghost diff against prior run, `RestPacingStrip`, and tag counts.
- * - Allows inline set weight/reps adjustments or set deletion backed by chronological `B6` PR
- *   recomputation (`updateWorkoutRecord` / `deleteWorkoutRecord`).
+ * - Displays `tapeReview` ghost diff against prior run, `RestPacingStrip`, and tag counts inside
+ *   4-level machined `CardSurface` containers.
+ * - Inline set weight/reps/RIR adjustments and set deletion backed by chronological `B6` PR
+ *   recomputation (`editCompletedWorkoutRecord` / `deleteWorkoutRecord`).
  */
 export function WorkoutDetailScreen({
   workoutId,
@@ -55,16 +58,18 @@ export function WorkoutDetailScreen({
   onOpenLiftDossier,
   onRepeatWorkout,
 }: WorkoutDetailScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
   const scrollDepth = useScrollDepth({ baseSpotX: 0.65, baseSpotY: 0.32 });
   const insets = useSafeAreaInsets();
   const bottomOverlayPadding = useBottomOverlayHeight();
   const unit = usePreferencesStore((s) => s.unit);
 
+  const toast = useToast();
   const profile = useActiveSessionStore((s) => s.profile);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
-  const updateWorkoutRecord = useActiveSessionStore((s) => s.updateWorkoutRecord);
+  const editCompletedWorkoutRecord = useActiveSessionStore((s) => s.editCompletedWorkoutRecord);
+  const undoEditWorkoutRecord = useActiveSessionStore((s) => s.undoEditWorkoutRecord);
   const deleteWorkoutRecord = useActiveSessionStore((s) => s.deleteWorkoutRecord);
   const repeatWorkoutSession = useActiveSessionStore((s) => s.repeatWorkoutSession);
 
@@ -73,9 +78,13 @@ export function WorkoutDetailScreen({
     [profile?.workouts, workoutId]
   );
 
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaNameStr, setMetaNameStr] = useState('');
+  const [metaDurationStr, setMetaDurationStr] = useState('');
   const [editingSetKey, setEditingSetKey] = useState<string | null>(null);
   const [editWeightStr, setEditWeightStr] = useState('');
   const [editRepsStr, setEditRepsStr] = useState('');
+  const [editRirStr, setEditRirStr] = useState('');
   const [confirmDeleteWorkout, setConfirmDeleteWorkout] = useState(false);
   const [confirmReplaceActive, setConfirmReplaceActive] = useState(false);
   const [repeating, setRepeating] = useState(false);
@@ -124,17 +133,52 @@ export function WorkoutDetailScreen({
   });
   const totalSets = getWorkingSetsCount(workout);
 
+  const commitWorkoutEdit = async (updated: WorkoutRecord, message: string) => {
+    await editCompletedWorkoutRecord(updated);
+    haptics.confirm();
+    toast.showToast({
+      message,
+      tone: 'success',
+      actionLabel: 'Undo',
+      onAction: () => {
+        void undoEditWorkoutRecord();
+      },
+    });
+  };
+
+  const handleSaveMeta = async () => {
+    const nextName = metaNameStr.trim() || workout.name;
+    const parsedDur = Number.parseInt(metaDurationStr, 10);
+    const nextDuration =
+      Number.isFinite(parsedDur) && parsedDur >= 1
+        ? Math.max(1, Math.min(360, parsedDur))
+        : workout.durationMinutes;
+    await commitWorkoutEdit(
+      { ...workout, name: nextName, durationMinutes: nextDuration },
+      'Updated workout details.'
+    );
+    setEditingMeta(false);
+  };
+
   const handleSaveEditedSet = async (exerciseIdx: number, setIdx: number) => {
     const parsedReps = Number.parseInt(editRepsStr, 10);
     const parsedWeight = Number.parseFloat(editWeightStr.replace(',', '.'));
+    const parsedRir = Number.parseInt(editRirStr, 10);
+    const prevSet = workout.exercises[exerciseIdx]?.sets[setIdx];
     const nextWeightKg =
       Number.isFinite(parsedWeight) && parsedWeight >= 0
         ? Math.round(unitToKg(parsedWeight, unit) * 100) / 100
-        : workout.exercises[exerciseIdx]?.sets[setIdx]?.weightKg ?? null;
+        : prevSet?.weightKg ?? null;
     const nextReps =
-      Number.isFinite(parsedReps) && parsedReps > 0
+      Number.isFinite(parsedReps) && parsedReps >= 1 && parsedReps <= 200
         ? parsedReps
-        : workout.exercises[exerciseIdx]?.sets[setIdx]?.reps ?? 1;
+        : prevSet?.reps ?? 1;
+    const nextRir =
+      editRirStr.trim() === ''
+        ? null
+        : Number.isFinite(parsedRir) && parsedRir >= 0 && parsedRir <= 5
+          ? parsedRir
+          : prevSet?.rir ?? null;
 
     const updated: WorkoutRecord = {
       ...workout,
@@ -143,15 +187,41 @@ export function WorkoutDetailScreen({
           ? {
               ...ex,
               sets: ex.sets.map((s, sIdx) =>
-                sIdx === setIdx ? { ...s, weightKg: nextWeightKg, reps: nextReps } : s
+                sIdx === setIdx ? { ...s, weightKg: nextWeightKg, reps: nextReps, rir: nextRir } : s
               ),
             }
           : ex
       ),
     };
-    await updateWorkoutRecord(updated);
-    haptics.confirm();
+    await commitWorkoutEdit(updated, 'Updated set & recalculated records.');
     setEditingSetKey(null);
+  };
+
+  const handleAddSetToExercise = async (exerciseIdx: number) => {
+    const targetEx = workout.exercises[exerciseIdx];
+    if (!targetEx) return;
+    const lastSet = targetEx.sets[targetEx.sets.length - 1];
+    const newSet = {
+      id: `ed_set_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      setNumber: targetEx.sets.length + 1,
+      weightKg: lastSet?.weightKg ?? null,
+      plannedWeightKg: lastSet?.weightKg ?? null,
+      reps: lastSet?.reps ?? 8,
+      plannedReps: lastSet?.reps ?? 8,
+      setType: 'working' as const,
+      isCompleted: true,
+      rir: lastSet?.rir ?? 2,
+      effortSelected: lastSet?.rir !== null && lastSet?.rir !== undefined,
+      isPR: false,
+      completedAtMs: Date.now(),
+    };
+    const updated: WorkoutRecord = {
+      ...workout,
+      exercises: workout.exercises.map((ex, eIdx) =>
+        eIdx === exerciseIdx ? { ...ex, sets: [...ex.sets, newSet] } : ex
+      ),
+    };
+    await commitWorkoutEdit(updated, `Added set to ${targetEx.name}.`);
   };
 
   const handleDeleteSet = async (exerciseIdx: number, setIdx: number) => {
@@ -170,8 +240,7 @@ export function WorkoutDetailScreen({
         )
         .filter((ex) => ex.sets.length > 0),
     };
-    await updateWorkoutRecord(updated);
-    haptics.lightTick();
+    await commitWorkoutEdit(updated, 'Removed set & recalculated records.');
     setEditingSetKey(null);
   };
 
@@ -218,34 +287,96 @@ export function WorkoutDetailScreen({
           onBack={onBack}
           scrollDividerStyle={scrollDepth.headerDividerStyle}
           rightActions={
-            <Press
-              testID="detail-share-poster-btn"
-              depth={press.button}
-              haptics={false}
-              accessibilityRole="button"
-              accessibilityLabel="Share Day Poster"
-              onPress={() => {
-                haptics.keyTap();
-                onShareDayPoster(workout.id);
-              }}
-              style={[
-                styles.sharePill,
-                {
-                  minHeight: targets.min,
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairlineStrong,
-                  borderTopColor: palette.bevelTop,
-                  borderRadius: radii.pill,
-                  paddingHorizontal: spacing.md,
-                },
-              ]}
-            >
-              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
-                Share Poster
-              </Text>
-            </Press>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+              <Press
+                testID="detail-edit-session-btn"
+                depth={press.button}
+                haptics={false}
+                inScrollList
+                accessibilityRole="button"
+                accessibilityLabel="Edit session title and duration"
+                onPress={() => {
+                  haptics.lightTick();
+                  setMetaNameStr(workout.name);
+                  setMetaDurationStr(String(workout.durationMinutes ?? 45));
+                  setEditingMeta((prev) => !prev);
+                }}
+                style={[
+                  styles.sharePill,
+                  {
+                    minHeight: targets.min,
+                    backgroundColor: palette.well,
+                    borderColor: palette.wellBorder,
+                    borderRadius: radii.pill,
+                    paddingHorizontal: spacing.sm,
+                  },
+                ]}
+              >
+                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
+                  {editingMeta ? 'Close' : 'Edit'}
+                </Text>
+              </Press>
+              <Press
+                testID="detail-share-poster-btn"
+                depth={press.button}
+                haptics={false}
+                inScrollList
+                accessibilityRole="button"
+                accessibilityLabel="Share Day Poster"
+                onPress={() => {
+                  haptics.keyTap();
+                  onShareDayPoster(workout.id);
+                }}
+                style={[
+                  styles.sharePill,
+                  {
+                    minHeight: targets.min,
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairlineStrong,
+                    borderTopColor: palette.bevelTop,
+                    borderRadius: radii.pill,
+                    paddingHorizontal: spacing.md,
+                  },
+                ]}
+              >
+                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
+                  Share
+                </Text>
+              </Press>
+            </View>
           }
         />
+
+        <ExpandableSection expanded={editingMeta}>
+          <CardSurface
+            elevationLevel="surface"
+            radius={radii.lg}
+            padding={spacing.md}
+            style={{ gap: spacing.sm }}
+          >
+            <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+              EDIT SESSION DETAILS
+            </Text>
+            <MotionInput
+              value={metaNameStr}
+              onChangeText={setMetaNameStr}
+              placeholder="Workout title"
+            />
+            <MotionInput
+              keyboardType="number-pad"
+              value={metaDurationStr}
+              onChangeText={setMetaDurationStr}
+              placeholder="Duration (minutes, 1–360)"
+              inputStyle={{ fontFamily: fonts.monoRegular }}
+            />
+            <TactileButton
+              testID="detail-save-meta-btn"
+              label="Save Details"
+              variant="primary"
+              onPress={() => void handleSaveMeta()}
+            />
+          </CardSurface>
+        </ExpandableSection>
 
         <TactileButton
           testID="detail-repeat-workout-btn"
@@ -285,20 +416,12 @@ export function WorkoutDetailScreen({
 
         {/* Tape Review Card */}
         {review ? (
-          <View
+          <CardSurface
             testID="detail-tape-review-card"
-            style={[
-              styles.card,
-              elevation.surface,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                borderTopColor: palette.bevelTop,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-                gap: spacing.xs,
-              },
-            ]}
+            elevationLevel="surface"
+            radius={radii.lg}
+            padding={spacing.md}
+            style={{ gap: spacing.xs }}
           >
             <Text
               style={{
@@ -358,7 +481,7 @@ export function WorkoutDetailScreen({
                 ))}
               </View>
             ) : null}
-          </View>
+          </CardSurface>
         ) : null}
 
         {restBars.length > 0 ? (
@@ -366,16 +489,10 @@ export function WorkoutDetailScreen({
         ) : null}
 
         {workout.notes ? (
-          <View
-            style={[
-              styles.card,
-              {
-                backgroundColor: palette.well,
-                borderColor: palette.wellBorder,
-                borderRadius: radii.md,
-                padding: spacing.md,
-              },
-            ]}
+          <CardSurface
+            elevationLevel="well"
+            radius={radii.md}
+            padding={spacing.md}
           >
             <Text
               style={{
@@ -396,7 +513,7 @@ export function WorkoutDetailScreen({
             >
               {workout.notes}
             </Text>
-          </View>
+          </CardSurface>
         ) : null}
 
         {/* Exercise & Set Ledger (with inline B6 edit/delete) */}
@@ -405,170 +522,188 @@ export function WorkoutDetailScreen({
             <Animated.View
               key={ex.id}
               layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
-              style={[
-                styles.card,
-                elevation.surface,
-                {
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairline,
-                  borderTopColor: palette.bevelTop,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.sm,
-                },
-              ]}
             >
-              <Press
-                depth={press.card}
-                haptics={false}
-                accessibilityRole="button"
-                accessibilityLabel={`Open progress for ${ex.name}`}
-                onPress={() => {
-                  haptics.lightTick();
-                  onOpenLiftDossier(ex.exerciseId);
-                }}
-                style={styles.exHead}
+              <CardSurface
+                elevationLevel="surface"
+                radius={radii.lg}
+                padding={spacing.md}
+                style={{ gap: spacing.sm }}
               >
-                <Text
-                  style={{
-                    color: palette.inkPrimary,
-                    fontFamily: fonts.sansSemiBold,
-                    fontSize: typeScale.rowTitle.fontSize,
-                    flex: 1,
+                <Press
+                  depth={press.card}
+                  haptics={false}
+                  inScrollList
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open progress for ${ex.name}`}
+                  onPress={() => {
+                    haptics.lightTick();
+                    onOpenLiftDossier(ex.exerciseId);
                   }}
+                  style={styles.exHead}
                 >
-                  {ex.name}
-                </Text>
-                <Text
-                  style={{
-                    color: palette.accent,
-                    fontFamily: fonts.monoMedium,
-                    fontSize: typeScale.monoMicro.fontSize,
-                  }}
-                >
-                  Progress ›
-                </Text>
-              </Press>
+                  <Text
+                    style={{
+                      color: palette.inkPrimary,
+                      fontFamily: fonts.sansSemiBold,
+                      fontSize: typeScale.rowTitle.fontSize,
+                      flex: 1,
+                    }}
+                  >
+                    {ex.name}
+                  </Text>
+                  <Text
+                    style={{
+                      color: palette.inkSecondary,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    Progress ›
+                  </Text>
+                </Press>
 
-              {ex.sets.map((s, sIdx) => {
-                const rowKey = `${ex.id}-${s.id}`;
-                const isEditing = editingSetKey === rowKey;
-                const displayWeight = s.weightKg !== null ? formatLoadNumber(s.weightKg, unit) : 'BW';
+                {ex.sets.map((s, sIdx) => {
+                  const rowKey = `${ex.id}-${s.id}`;
+                  const isEditing = editingSetKey === rowKey;
+                  const displayWeight = s.weightKg !== null ? formatLoadNumber(s.weightKg, unit) : 'BW';
 
-                return (
-                  <Animated.View
-                    key={s.id}
-                    layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
-                    style={[
-                      styles.setItem,
-                      {
+                  return (
+                    <Animated.View
+                      key={s.id}
+                      layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
+                      style={{
                         borderTopColor: palette.hairline,
                         borderTopWidth: sIdx > 0 ? 1 : 0,
                         paddingTop: sIdx > 0 ? spacing.xs : 0,
-                      },
-                    ]}
-                  >
-                    <View style={styles.setMainRow}>
-                      <Text
-                        style={[
-                          styles.tabnum,
-                          {
-                            color: s.setType === 'warmup' ? palette.inkTertiary : palette.inkPrimary,
-                            fontFamily: fonts.monoMedium,
-                            fontSize: typeScale.monoMeta.fontSize,
-                          },
-                        ]}
-                      >
-                        {s.setType === 'warmup'
-                          ? `W   ${displayWeight} ${unit} × ${s.reps}`
-                          : `Set ${s.setNumber}   ${displayWeight} ${unit} × ${s.reps}${typeof s.rir === 'number' ? `  (${s.rir} left)` : ''}`}
-                      </Text>
-
-                      <View style={styles.rowActions}>
-                        {s.isPR ? (
-                          <Text
-                            style={{
-                              color: palette.sage,
-                              fontFamily: fonts.monoBold,
-                              fontSize: typeScale.monoMicro.fontSize,
-                            }}
-                          >
-                            PR
-                          </Text>
-                        ) : null}
-                        <Press
-                          testID={`detail-edit-set-${eIdx}-${sIdx}`}
-                          depth={press.button}
-                          accessibilityRole="button"
-                          accessibilityState={{ expanded: isEditing }}
-                          accessibilityLabel={`Edit set ${s.setNumber} of ${ex.name}`}
-                          onPress={() => {
-                            if (isEditing) {
-                              setEditingSetKey(null);
-                            } else {
-                              setEditingSetKey(rowKey);
-                              setEditWeightStr(
-                                s.weightKg !== null ? formatLoadNumber(s.weightKg, unit) : ''
-                              );
-                              setEditRepsStr(String(s.reps));
-                            }
-                          }}
-                          style={[styles.editChip, { minHeight: targets.min }]}
-                        >
-                          <Text
-                            style={{
-                              color: palette.inkSecondary,
+                      }}
+                    >
+                      <View style={styles.setMainRow}>
+                        <Text
+                          style={[
+                            styles.tabnum,
+                            {
+                              color: s.setType === 'warmup' ? palette.inkTertiary : palette.inkPrimary,
                               fontFamily: fonts.monoMedium,
-                              fontSize: typeScale.monoMicro.fontSize,
-                            }}
-                          >
-                            {isEditing ? 'Cancel' : 'Edit'}
-                          </Text>
-                        </Press>
-                      </View>
-                    </View>
+                              fontSize: typeScale.monoMeta.fontSize,
+                            },
+                          ]}
+                        >
+                          {s.setType === 'warmup'
+                            ? `W   ${displayWeight} ${unit} × ${s.reps}`
+                            : `Set ${s.setNumber}   ${displayWeight} ${unit} × ${s.reps}${typeof s.rir === 'number' ? `  (${s.rir} left)` : ''}`}
+                        </Text>
 
-                    <ExpandableSection expanded={isEditing}>
-                      <View style={[styles.editDrawer, { gap: spacing.xs, marginTop: spacing.xs }]}>
-                        <MotionInput
-                          testID={`detail-weight-input-${eIdx}-${sIdx}`}
-                          accessibilityLabel={`Set ${s.setNumber} weight`}
-                          accessibilityHint={`Enter weight in ${unit}`}
-                          keyboardType="decimal-pad"
-                          value={editWeightStr}
-                          onChangeText={setEditWeightStr}
-                          placeholder={unit}
-                          containerStyle={styles.editField}
-                          inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 44, paddingHorizontal: 10 }}
-                        />
-                        <MotionInput
-                          testID={`detail-reps-input-${eIdx}-${sIdx}`}
-                          accessibilityLabel={`Set ${s.setNumber} reps`}
-                          accessibilityHint="Enter completed repetitions"
-                          keyboardType="number-pad"
-                          value={editRepsStr}
-                          onChangeText={setEditRepsStr}
-                          placeholder="Reps"
-                          containerStyle={styles.editField}
-                          inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 44, paddingHorizontal: 10 }}
-                        />
-                        <TactileButton
-                          testID={`detail-save-set-${eIdx}-${sIdx}`}
-                          label="Save"
-                          variant="primary"
-                          onPress={() => void handleSaveEditedSet(eIdx, sIdx)}
-                        />
-                        <TactileButton
-                          testID={`detail-delete-set-${eIdx}-${sIdx}`}
-                          label="Delete"
-                          variant="secondary"
-                          onPress={() => void handleDeleteSet(eIdx, sIdx)}
-                        />
+                        <View style={styles.rowActions}>
+                          {s.isPR ? (
+                            <Text
+                              style={{
+                                color: palette.sage,
+                                fontFamily: fonts.monoBold,
+                                fontSize: typeScale.monoMicro.fontSize,
+                              }}
+                            >
+                              PR
+                            </Text>
+                          ) : null}
+                          <Press
+                            testID={`detail-edit-set-${eIdx}-${sIdx}`}
+                            depth={press.button}
+                            inScrollList
+                            accessibilityRole="button"
+                            accessibilityState={{ expanded: isEditing }}
+                            accessibilityLabel={`Edit set ${s.setNumber} of ${ex.name}`}
+                            onPress={() => {
+                              if (isEditing) {
+                                setEditingSetKey(null);
+                              } else {
+                                setEditingSetKey(rowKey);
+                                setEditWeightStr(
+                                  s.weightKg !== null ? formatLoadNumber(s.weightKg, unit) : ''
+                                );
+                                setEditRepsStr(String(s.reps));
+                                setEditRirStr(typeof s.rir === 'number' ? String(s.rir) : '');
+                              }
+                            }}
+                            style={[styles.editChip, { minHeight: targets.min }]}
+                          >
+                            <Text
+                              style={{
+                                color: palette.inkSecondary,
+                                fontFamily: fonts.monoMedium,
+                                fontSize: typeScale.monoMicro.fontSize,
+                              }}
+                            >
+                              {isEditing ? 'Cancel' : 'Edit'}
+                            </Text>
+                          </Press>
+                        </View>
                       </View>
-                    </ExpandableSection>
-                  </Animated.View>
-                );
-              })}
+
+                      <ExpandableSection expanded={isEditing}>
+                        <View style={[styles.editDrawer, { gap: spacing.xs, marginTop: spacing.xs }]}>
+                          <MotionInput
+                            testID={`detail-weight-input-${eIdx}-${sIdx}`}
+                            accessibilityLabel={`Set ${s.setNumber} weight`}
+                            accessibilityHint={`Enter weight in ${unit}`}
+                            keyboardType="decimal-pad"
+                            value={editWeightStr}
+                            onChangeText={setEditWeightStr}
+                            placeholder={unit}
+                            containerStyle={styles.editField}
+                            inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 44, paddingHorizontal: 10 }}
+                          />
+                          <MotionInput
+                            testID={`detail-reps-input-${eIdx}-${sIdx}`}
+                            accessibilityLabel={`Set ${s.setNumber} reps`}
+                            accessibilityHint="Enter completed repetitions"
+                            keyboardType="number-pad"
+                            value={editRepsStr}
+                            onChangeText={setEditRepsStr}
+                            placeholder="Reps"
+                            containerStyle={styles.editField}
+                            inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 44, paddingHorizontal: 10 }}
+                          />
+                          <MotionInput
+                            testID={`detail-rir-input-${eIdx}-${sIdx}`}
+                            accessibilityLabel={`Set ${s.setNumber} reps left`}
+                            keyboardType="number-pad"
+                            value={editRirStr}
+                            onChangeText={setEditRirStr}
+                            placeholder="Left"
+                            containerStyle={styles.editField}
+                            inputStyle={{ fontFamily: fonts.monoRegular, minHeight: 44, paddingHorizontal: 10 }}
+                          />
+                          <TactileButton
+                            testID={`detail-save-set-${eIdx}-${sIdx}`}
+                            label="Save"
+                            variant="primary"
+                            onPress={() => void handleSaveEditedSet(eIdx, sIdx)}
+                          />
+                          <TactileButton
+                            testID={`detail-delete-set-${eIdx}-${sIdx}`}
+                            label="Delete"
+                            variant="secondary"
+                            onPress={() => void handleDeleteSet(eIdx, sIdx)}
+                          />
+                        </View>
+                      </ExpandableSection>
+                    </Animated.View>
+                  );
+                })}
+
+                <Press
+                  testID={`detail-add-set-${eIdx}`}
+                  depth={press.button}
+                  haptics={false}
+                  inScrollList
+                  onPress={() => void handleAddSetToExercise(eIdx)}
+                  style={{ alignSelf: 'flex-start', paddingVertical: 6 }}
+                >
+                  <Text style={{ color: palette.inkSecondary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                    + Add Set
+                  </Text>
+                </Press>
+              </CardSurface>
             </Animated.View>
           ))}
         </View>
@@ -591,21 +726,10 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
   },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  backBtn: {
-    justifyContent: 'center',
-  },
   sharePill: {
     borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  card: {
-    borderWidth: 1,
   },
   tagRow: {
     flexDirection: 'row',
@@ -620,7 +744,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  setItem: {},
   setMainRow: {
     flexDirection: 'row',
     alignItems: 'center',

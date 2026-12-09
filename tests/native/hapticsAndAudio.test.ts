@@ -44,6 +44,8 @@ describe('Native Haptics & Offline Audio Cue Engine', () => {
     const { playRestCompleteCue, setSoundEnabled, isSoundEnabled } = await import('../../src/native/audio');
     const audioShim = await import('../shims/expoAudio');
 
+    expect(isSoundEnabled()).toBe(true);
+    setSoundEnabled(false);
     expect(isSoundEnabled()).toBe(false);
     await playRestCompleteCue();
     expect(audioShim.getAudioShimStats().playCallCount).toBe(0);

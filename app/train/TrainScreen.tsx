@@ -1,14 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduler } from '../../src/domain';
-import { buildExerciseSummaryIndex, getExerciseHistorySeries } from '../../src/domain/analytics';
-import { EXERCISE_CATALOG } from '../../src/domain/exercises/catalog';
+import {
+  addDaysToDateKey,
+  buildExerciseSummaryIndex,
+  getExerciseHistorySeries,
+  getIsoWeekStartKey,
+  resolveCanonicalBodyweightKg,
+} from '../../src/domain/analytics';
+import { EXERCISE_CATALOG, getExerciseById } from '../../src/domain/exercises/catalog';
 import { computeAnatomy14Recovery, type FatigueRegionId } from '../../src/domain/fatigue';
-import { formatBodyweight, formatLoadDelta, formatSetCount } from '../../src/domain/formatters';
+import {
+  formatBodyweight,
+  formatElapsedClock,
+  formatSetCount,
+} from '../../src/domain/formatters';
 import { getLocalDateKey } from '../../src/domain/program';
 import { selectTodayDashboardModel } from '../../src/domain/selectors/today';
+import { computeSessionElapsedSeconds } from '../../src/domain/timers';
+import type { ActiveSession, ProgramDay } from '../../src/domain/types';
 import {
   BACK_ANATOMY_REGIONS,
   FRONT_ANATOMY_REGIONS,
@@ -16,20 +28,15 @@ import {
   type AnatomySide,
 } from '../../src/graphics/anatomy/anatomyVectors';
 import {
-  BrandMark,
+  CardSurface,
   MuscleDiveSheet,
   ScaleIcon,
   SculptedAnatomyStage,
-  SettingsIcon,
   TactileButton,
   useBottomOverlayHeight,
+  WidgetErrorBoundary,
 } from '../../src/kit';
-import {
-  AnimatedProgressBar,
-  Press,
-  press,
-  useScrollDepth,
-} from '../../src/motion';
+import { AnimatedProgressBar, Press, press, useClockNow, useScrollDepth } from '../../src/motion';
 import { subscribeTabScrollToTop } from '../../src/navigation/tabScrollEvents';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -37,8 +44,8 @@ import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
 import { useTheme } from '../../src/theme';
 import { WeighInSheet } from '../history/WeighInSheet';
+import { PreWorkoutPreviewSheet } from '../workout/PreWorkoutPreviewSheet';
 import { CatchUpSheet } from './CatchUpSheet';
-import { TrainFreshSheet } from './TrainFreshSheet';
 
 export interface TrainScreenProps {
   readonly onStartWorkout: () => void;
@@ -49,12 +56,40 @@ export interface TrainScreenProps {
   readonly onOpenBodyTrend?: () => void;
 }
 
+const WEEKDAY_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'] as const;
+
+function HeroActiveResumeButton({
+  session,
+  completedSets,
+  totalSets,
+  onPress,
+}: {
+  readonly session: ActiveSession;
+  readonly completedSets: number;
+  readonly totalSets: number;
+  readonly onPress: () => void;
+}): React.JSX.Element {
+  const nowMs = useClockNow(!session.isPaused, 1000);
+  const elapsedSec = computeSessionElapsedSeconds(session, nowMs);
+  const elapsedText = `${formatElapsedClock(elapsedSec)}${session.isPaused ? ' Paused' : ''}`;
+  return (
+    <TactileButton
+      testID="train-start-workout-btn"
+      label={`Resume ${session.name}`}
+      secondaryMeta={`${completedSets}/${totalSets} sets   ${elapsedText}`}
+      variant="primary"
+      onPress={onPress}
+    />
+  );
+}
+
 /**
- * Primary Flagship Train Atlas (`AGENTS.md` §6, Brick 1 Complete):
- * - Header: Brand left + compact `Weigh-In` pill (`7d` delta) + quiet `Settings` orb
- * - Quiet 1-line hairline rhythm strip (`Streak / x-of-5 wk / 7d load`) -> History
- * - Optional calm missed-session Catch-Up pill when overdue planned workout exists
- * - Full head-to-toe 3D turntable anatomy + `TrainFreshSheet` + `WeighInSheet`
+ * 1-to-1 Serene Home (`TrainScreen`):
+ * - Minimal top bar: `HAKI` (Newsreader 26dp) + `Week N` left; canonical bodyweight pill + 36x36 Avatar orb right
+ * - Dominant machined Hero Focus Card (`CardSurface`, radius 24): readiness % badge, preview/progress,
+ *   single warm ivory Start/Resume CTA, quiet `+ Empty Workout` row (zero duplicate floating mini-bar)
+ * - 3-State Studio Anatomy (`SculptedAnatomyStage`) inside `CardSurface` + `WidgetErrorBoundary`
+ * - Exact `M T W T F S S` Weekly Progress card aligned to real logged dates
  */
 export function TrainScreen({
   onStartWorkout,
@@ -63,10 +98,13 @@ export function TrainScreen({
   onOpenHistory,
   onOpenBodyTrend,
 }: TrainScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
+  const { palette, fonts, radii, spacing, targets } = useTheme();
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const bottomOverlayPadding = useBottomOverlayHeight({ hasTabBar: true });
+  const bottomOverlayPadding = useBottomOverlayHeight({
+    hasTabBar: true,
+    hideResumeStrip: true,
+  });
   const scrollDepth = useScrollDepth({ baseSpotX: 0.5, baseSpotY: 0.36 });
 
   useEffect(() => {
@@ -78,9 +116,9 @@ export function TrainScreen({
   const unit = usePreferencesStore((s) => s.unit);
   const volumeLandmarkPreset = usePreferencesStore((s) => s.volumeLandmarkPreset);
   const availablePlatesKg = usePreferencesStore((s) => s.availablePlatesKg);
+  const profileAvatarUri = usePreferencesStore((s) => s.profileAvatarUri);
   const profile = useActiveSessionStore((s) => s.profile);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
-  const startProgramDaySession = useActiveSessionStore((s) => s.startProgramDaySession);
   const startEmptySession = useActiveSessionStore((s) => s.startEmptySession);
   const scheduleOverrides = useV3EnginesStore((s) => s.scheduleOverrides);
   const resolvedMisses = useV3EnginesStore((s) => s.resolvedMisses);
@@ -91,7 +129,7 @@ export function TrainScreen({
   const [selectedRegionId, setSelectedRegionId] = useState<string>('chest');
   const [inspectRegion, setInspectRegion] = useState<AnatomyRegionSpec | null>(null);
   const [weighInVisible, setWeighInVisible] = useState(false);
-  const [freshSheetVisible, setFreshSheetVisible] = useState(false);
+  const [previewDay, setPreviewDay] = useState<ProgramDay | null>(null);
   const [catchUpVisible, setCatchUpVisible] = useState(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -149,6 +187,50 @@ export function TrainScreen({
     [workouts, customExercises, nowMs]
   );
 
+  const avgFreshnessPct = useMemo(() => {
+    const entries = Object.values(recoveryByRegion);
+    if (entries.length === 0) return 100;
+    const total = entries.reduce((sum, item) => sum + item.freshnessPct, 0);
+    return Math.round(total / entries.length);
+  }, [recoveryByRegion]);
+
+  const recoveringCount = useMemo(
+    () => Object.values(recoveryByRegion).filter((r) => r.freshnessPct < 85).length,
+    [recoveryByRegion]
+  );
+
+  const readinessTone = useMemo(() => {
+    if (avgFreshnessPct >= 85) {
+      return { label: 'Rested', color: palette.sage };
+    }
+    if (avgFreshnessPct >= 60) {
+      return { label: 'Ready', color: palette.inkPrimary };
+    }
+    return { label: 'Recovering', color: palette.muscleRecovering };
+  }, [avgFreshnessPct, palette]);
+
+  const weeklyDots = useMemo(() => {
+    const weekStart = getIsoWeekStartKey(todayKey);
+    const loggedDates = new Set(workouts.map((w) => w.dateKey));
+    return WEEKDAY_LETTERS.map((letter, idx) => {
+      const dateKey = addDaysToDateKey(weekStart, idx);
+      return {
+        letter,
+        dateKey,
+        isToday: dateKey === todayKey,
+        isDone: loggedDates.has(dateKey),
+      };
+    });
+  }, [todayKey, workouts]);
+
+  const weekNumber = useMemo(() => {
+    const createdDate = profile?.createdAt?.slice(0, 10) ?? todayKey;
+    const startMs = Date.parse(`${createdDate}T12:00:00Z`);
+    const todayMs = Date.parse(`${todayKey}T12:00:00Z`);
+    if (!Number.isFinite(startMs) || !Number.isFinite(todayMs) || todayMs < startMs) return 1;
+    return Math.max(1, Math.floor((todayMs - startMs) / (7 * 86_400_000)) + 1);
+  }, [profile?.createdAt, todayKey]);
+
   const summaryIndex = useMemo(
     () => buildExerciseSummaryIndex(workouts, customExercises),
     [workouts, customExercises]
@@ -157,7 +239,7 @@ export function TrainScreen({
   const selectedRegionSummary = useMemo(() => {
     const rec = recoveryByRegion[selectedRegionId as FatigueRegionId];
     if (!rec) {
-      return { setsSummary: formatSetCount(0), restSummary: 'Ready today' };
+      return { setsSummary: formatSetCount(0), restSummary: 'Fresh today' };
     }
     const spec = [...FRONT_ANATOMY_REGIONS, ...BACK_ANATOMY_REGIONS].find((r) => r.id === selectedRegionId);
     if (spec && excludedMuscles.includes(spec.canonicalMuscle)) {
@@ -167,6 +249,14 @@ export function TrainScreen({
     const restHours = rec.hoursSinceStimulus !== null ? `${Math.round(rec.hoursSinceStimulus)}h rested` : 'Fresh today';
     return { setsSummary: setsLabel, restSummary: restHours };
   }, [recoveryByRegion, selectedRegionId, excludedMuscles]);
+
+  const plannedPreviewNames = useMemo(() => {
+    if (!plannedDay) return '';
+    return plannedDay.lifts
+      .slice(0, 4)
+      .map((l) => getExerciseById(l.exerciseId, customExercises)?.name ?? l.exerciseId)
+      .join('   ');
+  }, [plannedDay, customExercises]);
 
   const diveExercises = useMemo(() => {
     if (!inspectRegion) return [];
@@ -234,14 +324,15 @@ export function TrainScreen({
       onStartWorkout();
       return;
     }
+    const day = plannedDay ?? profile?.program?.days[0] ?? null;
+    if (day) {
+      haptics.lightTick();
+      setPreviewDay(day);
+      return;
+    }
     launchingRef.current = true;
     try {
-      const day = plannedDay ?? profile?.program?.days[0];
-      if (day) {
-        await startProgramDaySession(day, todayKey, Date.now(), false);
-      } else {
-        await startEmptySession('Custom Session', todayKey, Date.now());
-      }
+      await startEmptySession('Open Workout', todayKey, Date.now());
       onStartWorkout();
     } finally {
       launchingRef.current = false;
@@ -259,28 +350,26 @@ export function TrainScreen({
     }
   };
 
-  const sessionTitle = activeSession?.name ?? plannedDay?.title ?? 'Today';
+  const sessionTitle = activeSession?.name ?? plannedDay?.title ?? 'Open Gym';
   const liftsCount = plannedDay?.lifts.length ?? activeSession?.exercises.length ?? 0;
-  const primaryLabel = activeSession ? `Resume ${sessionTitle}` : `Start ${sessionTitle}`;
-  const primaryMeta = dashboard?.activeSessionProgress
-    ? `${dashboard.activeSessionProgress.completed} of ${dashboard.activeSessionProgress.total} sets`
-    : liftsCount > 0
+  const primaryMeta =
+    liftsCount > 0
       ? `${liftsCount} ${liftsCount === 1 ? 'exercise' : 'exercises'}`
       : 'Empty session';
 
-  const latestWeightKg = profile?.weights[0]?.weightKg ?? null;
+  const latestWeightKg = useMemo(
+    () => resolveCanonicalBodyweightKg(profile?.weights ?? []),
+    [profile?.weights]
+  );
+
   const weighInLabel =
-    latestWeightKg !== null
-      ? dashboard?.weightProgress.weeklyDeltaKg !== null &&
-        dashboard?.weightProgress.weeklyDeltaKg !== undefined
-        ? `${formatBodyweight(latestWeightKg, unit)} (${formatLoadDelta(dashboard.weightProgress.weeklyDeltaKg, unit)})`
-        : formatBodyweight(latestWeightKg, unit)
-      : 'Body weight';
+    latestWeightKg !== null ? formatBodyweight(latestWeightKg, unit) : 'Body weight';
 
   const streakWeeks = dashboard?.streakWeeks ?? 0;
   const weeklyDone = dashboard?.weeklySessionCount ?? 0;
   const weeklyTarget = dashboard?.weeklySessionTarget ?? 5;
-  const sevenDayLoad = dashboard?.sevenDayTonnage.compact ?? `0 ${unit}`;
+  const sevenDayLoad = dashboard?.sevenDayTonnage.compact ?? `0\u00A0${unit}`;
+  const avatarMonogram = (profile?.name?.trim().slice(0, 2) || 'HK').toUpperCase();
 
   return (
     <ScrollView
@@ -289,32 +378,43 @@ export function TrainScreen({
       onScroll={scrollDepth.onScroll}
       scrollEventThrottle={16}
       contentContainerStyle={{
-        flexGrow: 1,
         paddingTop: Math.max(insets.top, spacing.sm),
         paddingBottom: bottomOverlayPadding,
+        paddingHorizontal: spacing.xl,
+        gap: spacing.lg,
       }}
       showsVerticalScrollIndicator={false}
     >
-      {/* Top Instrument Header Bar: Brand + Body weight Pill + Quiet Settings Orb */}
-      <View style={[styles.headerBar, { paddingHorizontal: spacing.xl, gap: spacing.sm }]}>
+      {/* Clean Minimal Top Bar: HAKI (Newsreader 26dp) + Week N left; Bodyweight Pill + 36x36 Avatar orb right */}
+      <View style={styles.headerBar}>
         <View style={styles.brandGroup}>
-          <BrandMark size={18} />
           <Text
-            style={[
-              styles.brandText,
-              {
-                color: palette.inkPrimary,
-                fontFamily: fonts.sansSemiBold,
-                fontSize: typeScale.body.fontSize,
-                marginStart: spacing.xs,
-              },
-            ]}
+            style={{
+              color: palette.inkPrimary,
+              fontFamily: fonts.displayMedium,
+              fontSize: 26,
+              lineHeight: 28,
+              letterSpacing: -0.4,
+            }}
           >
             HAKI
           </Text>
+          <Text
+            style={[
+              styles.tabnum,
+              {
+                color: palette.inkTertiary,
+                fontFamily: fonts.sansMedium,
+                fontSize: 12,
+                marginStart: 8,
+              },
+            ]}
+          >
+            {`Week ${weekNumber}`}
+          </Text>
         </View>
 
-        <View style={[styles.headerControls, { gap: spacing.sm }]}>
+        <View style={styles.headerControls}>
           <Press
             testID="train-weigh-in-btn"
             depth={press.button}
@@ -328,24 +428,24 @@ export function TrainScreen({
             style={[
               styles.weighInPill,
               {
-                minHeight: targets.min,
+                minHeight: 40,
                 borderRadius: radii.pill,
                 backgroundColor: palette.surface,
-                borderColor: palette.hairlineStrong,
+                borderColor: palette.hairline,
                 borderTopColor: palette.bevelTop,
-                paddingHorizontal: spacing.md,
+                paddingHorizontal: 12,
               },
             ]}
           >
-            <ScaleIcon size={15} color={palette.inkSecondary} />
+            <ScaleIcon size={14} color={palette.inkTertiary} />
             <Text
               numberOfLines={1}
               style={[
                 styles.tabnum,
                 {
                   color: palette.inkPrimary,
-                  fontFamily: fonts.monoMedium,
-                  fontSize: typeScale.monoMicro.fontSize,
+                  fontFamily: fonts.monoBold,
+                  fontSize: 12,
                 },
               ]}
             >
@@ -358,198 +458,383 @@ export function TrainScreen({
             depth={press.button}
             haptics={false}
             accessibilityRole="button"
-            accessibilityLabel="Open preferences and backup settings"
+            accessibilityLabel="Open profile and settings"
             onPress={() => {
               haptics.lightTick();
               onOpenSettings();
             }}
             style={[
-              styles.settingsBtn,
+              styles.avatarOrb,
               {
-                minWidth: targets.min,
-                minHeight: targets.min,
-                borderRadius: radii.pill,
-                backgroundColor: palette.surface,
+                backgroundColor: palette.surfaceElevated,
                 borderColor: palette.hairlineStrong,
+                borderTopColor: palette.bevelTop,
               },
             ]}
           >
-            <SettingsIcon size={18} color={palette.inkPrimary} />
+            {profileAvatarUri ? (
+              <Image source={{ uri: profileAvatarUri }} style={styles.avatarImage} />
+            ) : (
+              <Text
+                style={{
+                  color: palette.inkPrimary,
+                  fontFamily: fonts.monoBold,
+                  fontSize: 11.5,
+                  letterSpacing: 0.6,
+                }}
+              >
+                {avatarMonogram}
+              </Text>
+            )}
           </Press>
         </View>
       </View>
 
-      {/* Hero Title + Structured Recessed Telemetry Strip */}
-      <View style={{ paddingHorizontal: spacing.xl, paddingTop: spacing.sm, gap: spacing.xs }}>
-        <Text
-          style={{
-            color: palette.inkTertiary,
-            fontFamily: fonts.monoMedium,
-            fontSize: typeScale.monoMicro.fontSize,
-            letterSpacing: 0.6,
-          }}
-        >
-          {activeSession ? 'LIVE WORKOUT IN PROGRESS' : "TODAY'S SESSION"}
-        </Text>
-        <Text
-          numberOfLines={1}
-          style={{
-            color: palette.inkPrimary,
-            fontFamily: fonts.displayMedium,
-            fontSize: typeScale.heroTitle.fontSize,
-            lineHeight: typeScale.heroTitle.lineHeight,
-            letterSpacing: typeScale.heroTitle.letterSpacing,
-          }}
-        >
-          {sessionTitle}
-        </Text>
+      {/* Dominant Hero Focus Card (L1 Machined CardSurface, radius 24, padding 20) */}
+      <CardSurface
+        level="surface"
+        radius={24}
+        padding={20}
+        borderColor={activeSession ? palette.hairlineStrong : palette.hairline}
+        style={{ gap: spacing.md }}
+      >
+        <View style={styles.heroHeaderRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              style={{
+                color: activeSession ? palette.sage : palette.inkTertiary,
+                fontFamily: fonts.sansSemiBold,
+                fontSize: 11.5,
+                letterSpacing: 0.9,
+                textTransform: 'uppercase',
+              }}
+            >
+              {activeSession ? 'Session Active' : "Today's Session"}
+            </Text>
+            <Text
+              numberOfLines={2}
+              style={{
+                color: palette.inkPrimary,
+                fontFamily: fonts.displayMedium,
+                fontSize: 28,
+                lineHeight: 31,
+                letterSpacing: -0.4,
+                marginTop: 2,
+              }}
+            >
+              {sessionTitle}
+            </Text>
+          </View>
+
+          <View
+            style={[
+              styles.readinessWell,
+              {
+                backgroundColor: palette.well,
+                borderColor: palette.wellBorder,
+                borderRadius: 12,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.tabnum,
+                {
+                  color: readinessTone.color,
+                  fontFamily: fonts.monoBold,
+                  fontSize: 14,
+                },
+              ]}
+            >
+              {`${avgFreshnessPct}%`}
+            </Text>
+            <Text
+              style={{
+                color: palette.inkTertiary,
+                fontFamily: fonts.sansMedium,
+                fontSize: 10.5,
+              }}
+            >
+              {readinessTone.label}
+            </Text>
+          </View>
+        </View>
+
+        {/* Active Progress OR Clean Planned Lift Preview */}
+        {activeSession && dashboard?.activeSessionProgress ? (
+          <View style={{ gap: 6 }}>
+            <View style={styles.activeProgressRow}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  flex: 1,
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansRegular,
+                  fontSize: 12.5,
+                }}
+              >
+                {dashboard.activeSessionProgress.preview}
+              </Text>
+              <Text
+                style={[
+                  styles.tabnum,
+                  {
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.monoBold,
+                    fontSize: 12,
+                  },
+                ]}
+              >
+                {`${dashboard.activeSessionProgress.completed}/${dashboard.activeSessionProgress.total} sets`}
+              </Text>
+            </View>
+            <AnimatedProgressBar
+              progress={Math.max(0.04, dashboard.activeSessionProgress.pct / 100)}
+              tone="sage"
+              height={5}
+            />
+          </View>
+        ) : plannedPreviewNames ? (
+          <Text
+            numberOfLines={2}
+            style={{
+              color: palette.inkSecondary,
+              fontFamily: fonts.sansRegular,
+              fontSize: 13,
+              lineHeight: 19,
+            }}
+          >
+            {plannedPreviewNames}
+          </Text>
+        ) : null}
+
+        {/* Tier-1 Warm Ivory Start / Resume CTA */}
+        <View style={{ gap: spacing.xs }}>
+          {activeSession ? (
+            <HeroActiveResumeButton
+              session={activeSession}
+              completedSets={dashboard?.activeSessionProgress?.completed ?? 0}
+              totalSets={dashboard?.activeSessionProgress?.total ?? 0}
+              onPress={() => void handlePrimaryLaunch()}
+            />
+          ) : (
+            <TactileButton
+              testID="train-start-workout-btn"
+              label={`Start ${sessionTitle}`}
+              secondaryMeta={primaryMeta}
+              variant="primary"
+              onPress={() => void handlePrimaryLaunch()}
+            />
+          )}
+
+          {!activeSession ? (
+            <Press
+              testID="train-empty-workout-btn"
+              depth={press.button}
+              haptics={false}
+              accessibilityRole="button"
+              accessibilityLabel="Start an empty workout"
+              onPress={() => void handleEmptyLaunch()}
+              style={[styles.quietEmptyBtn, { minHeight: targets.min }]}
+            >
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansMedium,
+                  fontSize: 13,
+                }}
+              >
+                + Empty Workout
+              </Text>
+            </Press>
+          ) : null}
+        </View>
+      </CardSurface>
+
+      {/* 3-State Studio Body Recovery Card */}
+      <CardSurface level="surface" radius={24} padding={16} style={{ gap: spacing.xs }}>
+        <View style={styles.sectionHeaderRow}>
+          <View>
+            <Text
+              style={{
+                color: palette.inkPrimary,
+                fontFamily: fonts.displayMedium,
+                fontSize: 20,
+                lineHeight: 24,
+              }}
+            >
+              Body Recovery
+            </Text>
+            <Text
+              style={{
+                color: palette.inkTertiary,
+                fontFamily: fonts.sansRegular,
+                fontSize: 12,
+              }}
+            >
+              Tap any muscle to inspect lifts or drag to rotate
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.countBadge,
+              {
+                backgroundColor: palette.well,
+                borderColor: palette.wellBorder,
+                borderRadius: radii.pill,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.tabnum,
+                {
+                  color: recoveringCount > 0 ? palette.muscleRecovering : palette.sage,
+                  fontFamily: fonts.monoMedium,
+                  fontSize: 11,
+                },
+              ]}
+            >
+              {recoveringCount > 0 ? `${recoveringCount} recovering` : 'All fresh'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.atlasStage}>
+          <WidgetErrorBoundary
+            label="Body Recovery Map"
+            fallbackHint="Your planned workout and logger remain ready above."
+          >
+            <SculptedAnatomyStage
+              hideSubHeader
+              side={side}
+              onChangeSide={handleSideChange}
+              selectedRegionId={selectedRegionId}
+              focusSetsSummary={selectedRegionSummary.setsSummary}
+              focusRestSummary={selectedRegionSummary.restSummary}
+              recoveryMap={recoveryByRegion}
+              onInspectMuscle={(region) => {
+                setSelectedRegionId(region.id);
+                setInspectRegion(region);
+              }}
+            />
+          </WidgetErrorBoundary>
+        </View>
+      </CardSurface>
+
+      {/* Weekly Progress Card (Exact M T W T F S S Logged Weekday Circles) */}
+      <CardSurface level="surface" radius={24} padding={18} style={{ gap: spacing.sm }}>
+        <View style={styles.sectionHeaderRow}>
+          <Press
+            testID="train-telemetry-strip"
+            inScrollList
+            haptics={false}
+            accessibilityRole="button"
+            accessibilityLabel="Open training history and weekly recap"
+            onPress={() => {
+              haptics.lightTick();
+              onOpenHistory?.();
+            }}
+            style={{ flex: 1 }}
+          >
+            <Text
+              style={{
+                color: palette.inkTertiary,
+                fontFamily: fonts.monoMedium,
+                fontSize: 11,
+                letterSpacing: 0.7,
+              }}
+            >
+              WEEKLY PROGRESS
+            </Text>
+            <Text
+              style={[
+                styles.tabnum,
+                {
+                  color: palette.inkPrimary,
+                  fontFamily: fonts.sansSemiBold,
+                  fontSize: 14,
+                  marginTop: 2,
+                },
+              ]}
+            >
+              {`${weeklyDone} of ${weeklyTarget} workouts   ${sevenDayLoad} 7d   ${streakWeeks}w streak`}
+            </Text>
+          </Press>
+
+          {firstMissedSession ? (
+            <Press
+              testID="train-catchup-pill"
+              depth={press.button}
+              haptics={false}
+              accessibilityRole="button"
+              accessibilityLabel={`Resolve missed session ${firstMissedSession.dayTitle}`}
+              onPress={() => {
+                haptics.lightTick();
+                setCatchUpVisible(true);
+              }}
+              style={[
+                styles.catchUpBadge,
+                {
+                  backgroundColor: palette.well,
+                  borderColor: palette.hairlineStrong,
+                  borderRadius: radii.pill,
+                  paddingHorizontal: spacing.sm,
+                  minHeight: 36,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: palette.inkPrimary,
+                  fontFamily: fonts.monoMedium,
+                  fontSize: 11,
+                }}
+              >
+                Catch up ›
+              </Text>
+            </Press>
+          ) : null}
+        </View>
+
         <View
           style={[
-            styles.telemetryWell,
+            styles.weekDotsWell,
             {
               backgroundColor: palette.well,
               borderColor: palette.wellBorder,
               borderRadius: radii.md,
-              paddingHorizontal: spacing.md,
-              paddingVertical: spacing.xs,
-              gap: spacing.xs,
             },
           ]}
         >
-          <View style={styles.telemetryStrip}>
-            <Press
-              testID="train-telemetry-strip"
-              depth={press.card}
-              haptics={false}
-              accessibilityRole="button"
-              accessibilityLabel="Open training history and weekly recap"
-              onPress={() => {
-                haptics.lightTick();
-                onOpenHistory?.();
-              }}
-              style={{
-                flex: 1,
-                minHeight: targets.min,
-                justifyContent: 'center',
-              }}
-            >
+          {weeklyDots.map((dot) => (
+            <View key={dot.dateKey} style={styles.weekDotCell}>
+              <View
+                style={[
+                  styles.weekDotCircle,
+                  {
+                    backgroundColor: dot.isDone ? palette.sage : 'transparent',
+                    borderColor: dot.isDone
+                      ? palette.sage
+                      : dot.isToday
+                        ? palette.inkPrimary
+                        : palette.hairlineStrong,
+                  },
+                ]}
+              />
               <Text
-                numberOfLines={2}
-                style={[
-                  styles.tabnum,
-                  {
-                    color: palette.inkSecondary,
-                    fontFamily: fonts.monoMedium,
-                    fontSize: typeScale.monoMicro.fontSize,
-                    lineHeight: 16,
-                  },
-                ]}
-              >
-                {`${streakWeeks}w streak   ${weeklyDone} of ${weeklyTarget} workouts\n${sevenDayLoad} past 7 days`}
-              </Text>
-            </Press>
-            {firstMissedSession ? (
-              <Press
-                testID="train-catchup-pill"
-                depth={press.button}
-                haptics={false}
-                accessibilityRole="button"
-                accessibilityLabel={`Resolve missed session ${firstMissedSession.dayTitle}`}
-                onPress={() => {
-                  haptics.lightTick();
-                  setCatchUpVisible(true);
+                style={{
+                  color: dot.isToday ? palette.inkPrimary : palette.inkTertiary,
+                  fontFamily: dot.isToday ? fonts.monoBold : fonts.monoRegular,
+                  fontSize: 10.5,
                 }}
-                style={[
-                  styles.catchUpBadge,
-                  {
-                    backgroundColor: palette.accentSoft,
-                    borderColor: palette.accentBorder,
-                    borderRadius: radii.pill,
-                    paddingHorizontal: spacing.sm,
-                    minHeight: targets.min,
-                  },
-                ]}
               >
-                <Text
-                  style={{
-                    color: palette.accent,
-                    fontFamily: fonts.monoMedium,
-                    fontSize: typeScale.monoMicro.fontSize,
-                  }}
-                >
-                  Catch up ›
-                </Text>
-              </Press>
-            ) : null}
-          </View>
-          <AnimatedProgressBar
-            progress={weeklyTarget > 0 ? Math.min(1, weeklyDone / weeklyTarget) : 0}
-            tone="sage"
-            height={4}
-          />
+                {dot.letter}
+              </Text>
+            </View>
+          ))}
         </View>
-      </View>
-
-      {/* Full Head-to-Toe Sculpted 3D Turntable Anatomy */}
-      <View style={styles.atlasStage}>
-        <SculptedAnatomyStage
-          hideSubHeader
-          side={side}
-          onChangeSide={handleSideChange}
-          selectedRegionId={selectedRegionId}
-          focusSetsSummary={selectedRegionSummary.setsSummary}
-          focusRestSummary={selectedRegionSummary.restSummary}
-          onInspectMuscle={(region) => {
-            setSelectedRegionId(region.id);
-            setInspectRegion(region);
-          }}
-        />
-      </View>
-
-      {/* Anti-Accidental-Touch Launch Dock (>= 12dp gap everywhere) */}
-      <View
-        style={{
-          paddingHorizontal: spacing.xl,
-          paddingTop: spacing.xs,
-          paddingBottom: spacing.sm,
-          gap: spacing.sm,
-        }}
-      >
-        <TactileButton
-          testID="train-start-workout-btn"
-          label={primaryLabel}
-          secondaryMeta={primaryMeta}
-          variant="primary"
-          onPress={() => void handlePrimaryLaunch()}
-        />
-
-        {!activeSession ? (
-          <View style={[styles.secondaryDockRow, { gap: spacing.sm }]}>
-            <TactileButton
-              testID="train-quick-fresh-btn"
-              label="Quick Fresh"
-              variant="secondary"
-              style={styles.secondaryDockBtn}
-              onPress={() => setFreshSheetVisible(true)}
-            />
-            <TactileButton
-              testID="train-empty-workout-btn"
-              label="+ Empty Workout"
-              variant="secondary"
-              style={styles.secondaryDockBtn}
-              onPress={() => void handleEmptyLaunch()}
-            />
-          </View>
-        ) : (
-          <TactileButton
-            testID="train-quick-fresh-btn"
-            label="Quick Fresh Workout"
-            secondaryMeta="Active workout running"
-            variant="secondary"
-            onPress={() => setFreshSheetVisible(true)}
-          />
-        )}
-      </View>
+      </CardSurface>
 
       <MuscleDiveSheet
         visible={inspectRegion !== null}
@@ -571,13 +856,8 @@ export function TrainScreen({
             const matchingDay = profile.program.days.find((d) =>
               d.lifts.some((l) => matchingIds.has(l.exerciseId))
             );
-            if (matchingDay && !launchingRef.current) {
-              launchingRef.current = true;
-              void startProgramDaySession(matchingDay, todayKey, Date.now(), false)
-                .then(onStartWorkout)
-                .finally(() => {
-                  launchingRef.current = false;
-                });
+            if (matchingDay) {
+              setPreviewDay(matchingDay);
               return;
             }
           }
@@ -597,16 +877,18 @@ export function TrainScreen({
         }}
       />
 
+      <PreWorkoutPreviewSheet
+        visible={previewDay !== null}
+        day={previewDay}
+        dateKey={todayKey}
+        onDismiss={() => setPreviewDay(null)}
+        onBeganWorkout={onStartWorkout}
+      />
+
       <WeighInSheet
         visible={weighInVisible}
         onDismiss={() => setWeighInVisible(false)}
         onOpenBodyTrend={onOpenBodyTrend}
-      />
-
-      <TrainFreshSheet
-        visible={freshSheetVisible}
-        onDismiss={() => setFreshSheetVisible(false)}
-        onStarted={onStartWorkout}
       />
 
       <CatchUpSheet
@@ -628,18 +910,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 48,
+    minHeight: 44,
+    paddingTop: 4,
   },
   brandGroup: {
     flexDirection: 'row',
-    alignItems: 'center',
-  },
-  brandText: {
-    letterSpacing: 1.4,
+    alignItems: 'baseline',
   },
   headerControls: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
   },
   weighInPill: {
     flexDirection: 'row',
@@ -647,21 +928,76 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    maxWidth: 196,
+    maxWidth: 168,
   },
-  settingsBtn: {
+  avatarOrb: {
+    width: 36,
+    height: 36,
+    borderRadius: 99,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
-  telemetryWell: {
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  heroHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  readinessWell: {
     borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    alignItems: 'flex-end',
+    flexShrink: 0,
   },
-  telemetryStrip: {
+  activeProgressRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
+  },
+  quietEmptyBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  countBadge: {
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  atlasStage: {
+    minHeight: 336,
+  },
+  weekDotsWell: {
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  weekDotCell: {
+    alignItems: 'center',
+    gap: 5,
+    minWidth: 28,
+  },
+  weekDotCircle: {
+    width: 11,
+    height: 11,
+    borderRadius: 99,
+    borderWidth: 1.5,
   },
   catchUpBadge: {
     borderWidth: 1,
@@ -670,16 +1006,5 @@ const styles = StyleSheet.create({
   },
   tabnum: {
     fontVariant: ['tabular-nums'],
-  },
-  atlasStage: {
-    flex: 1,
-    minHeight: 330,
-  },
-  secondaryDockRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  secondaryDockBtn: {
-    flex: 1,
   },
 });

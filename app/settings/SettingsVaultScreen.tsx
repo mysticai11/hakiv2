@@ -1,17 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
+import Svg, { Circle, Path } from 'react-native-svg';
 import type { VaultRepository } from '../../src/data/vaultRepository';
 import { webCryptoAdapter } from '../../src/data/webCryptoAdapter';
 import { HAKI_MIN_PASSPHRASE_LENGTH } from '../../src/domain/backup/hakiCodec';
 import { formatLoadWithUnit, unitToKg } from '../../src/domain/formatters';
 import { STANDARD_METRIC_PLATES_KG } from '../../src/domain/plates';
 import { createFullBody3DayProgram } from '../../src/domain/program';
-import type { UserProfile, VaultBundle, WeightUnit } from '../../src/domain/types';
+import type {
+  GymSetup,
+  SoundLevel,
+  ThemePreference,
+  UserProfile,
+  VaultBundle,
+  WeightUnit,
+} from '../../src/domain/types';
 import {
   ArchivalPixelSeal,
+  CardSurface,
   EditorialSheet,
   EditorialSurface,
   EditorialToggleRow,
@@ -27,9 +37,11 @@ import {
   Rail,
   RollingNumber,
   haptic,
+  press,
   setHaptics,
   useScrollDepth,
 } from '../../src/motion';
+import { playSoundPreview } from '../../src/native/audio';
 import { haptics } from '../../src/native/haptics';
 import { vaultBackupService, type AutoBackupConfigStatus } from '../../src/native/vaultBackupService';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
@@ -41,25 +53,74 @@ import { CsvTransferSheet } from './CsvTransferSheet';
 export interface SettingsVaultScreenProps {
   readonly onBack: () => void;
   readonly onOpenDevGallery: () => void;
+  readonly onOpenSmartImport?: () => void;
+}
+
+function ThemeModeIcon({
+  kind,
+  color,
+}: {
+  readonly kind: ThemePreference;
+  readonly color: string;
+}): React.JSX.Element {
+  if (kind === 'light') {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+        <Circle cx={12} cy={12} r={4} stroke={color} strokeWidth={1.85} />
+        <Path
+          d="M12 2.5V5M12 19V21.5M4.5 12H2M22 12H19.5M6.3 6.3L4.6 4.6M19.4 19.4L17.7 17.7M17.7 6.3L19.4 4.6M4.6 19.4L6.3 17.7"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinecap="round"
+        />
+      </Svg>
+    );
+  }
+  if (kind === 'dark') {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+        <Path
+          d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11z"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    );
+  }
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 14.5v-9zM8.5 20h7M12 16v4"
+        stroke={color}
+        strokeWidth={1.85}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
 }
 
 /**
  * Full Preferences & Encrypted Backup Vault (`AGENTS.md` §6):
- * - Profile name, Unit (`kg | lb`), Default Rest timer, Bar Weight & Weight Increment steppers.
- * - `EditorialToggleRow`s: Haptics, Tactile Sound, Auto-Start Rest, Auto-Advance Lift, Training Insights.
- * - Theme (`Dark Carbon | Cotton Paper`) with liquid circular wipe.
- * - Export JSON, Export Encrypted `.haki` (>= 8 char passphrase), Restore (`Merge` / `Replace`),
- *   CSV Import/Export (`Beta`), Notes Importer, and 2-step Reset All Data.
+ * - Aligned Profile + Avatar picker card (`CardSurface`).
+ * - Top-aligned 3-card `System | Daylight Paper | Dark Carbon` theme selector with liquid circular wipe.
+ * - Quiet 3-step `Off | Subtle | Crisp` mechanical sound selector with immediate preview detent.
+ * - `.haki` v4 vault export/restore with `BackupDryRunSummary`, Android SAF auto-backup, and separated
+ *   crimson 2-step Reset All Data.
  */
 export function SettingsVaultScreen({
   onBack,
   onOpenDevGallery,
+  onOpenSmartImport,
 }: SettingsVaultScreenProps): React.JSX.Element {
-  const { mode, palette, fonts, typeScale, radii, spacing, targets, elevation, toggleThemeWithWipe } =
+  const { mode, palette, fonts, typeScale, radii, spacing, targets, toggleThemeWithWipe } =
     useTheme();
   const scrollDepth = useScrollDepth({ baseSpotX: 0.5, baseSpotY: 0.3 });
   const bottomOverlayPadding = useBottomOverlayHeight();
 
+  const themePreference = usePreferencesStore((s) => s.themePreference);
   const unit = usePreferencesStore((s) => s.unit);
   const defaultRestSeconds = usePreferencesStore((s) => s.defaultRestSeconds);
   const weightIncrementKg = usePreferencesStore((s) => s.weightIncrementKg);
@@ -70,19 +131,24 @@ export function SettingsVaultScreen({
   const autoAdvanceExercise = usePreferencesStore((s) => s.autoAdvanceExercise);
   const trainingInsightsEnabled = usePreferencesStore((s) => s.trainingInsightsEnabled);
   const hapticsEnabled = usePreferencesStore((s) => s.hapticsEnabled);
-  const soundEnabled = usePreferencesStore((s) => s.soundEnabled);
+  const soundLevel = usePreferencesStore((s) => s.soundLevel);
+  const gymSetup = usePreferencesStore((s) => s.gymSetup);
   const displayName = usePreferencesStore((s) => s.profileDisplayName);
+  const profileAvatarUri = usePreferencesStore((s) => s.profileAvatarUri);
 
   const profile = useActiveSessionStore((s) => s.profile);
   const getRepository = useActiveSessionStore((s) => s.getRepository);
   const hydrate = useActiveSessionStore((s) => s.hydrate);
   const updateProfile = useActiveSessionStore((s) => s.updateProfile);
   const setProfileDisplayName = useActiveSessionStore((s) => s.setProfileDisplayName);
+  const setProfileAvatarUri = useActiveSessionStore((s) => s.setProfileAvatarUri);
   const setBarWeightKg = useActiveSessionStore((s) => s.setBarWeightKg);
   const setAvailablePlatesKg = useActiveSessionStore((s) => s.setAvailablePlatesKg);
   const setAutoAdvanceExercise = useActiveSessionStore((s) => s.setAutoAdvanceExercise);
   const setTrainingInsightsEnabled = useActiveSessionStore((s) => s.setTrainingInsightsEnabled);
-  const setThemeMode = useActiveSessionStore((s) => s.setThemeMode);
+  const setThemePreference = useActiveSessionStore((s) => s.setThemePreference);
+  const setSoundLevel = useActiveSessionStore((s) => s.setSoundLevel);
+  const setGymSetup = useActiveSessionStore((s) => s.setGymSetup);
 
   const [nameDraft, setNameDraft] = useState(displayName);
   const [nameSavedCount, setNameSavedCount] = useState(0);
@@ -137,11 +203,44 @@ export function SettingsVaultScreen({
     }
   };
 
-  const handleThemeSelect = (nextMode: 'dark' | 'light', ox?: number, oy?: number) => {
-    if (nextMode === mode) return;
+  const handlePickAvatar = async () => {
     haptic.tick();
-    toggleThemeWithWipe(ox ?? 180, oy ?? 320);
-    void setThemeMode(nextMode);
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setVaultStatus('Photo library permission was not granted.');
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      if (!picked.canceled && picked.assets[0]?.uri) {
+        await setProfileAvatarUri(picked.assets[0].uri);
+        haptics.confirm();
+      }
+    } catch {
+      setVaultStatus('Could not open photo library on this device.');
+    }
+  };
+
+  const handleThemePreferenceSelect = (nextPref: ThemePreference, ox?: number, oy?: number) => {
+    if (nextPref === themePreference) return;
+    haptic.tick();
+    const shouldWipe = (nextPref === 'light' && mode !== 'light') || (nextPref === 'dark' && mode !== 'dark');
+    if (shouldWipe) {
+      toggleThemeWithWipe(ox ?? 180, oy ?? 320);
+    }
+    void setThemePreference(nextPref);
+  };
+
+  const handleSoundLevelSelect = (nextLevel: SoundLevel) => {
+    haptic.tick();
+    void setSoundLevel(nextLevel).then(() => {
+      playSoundPreview(nextLevel);
+    });
   };
 
   const handleExportJson = async () => {
@@ -378,6 +477,12 @@ export function SettingsVaultScreen({
     setVaultStatus('All local training history has been reset cleanly.');
   };
 
+  const themeOptions: readonly { readonly id: ThemePreference; readonly label: string; readonly testID: string }[] = [
+    { id: 'system', label: 'System', testID: 'settings-theme-system' },
+    { id: 'light', label: 'Daylight Paper', testID: 'settings-theme-light' },
+    { id: 'dark', label: 'Dark Carbon', testID: 'settings-theme-dark' },
+  ];
+
   return (
     <EditorialSurface>
       <ScrollView
@@ -402,23 +507,78 @@ export function SettingsVaultScreen({
         />
 
         {/* Athlete Profile */}
-        <View
-          style={[
-            styles.card,
-            elevation.surface,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-              borderTopColor: palette.bevelTop,
-              borderRadius: radii.lg,
-              padding: spacing.md,
-              gap: spacing.sm,
-            },
-          ]}
+        <CardSurface
+          elevationLevel="surface"
+          radius={radii.lg}
+          padding={spacing.md}
+          style={{ gap: spacing.sm }}
         >
           <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
             ATHLETE PROFILE
           </Text>
+          <View style={[styles.avatarRow, { gap: spacing.sm }]}>
+            <Press
+              testID="settings-avatar-btn"
+              depth={press.button}
+              haptics={false}
+              inScrollList
+              accessibilityRole="button"
+              accessibilityLabel="Change profile photo"
+              onPress={() => void handlePickAvatar()}
+              style={[
+                styles.avatarCircle,
+                {
+                  backgroundColor: palette.well,
+                  borderColor: palette.hairlineStrong,
+                },
+              ]}
+            >
+              {profileAvatarUri ? (
+                <Image source={{ uri: profileAvatarUri }} style={styles.avatarImg} resizeMode="cover" />
+              ) : (
+                <Text
+                  style={{
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.displayMedium,
+                    fontSize: typeScale.rowTitle.fontSize,
+                  }}
+                >
+                  {(displayName.trim().charAt(0) || 'A').toUpperCase()}
+                </Text>
+              )}
+            </Press>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
+                Profile Photo
+              </Text>
+              <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+                <Press
+                  depth={press.button}
+                  haptics={false}
+                  inScrollList
+                  onPress={() => void handlePickAvatar()}
+                  style={{ paddingVertical: 4 }}
+                >
+                  <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                    {profileAvatarUri ? 'Change Photo' : 'Add Photo'}
+                  </Text>
+                </Press>
+                {profileAvatarUri ? (
+                  <Press
+                    depth={press.button}
+                    haptics={false}
+                    inScrollList
+                    onPress={() => void setProfileAvatarUri(null)}
+                    style={{ paddingVertical: 4 }}
+                  >
+                    <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
+                      Remove
+                    </Text>
+                  </Press>
+                ) : null}
+              </View>
+            </View>
+          </View>
           <View style={[styles.twoUp, { gap: spacing.xs }]}>
             <MotionInput
               testID="settings-name-input"
@@ -449,23 +609,71 @@ export function SettingsVaultScreen({
               }}
             />
           </View>
-        </View>
+        </CardSurface>
 
-        {/* Units & Theme */}
-        <View
-          style={[
-            styles.card,
-            elevation.surface,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-              borderTopColor: palette.bevelTop,
-              borderRadius: radii.lg,
-              padding: spacing.md,
-              gap: spacing.md,
-            },
-          ]}
+        {/* Appearance, Units & Gym Setup */}
+        <CardSurface
+          elevationLevel="surface"
+          radius={radii.lg}
+          padding={spacing.md}
+          style={{ gap: spacing.md }}
         >
+          {/* Top-Aligned 3-Card Appearance Selector (System / Daylight Paper / Dark Carbon) */}
+          <View style={{ gap: spacing.xs }}>
+            <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+              SURFACE APPEARANCE
+            </Text>
+            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
+              {themePreference === 'system'
+                ? `Following device (${mode === 'dark' ? 'Dark Carbon' : 'Daylight Paper'})`
+                : 'Choose System, Daylight Paper, or Dark Carbon'}
+            </Text>
+            <View testID="settings-theme-rail" style={[styles.themeCardRow, { gap: spacing.xs, marginTop: 2 }]}>
+              {themeOptions.map((opt) => {
+                const selected = themePreference === opt.id;
+                return (
+                  <Press
+                    key={opt.id}
+                    testID={opt.testID}
+                    depth={press.button}
+                    haptics={false}
+                    inScrollList
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={opt.label}
+                    onPressWithOrigin={(ox, oy) => handleThemePreferenceSelect(opt.id, ox, oy)}
+                    style={[
+                      styles.themeCard,
+                      {
+                        backgroundColor: selected ? palette.surfaceElevated : palette.well,
+                        borderColor: selected ? palette.inkPrimary : palette.wellBorder,
+                        borderTopColor: selected ? palette.inkPrimary : palette.wellBorder,
+                        borderWidth: selected ? 1.5 : 1,
+                        borderRadius: radii.md,
+                      },
+                    ]}
+                  >
+                    <ThemeModeIcon
+                      kind={opt.id}
+                      color={selected ? palette.inkPrimary : palette.inkSecondary}
+                    />
+                    <Text
+                      style={{
+                        color: selected ? palette.inkPrimary : palette.inkSecondary,
+                        fontFamily: selected ? fonts.sansSemiBold : fonts.sansMedium,
+                        fontSize: 12,
+                        textAlign: 'center',
+                        lineHeight: 15,
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Press>
+                );
+              })}
+            </View>
+          </View>
+
           <View style={{ gap: spacing.xs }}>
             <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
               MEASUREMENT UNIT
@@ -489,47 +697,30 @@ export function SettingsVaultScreen({
 
           <View style={{ gap: spacing.xs }}>
             <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
-              SURFACE APPEARANCE
+              GYM EQUIPMENT SETUP
             </Text>
-            <Rail
-              testID="settings-theme-rail"
-              items={['Daylight Paper', 'Dark Carbon']}
-              itemTestIDs={['settings-theme-light', 'settings-theme-dark']}
-              index={mode === 'light' ? 0 : 1}
-              onChange={(idx, origin) => {
-                const nextMode = idx === 0 ? 'light' : 'dark';
-                handleThemeSelect(
-                  nextMode,
-                  origin?.x ?? (idx === 0 ? 110 : 270),
-                  origin?.y ?? 320
-                );
+            <SlidingTrackSelector
+              testID="settings-gym-setup-track"
+              selectedValue={gymSetup}
+              onChange={(val) => {
+                haptic.tick();
+                void setGymSetup(val as GymSetup);
               }}
-              trackColor={palette.well}
-              trackBorderColor={palette.wellBorder}
-              thumbColor={palette.ctaFill}
-              thumbBorderColor={palette.accentBorder}
-              thumbTopRimColor={palette.bevelTop}
-              textColor={palette.inkSecondary}
-              thumbTextColor={palette.ctaInk}
-              labelStyle={{ fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}
+              options={[
+                { value: 'full_gym', label: 'Full Gym', testID: 'settings-gym-full' },
+                { value: 'barbell_db', label: 'Barbell & DB', testID: 'settings-gym-barbell' },
+                { value: 'home_db', label: 'Home DB', testID: 'settings-gym-home' },
+              ]}
             />
           </View>
-        </View>
+        </CardSurface>
 
         {/* Gym Defaults & Steppers */}
-        <View
-          style={[
-            styles.card,
-            elevation.surface,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-              borderTopColor: palette.bevelTop,
-              borderRadius: radii.lg,
-              padding: spacing.md,
-              gap: spacing.md,
-            },
-          ]}
+        <CardSurface
+          elevationLevel="surface"
+          radius={radii.lg}
+          padding={spacing.md}
+          style={{ gap: spacing.md }}
         >
           <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
             GYM TIMERS &amp; EQUIPMENT
@@ -598,6 +789,7 @@ export function SettingsVaultScreen({
                     key={plateKg}
                     testID={`settings-plate-${plateKg}`}
                     haptics={false}
+                    inScrollList
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: active }}
                     accessibilityLabel={`${formatLoadWithUnit(plateKg, unit)} plate`}
@@ -630,9 +822,9 @@ export function SettingsVaultScreen({
               })}
             </View>
           </View>
-        </View>
+        </CardSurface>
 
-        {/* Toggles */}
+        {/* Toggles & Mechanical Sound */}
         <View style={{ gap: spacing.sm }}>
           <EditorialToggleRow
             testID="settings-haptics-toggle"
@@ -645,14 +837,36 @@ export function SettingsVaultScreen({
               void updateProfile({ hapticsEnabled: v });
             }}
           />
-          <EditorialToggleRow
-            testID="settings-sound-toggle"
-            title="Rest Completion Chime"
-            subtitle="Audible pulse when your rest countdown hits zero."
-            accessibilityLabel="Rest Completion Chime"
-            value={soundEnabled}
-            onValueChange={(v) => void updateProfile({ soundEnabled: v })}
-          />
+          <CardSurface
+            elevationLevel="surface"
+            radius={radii.lg}
+            padding={spacing.md}
+            style={{ gap: spacing.xs }}
+          >
+            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.rowTitle.fontSize }}>
+              Mechanical Sound Cues
+            </Text>
+            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
+              Crisp switch clicks, plate clanks, and rest completion chime that mix cleanly with music.
+            </Text>
+            <Rail
+              testID="settings-sound-level-track"
+              items={['Off', 'Subtle', 'Crisp']}
+              itemTestIDs={['settings-sound-off', 'settings-sound-subtle', 'settings-sound-crisp']}
+              index={soundLevel === 'off' ? 0 : soundLevel === 'subtle' ? 1 : 2}
+              onChange={(idx) =>
+                handleSoundLevelSelect(idx === 0 ? 'off' : idx === 1 ? 'subtle' : 'crisp')
+              }
+              trackColor={palette.well}
+              trackBorderColor={palette.wellBorder}
+              thumbColor={palette.ctaFill}
+              thumbBorderColor={palette.accentBorder}
+              thumbTopRimColor={palette.bevelTop}
+              textColor={palette.inkSecondary}
+              thumbTextColor={palette.ctaInk}
+              labelStyle={{ fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}
+            />
+          </CardSurface>
           <EditorialToggleRow
             testID="settings-autorest-toggle"
             title="Auto-Start Rest Timer"
@@ -680,31 +894,23 @@ export function SettingsVaultScreen({
         </View>
 
         {/* Encrypted Vault & Importers */}
-        <View
+        <CardSurface
           testID="settings-vault-card"
-          style={[
-            styles.card,
-            elevation.surface,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-              borderTopColor: palette.bevelTop,
-              borderRadius: radii.lg,
-              padding: spacing.md,
-              gap: spacing.sm,
-            },
-          ]}
+          elevationLevel="surface"
+          radius={radii.lg}
+          padding={spacing.md}
+          style={{ gap: spacing.sm }}
         >
           <View style={styles.vaultHead}>
             <View style={{ flex: 1 }}>
               <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
-                ENCRYPTED VAULT &amp; DATA
+                ENCRYPTED VAULT v4   SHA-256 CHECKSUM
               </Text>
               <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.rowTitle.fontSize, marginTop: 2 }}>
                 Local Backup &amp; Imports
               </Text>
             </View>
-            <ArchivalPixelSeal seal="vault" size={32} label="AES-256" />
+            <ArchivalPixelSeal seal="vault" size={32} label="SHA-256" />
           </View>
 
           <MotionInput
@@ -740,14 +946,20 @@ export function SettingsVaultScreen({
             <TactileButton testID="vault-export-haki-btn" label="Export .haki" variant="primary" style={styles.flexCol} onPress={() => void handleExportEncrypted()} />
           </View>
 
-          <SlidingTrackSelector
+          <Rail
             testID="vault-restore-mode-track"
-            selectedValue={restoreMode}
-            onChange={(val) => setRestoreMode(val as 'merge' | 'replace')}
-            options={[
-              { value: 'merge', label: 'Merge Restore', testID: 'restore-mode-merge' },
-              { value: 'replace', label: 'Replace Vault', testID: 'restore-mode-replace' },
-            ]}
+            items={['Merge Restore', 'Replace Vault']}
+            itemTestIDs={['restore-mode-merge', 'restore-mode-replace']}
+            index={restoreMode === 'merge' ? 0 : 1}
+            onChange={(idx) => setRestoreMode(idx === 0 ? 'merge' : 'replace')}
+            trackColor={palette.well}
+            trackBorderColor={palette.wellBorder}
+            thumbColor={palette.ctaFill}
+            thumbBorderColor={palette.accentBorder}
+            thumbTopRimColor={palette.bevelTop}
+            textColor={palette.inkSecondary}
+            thumbTextColor={palette.ctaInk}
+            labelStyle={{ fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}
           />
 
           <TactileButton testID="vault-restore-file-btn" label="Restore from JSON / .haki File" variant="secondary" onPress={() => void handleRestoreFile()} />
@@ -812,6 +1024,16 @@ export function SettingsVaultScreen({
             </View>
           </View>
 
+          {onOpenSmartImport ? (
+            <TactileButton
+              testID="settings-open-smart-import-btn"
+              label="Smart Text & CSV Import"
+              secondaryMeta="Notes, Strong, Hevy, Baselines"
+              variant="secondary"
+              onPress={onOpenSmartImport}
+            />
+          ) : null}
+
           <View style={[styles.twoUp, { gap: spacing.sm }]}>
             <TactileButton testID="settings-open-notes-btn" label="Import Notes" variant="secondary" style={styles.flexCol} onPress={() => setNotesOpen(true)} />
             <TactileButton testID="settings-open-csv-btn" label="CSV (Beta)" variant="secondary" style={styles.flexCol} onPress={() => setCsvOpen(true)} />
@@ -822,21 +1044,18 @@ export function SettingsVaultScreen({
               {vaultStatus}
             </Text>
           ) : null}
-        </View>
+        </CardSurface>
 
-        {/* Danger Zone (Separated) */}
-        <View
-          style={[
-            styles.card,
-            {
-              marginTop: spacing.lg,
-              backgroundColor: palette.surface,
-              borderColor: palette.danger,
-              borderRadius: radii.lg,
-              padding: spacing.md,
-              gap: spacing.sm,
-            },
-          ]}
+        {/* Danger Zone (Visually Separated Crimson Border) */}
+        <CardSurface
+          elevationLevel="surface"
+          radius={radii.lg}
+          padding={spacing.md}
+          style={{
+            marginTop: spacing.lg,
+            borderColor: palette.dangerBorder,
+            gap: spacing.sm,
+          }}
         >
           <Text style={{ color: palette.danger, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
             DANGER ZONE
@@ -886,7 +1105,7 @@ export function SettingsVaultScreen({
               onPress={() => void handleResetAllData()}
             />
           ) : null}
-        </View>
+        </CardSurface>
 
         {__DEV__ ? (
           <TactileButton
@@ -907,21 +1126,39 @@ export function SettingsVaultScreen({
         onDismiss={handleCancelRestore}
         detents={['auto', 0.7]}
         testID="restore-dryrun-sheet"
+        title={
+          pendingRestore?.summary.mode === 'replace'
+            ? 'Replace Existing Vault?'
+            : 'Merge into Vault?'
+        }
+        subtitle={
+          pendingRestore
+            ? `Source: ${pendingRestore.summary.sourceApp}   Schema v${pendingRestore.summary.schemaVersion}`
+            : undefined
+        }
+        footer={
+          pendingRestore ? (
+            <View style={[styles.twoUp, { gap: spacing.sm }]}>
+              <TactileButton
+                testID="restore-dryrun-cancel-btn"
+                label="Cancel"
+                variant="secondary"
+                style={styles.flexCol}
+                onPress={handleCancelRestore}
+              />
+              <TactileButton
+                testID="restore-dryrun-confirm-btn"
+                label="Confirm Restore"
+                variant="primary"
+                style={styles.flexCol}
+                onPress={() => void handleConfirmRestore()}
+              />
+            </View>
+          ) : undefined
+        }
       >
         {pendingRestore ? (
           <View style={{ gap: spacing.md }}>
-            <View>
-              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
-                DRY-RUN PREVIEW
-              </Text>
-              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.sheetTitle.fontSize }}>
-                {pendingRestore.summary.mode === 'replace' ? 'Replace Existing Vault?' : 'Merge into Vault?'}
-              </Text>
-              <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize, marginTop: 2 }}>
-                {`Source: ${pendingRestore.summary.sourceApp}   Schema v${pendingRestore.summary.schemaVersion}`}
-              </Text>
-            </View>
-
             {pendingRestore.summary.willOverwriteExisting ? (
               <Text
                 testID="restore-dryrun-warning"
@@ -950,23 +1187,6 @@ export function SettingsVaultScreen({
                 {`+${pendingRestore.summary.setsAdded} sets   +${pendingRestore.summary.weighInsAdded} weigh-ins   +${pendingRestore.summary.measurementsAdded} tape entries`}
               </Text>
             </View>
-
-            <View style={[styles.twoUp, { gap: spacing.sm }]}>
-              <TactileButton
-                testID="restore-dryrun-cancel-btn"
-                label="Cancel"
-                variant="secondary"
-                style={styles.flexCol}
-                onPress={handleCancelRestore}
-              />
-              <TactileButton
-                testID="restore-dryrun-confirm-btn"
-                label="Confirm Restore"
-                variant="primary"
-                style={styles.flexCol}
-                onPress={() => void handleConfirmRestore()}
-              />
-            </View>
           </View>
         ) : (
           <View />
@@ -977,16 +1197,6 @@ export function SettingsVaultScreen({
 }
 
 const styles = StyleSheet.create({
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  backBtn: {
-    justifyContent: 'center',
-  },
-  card: {
-    borderWidth: 1,
-  },
   twoUp: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -994,15 +1204,20 @@ const styles = StyleSheet.create({
   flexCol: {
     flex: 1,
   },
-  input: {
-    borderWidth: 1,
-    minHeight: 46,
+  themeCardRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
   },
-  themeChip: {
+  themeCard: {
     flex: 1,
-    borderWidth: 1,
-    justifyContent: 'center',
+    minWidth: 0,
+    minHeight: 74,
+    paddingHorizontal: 8,
+    paddingTop: 12,
+    paddingBottom: 10,
     alignItems: 'center',
+    justifyContent: 'flex-start',
+    gap: 6,
   },
   stepperRow: {
     flexDirection: 'row',
@@ -1029,5 +1244,22 @@ const styles = StyleSheet.create({
   },
   safBox: {
     borderWidth: 1,
+  },
+  avatarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  avatarCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImg: {
+    width: '100%',
+    height: '100%',
   },
 });

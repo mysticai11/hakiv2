@@ -5,7 +5,6 @@ import { createFullBody3DayProgram } from '../../src/domain/program';
 import { AppNavigator } from '../../src/navigation/AppNavigator';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
-import { useReadinessStore } from '../../src/state/readinessStore';
 import { ThemeProvider } from '../../src/theme';
 
 function makeReadyProfile(hasCompletedSetup: boolean) {
@@ -51,7 +50,6 @@ describe('Phase 3A Navigation Shell & Onboarding Calibration', () => {
       soundEnabled: false,
       onboardingCompleted: false,
     });
-    useReadinessStore.getState().hydrateMode('steady');
     useActiveSessionStore.setState({
       status: 'ready',
       errorMessage: null,
@@ -125,16 +123,23 @@ describe('Phase 3A Navigation Shell & Onboarding Calibration', () => {
     expect(screen.getByText('BACK   DRAG 3D')).toBeTruthy();
     expect(screen.queryByTestId('train-readiness-cycle-btn')).toBeNull();
 
-    // Launch ActiveWorkoutModal from Train Atlas
+    // Launch ActiveWorkoutModal from Train Atlas via Always-First Pre-Workout Preview
     await fireEvent.press(screen.getByTestId('train-start-workout-btn'));
+    expect(screen.getByTestId('preview-begin-workout-btn')).toBeTruthy();
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('preview-begin-workout-btn'));
+    });
     expect(screen.getByTestId('workout-minimize-btn')).toBeTruthy();
     expect(screen.getByTestId('log-active-set-btn')).toBeTruthy();
 
-    // Minimize cleanly returns to tabs with live Resume Workout strip visible
+    // Minimize returns to Train with unified hero Resume CTA (no duplicate floating strip on Train)
     await fireEvent.press(screen.getByTestId('workout-minimize-btn'));
-    expect(screen.getByTestId('resume-workout-strip')).toBeTruthy();
+    expect(screen.queryByTestId('resume-workout-strip')).toBeNull();
+    expect(screen.getByText(/Resume Full Body/)).toBeTruthy();
 
+    // Floating Resume mini-bar appears cleanly on Programs & History tabs
     await fireEvent.press(screen.getByTestId('main-tab-programs'));
+    expect(screen.getByTestId('resume-workout-strip')).toBeTruthy();
     expect(screen.getByTestId('programs-open-split-btn')).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('main-tab-history'));

@@ -166,6 +166,13 @@ export interface SwapLoadParams {
   readonly bodyweightKg?: number | null;
 }
 
+function getMinimumBarWeightKg(def: ExerciseDefinition): number {
+  if (def.equipment !== 'barbell') return 0;
+  const lower = `${def.id} ${def.name}`.toLowerCase();
+  if (/\bez\b|ez[-_\s]?bar|skull|preacher/.test(lower)) return 10;
+  return 20;
+}
+
 export function estimateSwapLoad(params: SwapLoadParams): SwapLoadEstimate {
   const { fromExerciseId, toExerciseId, fromWorkingKg, fromReps, nowDateKey, workouts = [], customExercises = [] } = params;
   const to = getExerciseById(toExerciseId, customExercises);
@@ -175,17 +182,19 @@ export function estimateSwapLoad(params: SwapLoadParams): SwapLoadEstimate {
   const toMode = deriveLoadMode(to);
   const perSide = toMode === 'per_side';
   if (toMode === 'bw') {
-    return { startKg: null, perSide: false, source: 'bodyweight', confidence: 'high', ratio: null, note: 'Bodyweight movement: start with bodyweight and add load later.' };
+    return { startKg: null, perSide: false, source: 'bodyweight', confidence: 'high', ratio: null, note: 'Bodyweight movement' };
   }
   const step = (kg: number) =>
     resolveEquipmentStepKg({ equipment: to.equipment, currentWeightKg: kg, availablePlatesKg: params.availablePlatesKg });
+  const minBarKg = getMinimumBarWeightKg(to);
 
   // 1) Your own history on the target lift beats any ratio.
   const ownE1rm = getRecentE1rmKg(workouts, to.id, nowDateKey, customExercises, 180, params.bodyweightKg ?? null);
   if (ownE1rm !== null) {
     const raw = estimateWeightForReps(ownE1rm, Math.max(1, fromReps)) * 0.97;
-    const kg = snapToStepKg(raw, step(raw), 'down');
-    return { startKg: kg > 0 ? kg : null, perSide, source: 'history', confidence: 'high', ratio: null, note: 'Based on your recent ' + to.name + ' history.' };
+    const snapped = snapToStepKg(raw, step(raw), 'down');
+    const kg = snapped > 0 && minBarKg > 0 ? Math.max(minBarKg, snapped) : snapped;
+    return { startKg: kg > 0 ? kg : null, perSide, source: 'history', confidence: 'high', ratio: null, note: 'From your recent history' };
   }
 
   // 2) Convert from the source lift's e1RM so rep targets stay consistent.
@@ -198,12 +207,12 @@ export function estimateSwapLoad(params: SwapLoadParams): SwapLoadEstimate {
   }).comparableKg;
   if (fromEffective <= 0) {
     return {
-      startKg: null,
+      startKg: minBarKg > 0 ? minBarKg : null,
       perSide,
       source: 'none',
       confidence: 'low',
       ratio: null,
-      note: 'No loaded weight or bodyweight reference available to estimate swap weight.',
+      note: minBarKg > 0 ? `Empty bar (${minBarKg}\u00A0kg)` : 'Start with a light sighter load',
     };
   }
   const fromE1rm = computeEffortE1RM(fromEffective, fromReps) ?? fromEffective;
@@ -215,15 +224,19 @@ export function estimateSwapLoad(params: SwapLoadParams): SwapLoadEstimate {
   const ratio = Math.round(eqRatio * idxRatio * 1000) / 1000;
   const targetE1rm = fromE1rm * ratio;
   const raw = estimateWeightForReps(targetE1rm, Math.max(1, fromReps)) * SWAP_SAFETY_FACTOR;
-  const kg = snapToStepKg(raw, step(raw), 'down');
+  const snapped = snapToStepKg(raw, step(raw), 'down');
+  const clampedToEmptyBar = minBarKg > 0 && snapped > 0 && snapped < minBarKg;
+  const kg = clampedToEmptyBar ? minBarKg : snapped;
   const confidence: LoadEstimateConfidence = idxFrom !== undefined && idxTo !== undefined ? 'medium' : 'low';
   return {
-    startKg: kg > 0 ? kg : null,
+    startKg: kg > 0 ? kg : minBarKg > 0 ? minBarKg : null,
     perSide,
     source: 'ratio',
     confidence,
     ratio,
-    note: 'Estimated from your ' + from.name + ' (about ' + String(Math.round(ratio * 100)) + '% of that load). Treat the first set as a sighter.',
+    note: clampedToEmptyBar
+      ? `Empty bar (${minBarKg}\u00A0kg)`
+      : `Estimated · ~${String(Math.round(ratio * 100))}% conversion`,
   };
 }
 

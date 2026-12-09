@@ -16,7 +16,23 @@ import { computeAnatomy14Recovery, computeWeightedWeeklyVolume, type VolumeLandm
 import { getLocalDateKey } from '../program';
 import { resolveEquipmentStepKg } from '../progression';
 import { EQUIPMENT_PROFILES, estimateSwapLoad, getRecentE1rmKg } from '../swap';
-import type { CanonicalMuscleId, EquipmentType, ExerciseDefinition, ProgramDay, WorkoutRecord } from '../types';
+import type { CanonicalMuscleId, EquipmentType, ExerciseDefinition, GymSetup, ProgramDay, WorkoutRecord } from '../types';
+
+export function resolveGymSetupForFreshGenerator(setup: GymSetup): {
+  readonly profile: EquipmentProfileId;
+  readonly equipment: readonly EquipmentType[];
+} {
+  if (setup === 'home_db') {
+    return { profile: 'dumbbells_only', equipment: ['dumbbell', 'bodyweight'] };
+  }
+  if (setup === 'barbell_db') {
+    return { profile: 'full_gym', equipment: ['barbell', 'dumbbell', 'bodyweight'] };
+  }
+  return {
+    profile: 'full_gym',
+    equipment: ['barbell', 'dumbbell', 'cable', 'machine', 'bodyweight'],
+  };
+}
 
 export interface FreshGeneratorParams {
   readonly workouts: readonly WorkoutRecord[];

@@ -10,6 +10,7 @@
 
 import { addDaysToDateKey, hasCompletedWorkingSets, isWorkingSet } from '../analytics';
 import { CANONICAL_MUSCLE_ORDER, getExerciseById } from '../exercises/catalog';
+import { isTrapTargetedExercise } from '../exercises/extendedPack';
 import { parseDateKeyParts } from '../formatters';
 import { evaluateExerciseProgression } from '../progression';
 import type {
@@ -374,13 +375,18 @@ export function computeAnatomy14Recovery(params: {
     };
   }
 
+  // Conservative 6-day UTC cutoff (covers any timezone offset around the 96h lookback window)
+  const cutoffDate = new Date(nowMs - 6 * 86_400_000);
+  const cutoffDateKey = `${cutoffDate.getUTCFullYear()}-${String(cutoffDate.getUTCMonth() + 1).padStart(2, '0')}-${String(cutoffDate.getUTCDate()).padStart(2, '0')}`;
+
   for (const workout of workouts) {
-    if (!hasCompletedWorkingSets(workout)) continue;
+    if (workout.dateKey && workout.dateKey < cutoffDateKey) continue;
     const workoutMs = resolveWorkoutTimestampMs(workout, nowMs);
     if (workoutMs === null) continue;
 
     const hoursAgo = (nowMs - workoutMs) / 3_600_000;
     if (hoursAgo < 0 || hoursAgo > LOOKBACK_HOURS) continue;
+    if (!hasCompletedWorkingSets(workout)) continue;
 
     // Tally canonical muscle sets + RIR inside this single session
     const muscleStimulus = new Map<
@@ -404,6 +410,8 @@ export function computeAnatomy14Recovery(params: {
       }
     };
 
+    let directTrapSets = 0;
+
     for (const ex of workout.exercises) {
       const workingSets = ex.sets.filter(isWorkingSet);
       if (workingSets.length === 0) continue;
@@ -420,6 +428,10 @@ export function computeAnatomy14Recovery(params: {
       const cat = getExerciseById(ex.exerciseId || ex.name, customExercises);
       const primary = ex.primaryMuscle ?? cat?.primaryMuscle ?? 'other';
       const secondary = ex.secondaryMuscle ?? cat?.secondaryMuscle ?? null;
+
+      if (cat && isTrapTargetedExercise(cat)) {
+        directTrapSets += workingSets.length;
+      }
 
       if (isCanonicalMuscle(primary)) {
         addMuscleStimulus(primary, workingSets.length, rirSum, rirCount);
@@ -439,17 +451,21 @@ export function computeAnatomy14Recovery(params: {
     for (const regionId of FATIGUE_REGION_IDS) {
       const canonical = REGION_CANONICAL_MAP[regionId];
       let regionSets = getMuscleSets(canonical);
+      let isIndirectDominant = false;
       if (regionId === 'forearms') {
-        regionSets = getMuscleSets('biceps') * 0.5 + getMuscleSets('back') * 0.25;
+        regionSets = getMuscleSets('biceps') * 0.30 + getMuscleSets('back') * 0.20;
+        isIndirectDominant = true;
       } else if (regionId === 'traps') {
-        regionSets = getMuscleSets('back') * 0.65 + getMuscleSets('shoulders') * 0.35;
+        regionSets = directTrapSets + getMuscleSets('back') * 0.25 + getMuscleSets('shoulders') * 0.20;
+        isIndirectDominant = directTrapSets === 0;
       } else if (regionId === 'lower_back') {
-        regionSets = getMuscleSets('back') * 0.55 + getMuscleSets('hamstrings') * 0.45;
+        regionSets = getMuscleSets('back') * 0.40 + getMuscleSets('hamstrings') * 0.40;
+        isIndirectDominant = true;
       } else if (regionId === 'rear_delts') {
-        regionSets = getMuscleSets('shoulders') * 0.75 + getMuscleSets('back') * 0.25;
+        regionSets = getMuscleSets('shoulders') * 0.65 + getMuscleSets('back') * 0.25;
       }
 
-      if (regionSets <= 0) continue;
+      if (regionSets <= 0.15) continue;
 
       const avgRir = getMuscleAvgRir(canonical);
       const rirModifierHours =
@@ -463,16 +479,16 @@ export function computeAnatomy14Recovery(params: {
 
       // 24 h base + volume scaling + RIR intensity modifier, clamped to 24..72 h
       const recoveryHorizonHours = Math.max(
-        24,
-        Math.min(72, 24 + Math.min(30, regionSets * 3.5) + rirModifierHours)
+        20,
+        Math.min(72, (isIndirectDominant ? 18 : 24) + Math.min(30, regionSets * 3.5) + (isIndirectDominant ? rirModifierHours * 0.5 : rirModifierHours))
       );
 
-      // Peak local fatigue proportional to volume & effort (45..95%)
-      const intensityBonus = avgRir !== null && avgRir <= 1 ? 14 : avgRir !== null && avgRir >= 3 ? -8 : 0;
-      const peakFatigue = Math.max(
-        35,
-        Math.min(95, 38 + regionSets * 7.5 + intensityBonus)
-      );
+      // Peak local fatigue proportional to volume & effort — indirect synergists scale gently so
+      // tiny secondary stabilizers (Forearms / Traps) never out-glow primary worked Chest/Back.
+      const intensityBonus = avgRir !== null && avgRir <= 1 ? (isIndirectDominant ? 6 : 14) : avgRir !== null && avgRir >= 3 ? -8 : 0;
+      const peakFatigue = isIndirectDominant
+        ? Math.max(15, Math.min(58, 12 + regionSets * 9.5 + intensityBonus))
+        : Math.max(35, Math.min(95, 38 + regionSets * 7.5 + intensityBonus));
 
       const remainingRatio = Math.max(0, 1 - hoursAgo / recoveryHorizonHours);
       const remainingFatigue = peakFatigue * remainingRatio;

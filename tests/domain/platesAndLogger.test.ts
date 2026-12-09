@@ -105,8 +105,8 @@ describe('Pure Barbell Plate Calculator (Integer Quarter-Kg Engine)', () => {
 
 describe('Active Workout Logger Auto-Advance & Collapse Transitions', () => {
   it('formats kg and lb workout volume with exactly one unit label', () => {
-    expect(formatVolume(0, 'kg')).toBe('0 kg VOL');
-    expect(formatVolume(0, 'lb')).toBe('0 lb VOL');
+    expect(formatVolume(0, 'kg')).toBe('0\u00A0kg volume');
+    expect(formatVolume(0, 'lb')).toBe('0\u00A0lb volume');
   });
 
   it('advances focus to the next unlogged set within the same exercise', () => {

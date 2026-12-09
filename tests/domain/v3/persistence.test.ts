@@ -13,7 +13,7 @@ describe('v3 wiring', () => {
     const v4 = MIGRATIONS.find((m) => m.version === 4);
     expect(v4).toBeDefined();
     expect(v4?.name).toBe('add_load_mode_snapshot_and_context_tags_to_sets');
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4]);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4, 5]);
   });
 });
 

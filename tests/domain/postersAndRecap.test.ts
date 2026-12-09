@@ -228,7 +228,7 @@ describe('Stage 6 Poster & Recap Layout Engine', () => {
     expect(monthly.totalWorkingSets).toBe(7);
     expect(monthly.totalPRs).toBe(1);
     // 80*10*3 = 2400 + 100*8*4 = 3200 => 5,600 kg
-    expect(monthly.totalVolumeLabel).toBe('5,600 kg');
+    expect(monthly.totalVolumeLabel).toBe('5,600\u00A0kg');
     expect(monthly.gridCells).toHaveLength(4);
     expect(monthly.gridCells[3]?.value).toBe('2/30');
   });

@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -15,7 +17,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
   formatLoadNumber,
   formatLoadWithUnit,
@@ -23,11 +26,10 @@ import {
   plural,
   unitToKg,
 } from '../domain/formatters';
-import type { SetType, WeightUnit } from '../domain/types';
+import type { EquipmentType, SetType, WeightUnit } from '../domain/types';
 import { deriveLoggerExerciseViewState } from '../domain/workout/loggerTransitions';
 import {
   AnimatedProgressRing,
-  LIST_LAYOUT_SPRING,
   Press,
   RollingNumber,
   dur,
@@ -43,6 +45,7 @@ import { haptics } from '../native/haptics';
 import { useTheme } from '../theme';
 import { BottomMagneticQueueDeck } from './BottomMagneticQueueDeck';
 import { MoreDotsIcon } from './Icons';
+import { KineticEquipmentRig } from './KineticEquipmentRig';
 import { SlidingTrackSelector } from './SlidingTrackSelector';
 import { TactileButton } from './TactileButton';
 import { useToast } from './ToastSnackbar';
@@ -61,6 +64,8 @@ export interface LoggerExerciseDraft {
   readonly exerciseId: string;
   readonly name: string;
   readonly muscleGroup: string;
+  readonly equipment?: EquipmentType;
+  readonly bilateralDumbbell?: boolean;
   readonly bodyweight?: boolean;
   readonly lastWeightKg: number | null;
   readonly lastReps: number;
@@ -85,6 +90,10 @@ export interface EffortlessLoggerStageProps {
   readonly restRemainingSec: number;
   readonly restTotalSec: number;
   readonly canUndoLastLog: boolean;
+  /** When hosted inside ActiveWorkoutScreen (which renders the unified sticky header), hide the duplicate session title row. */
+  readonly hideHeaderMeta?: boolean;
+  readonly pocketGuardLocked?: boolean;
+  readonly onUnlockPocketGuard?: () => void;
   readonly onSelectSet: (exerciseIdx: number, setIdx: number) => void;
   readonly onSelectExercise?: (exerciseIdx: number) => void;
   readonly onSwapExercise?: (exerciseIdx: number) => void;
@@ -103,16 +112,18 @@ export interface EffortlessLoggerStageProps {
   readonly onCycleLoadMode?: () => void;
   readonly exerciseNote?: string | null;
   readonly supersetBadge?: string | null;
+  readonly setupPin?: string | null;
+  readonly onSaveSetupPin?: (text: string) => void;
 }
 
 const RIR_VALUES = [0, 1, 2, 3, 4] as const;
 
 const RIR_DESCRIPTIONS: Readonly<Record<number, string>> = {
-  0: 'Max effort',
+  0: 'Failure',
   1: '1 left in tank',
   2: 'Solid control',
   3: 'Moderate effort',
-  4: 'Warm / crisp speed',
+  4: 'Warm crisp speed',
 };
 
 function AnimatedSetPill({
@@ -128,7 +139,7 @@ function AnimatedSetPill({
   readonly reducedMotion: boolean;
   readonly onSelect: () => void;
 }): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing } = useTheme();
   const focusSpring = useSharedValue(isCurrent ? 1 : 0);
   const popScale = useSharedValue(1);
   const fillSweep = useSharedValue(setItem.isCompleted ? 1 : 0);
@@ -168,8 +179,8 @@ function AnimatedSetPill({
     if (reducedMotion) return {};
     return {
       transform: [
-        { translateY: -focusSpring.value * 1.5 },
-        { scale: popScale.value * (1 + focusSpring.value * 0.02) },
+        { translateY: -focusSpring.value * 1 },
+        { scale: popScale.value * (1 + focusSpring.value * 0.015) },
       ],
     };
   }, [reducedMotion]);
@@ -200,7 +211,13 @@ function AnimatedSetPill({
           : '';
 
   return (
-    <Animated.View style={pillAnimStyle}>
+    <Animated.View
+      style={pillAnimStyle}
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0 && w !== pillWidth) setPillWidth(w);
+      }}
+    >
       <Press
         testID={`logger-set-pill-${index}`}
         accessibilityRole="tab"
@@ -208,24 +225,21 @@ function AnimatedSetPill({
         accessibilityState={{ selected: isCurrent }}
         haptics={false}
         onPress={onSelect}
-        onLayout={(e) => {
-          const w = e.nativeEvent.layout.width;
-          if (w > 0 && w !== pillWidth) setPillWidth(w);
-        }}
         style={[
           styles.setPill,
           {
-            minHeight: targets.min,
+            minHeight: 40,
             paddingHorizontal: spacing.md,
-            borderRadius: radii.pill,
+            borderRadius: radii.md,
             borderWidth: 1,
             overflow: 'hidden',
-            backgroundColor: isCurrent ? palette.accentSoft : palette.well,
+            backgroundColor: isCurrent ? palette.surfaceElevated : palette.well,
             borderColor: isCurrent
-              ? palette.accent
+              ? palette.inkPrimary
               : setItem.isCompleted
                 ? palette.sage
                 : palette.wellBorder,
+            borderTopColor: isCurrent ? palette.bevelTop : undefined,
           },
         ]}
       >
@@ -244,14 +258,14 @@ function AnimatedSetPill({
               color: setItem.isCompleted
                 ? palette.sage
                 : isCurrent
-                  ? palette.accent
+                  ? palette.inkPrimary
                   : palette.inkSecondary,
               fontFamily: isCurrent ? fonts.monoBold : fonts.monoMedium,
               fontSize: typeScale.monoMeta.fontSize,
             },
           ]}
         >
-          {`${prefix}Set ${index + 1}${tag}`}
+          {`${prefix}S${index + 1}${tag}`}
         </Text>
       </Press>
     </Animated.View>
@@ -259,13 +273,13 @@ function AnimatedSetPill({
 }
 
 /**
- * Compact 120Hz Active Workout Logger (`A1–A5`, `A7`, `T2`, `B3`, `B9`):
- * - Fits cleanly on `360 × 640 dp` displays with zero forced scroll or title clipping (`A3`).
- * - Single-source `deriveLoggerExerciseViewState` drives pills, CTA, and inline `"Next exercise ->"` (`A2`, `A4`).
- * - Fixed `48 dp` Rest Pill with inset `40 dp` `+30s` and `×` buttons + `RollingNumber` (`A5`).
- * - `RollingNumber` + `useHoldRepeat` + `stepLoad` + single-layer `<Rail>` (`A7`, `T10`).
- * - Anchors root `ToastSnackbar` strictly `8 dp` above `lane3` (`A1`) with exercise-bound em-dash Undo (`A2`).
- * - Hosts the thumb-zone `BottomMagneticQueueDeck` inside `lane3` with subtle background recess.
+ * 1-to-1 Machined Active Workout Logger Stage:
+ * - Slim 38dp docked rest bar with -15s / +30s / × controls (zero title reflow)
+ * - Compact lift title + setup pin + horizontal progressive set chips
+ * - Always-visible 2.5D KineticEquipmentRig
+ * - Side-by-side machined Load & Reps wheel cards (vertical drag flywheel + direct tap-to-type + >=48dp steppers)
+ * - Effort RIR rail (`Failure` at 0) + clipped horizontal exercise transition
+ * - Pinned opaque bottom dock with Tier-1 ivory Log Set CTA + concentric BottomMagneticQueueDeck
  */
 export function EffortlessLoggerStage({
   sessionTitle,
@@ -277,6 +291,9 @@ export function EffortlessLoggerStage({
   restRemainingSec,
   restTotalSec,
   canUndoLastLog: _canUndoLastLog,
+  hideHeaderMeta = false,
+  pocketGuardLocked: controlledPocketGuardLocked,
+  onUnlockPocketGuard,
   onSelectSet,
   onSelectExercise,
   onSwapExercise,
@@ -295,21 +312,42 @@ export function EffortlessLoggerStage({
   onCycleLoadMode,
   exerciseNote,
   supersetBadge,
+  setupPin,
+  onSaveSetupPin,
 }: EffortlessLoggerStageProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
   const insets = useSafeAreaInsets();
   const { showToast, setToastAnchor, dismissIfExerciseChanged } = useToast();
 
+  const weightInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const repsInputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const [editingWeight, setEditingWeight] = useState<string | null>(null);
   const [editingReps, setEditingReps] = useState<string | null>(null);
   const [weightFocused, setWeightFocused] = useState(false);
   const [repsFocused, setRepsFocused] = useState(false);
+  const [rigImpulseKey, setRigImpulseKey] = useState(0);
+  const [editingSetupPin, setEditingSetupPin] = useState(false);
+  const [setupPinDraft, setSetupPinDraft] = useState(setupPin ?? '');
+  const [localPocketGuardLocked, setLocalPocketGuardLocked] = useState(false);
+  const pocketGuardLocked = controlledPocketGuardLocked ?? localPocketGuardLocked;
+  const unlockPocketGuard = () => {
+    setLocalPocketGuardLocked(false);
+    onUnlockPocketGuard?.();
+  };
+
+  const weightShakeX = useSharedValue(0);
+  const weightWheelY = useSharedValue(0);
+  const repsWheelY = useSharedValue(0);
+
+  useEffect(() => {
+    setSetupPinDraft(setupPin ?? '');
+    setEditingSetupPin(false);
+  }, [setupPin, activeExerciseIndex]);
+
   const editingWeightRef = useRef<string | null>(null);
   const editingRepsRef = useRef<string | null>(null);
 
-  // Per-setId + 600ms idempotent log guard (`T2`)
   const lastLogGuardRef = useRef<{ setId: string; atMs: number }>({ setId: '', atMs: 0 });
   const onUndoLastLogRef = useRef(onUndoLastLog);
   onUndoLastLogRef.current = onUndoLastLog;
@@ -361,7 +399,6 @@ export function EffortlessLoggerStage({
   const restRatio =
     restRemainingSec > 0 && restTotalSec > 0 ? Math.min(1, restRemainingSec / restTotalSec) : 0;
 
-  // Reset toast anchor back to tabs when leaving the Logger (`A1`)
   useEffect(() => {
     setToastAnchor('logger');
     return () => {
@@ -369,7 +406,6 @@ export function EffortlessLoggerStage({
     };
   }, [setToastAnchor]);
 
-  // Immediately clear any exercise-bound Undo toast & trigger spring exercise arrival (`A2`)
   const prevExerciseIdRef = useRef<string | null>(activeExerciseId);
   useEffect(() => {
     dismissIfExerciseChanged(activeExerciseId);
@@ -408,7 +444,6 @@ export function EffortlessLoggerStage({
     setRepsFocused(false);
   }, [safeExIdx, safeSetIdx]);
 
-  // Keep latest values in refs so hold-repeat steppers never read stale closures
   const latestWeightKgRef = useRef<number | null>(activeSet?.weightKg ?? null);
   const latestRepsRef = useRef<number>(activeSet?.reps ?? 0);
   latestWeightKgRef.current = activeSet?.weightKg ?? null;
@@ -437,8 +472,8 @@ export function EffortlessLoggerStage({
   const stepRepsBy = useCallback(
     (dir: -1 | 1): boolean => {
       setRepsDraft(null);
-      const next = Math.max(1, Math.min(999, latestRepsRef.current + dir));
-      const clamped = next === latestRepsRef.current || next === 1 || next === 999;
+      const next = Math.max(1, Math.min(200, latestRepsRef.current + dir));
+      const clamped = next === latestRepsRef.current || next === 1 || next === 200;
       latestRepsRef.current = next;
       onChangeReps(safeExIdx, safeSetIdx, next);
       haptic.tick();
@@ -479,16 +514,75 @@ export function EffortlessLoggerStage({
       stepRepsBy(1);
     },
     {
-      canStep: () => latestRepsRef.current < 999,
+      canStep: () => latestRepsRef.current < 200,
       onBoundaryHit: () => haptic.tick(),
     }
+  );
+
+  // Vertical flywheel drag gestures on Load & Reps wheels (strict tap-vs-drag guard)
+  const weightDetents = useSharedValue(0);
+  const weightWheelPan = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(Platform.OS !== 'web' && !weightFocused)
+        .activeOffsetY([-10, 10])
+        .failOffsetX([-16, 16])
+        .onBegin(() => {
+          'worklet';
+          weightDetents.value = 0;
+        })
+        .onUpdate((e) => {
+          'worklet';
+          const detents = Math.trunc(-e.translationY / 22);
+          weightWheelY.value = Math.max(-7, Math.min(7, e.translationY * 0.16));
+          if (detents !== weightDetents.value) {
+            const delta = detents - weightDetents.value;
+            weightDetents.value = detents;
+            const dir: 1 | -1 = delta > 0 ? 1 : -1;
+            scheduleOnRN(stepWeightBy, dir);
+          }
+        })
+        .onFinalize(() => {
+          'worklet';
+          weightWheelY.value = reducedMotion ? 0 : withSpring(0, spring.plate);
+        }),
+    [reducedMotion, stepWeightBy, weightDetents, weightFocused, weightWheelY]
+  );
+
+  const repsDetents = useSharedValue(0);
+  const repsWheelPan = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(Platform.OS !== 'web' && !repsFocused)
+        .activeOffsetY([-10, 10])
+        .failOffsetX([-16, 16])
+        .onBegin(() => {
+          'worklet';
+          repsDetents.value = 0;
+        })
+        .onUpdate((e) => {
+          'worklet';
+          const detents = Math.trunc(-e.translationY / 22);
+          repsWheelY.value = Math.max(-7, Math.min(7, e.translationY * 0.16));
+          if (detents !== repsDetents.value) {
+            const delta = detents - repsDetents.value;
+            repsDetents.value = detents;
+            const dir: 1 | -1 = delta > 0 ? 1 : -1;
+            scheduleOnRN(stepRepsBy, dir);
+          }
+        })
+        .onFinalize(() => {
+          'worklet';
+          repsWheelY.value = reducedMotion ? 0 : withSpring(0, spring.plate);
+        }),
+    [reducedMotion, repsDetents, repsFocused, repsWheelY, stepRepsBy]
   );
 
   const stageTransformStyle = useAnimatedStyle(() => {
     const recessScale = reducedMotion ? 1 : 1 - queueDeckProgress.value * 0.03;
     const recessOpacity = reducedMotion ? 1 : 1 - queueDeckProgress.value * 0.14;
-    const slideX = reducedMotion ? 0 : (1 - exEnterProgress.value) * 38 * exEnterDir.value;
-    const enterOpacity = reducedMotion ? 1 : 0.25 + exEnterProgress.value * 0.75;
+    const slideX = reducedMotion ? 0 : (1 - exEnterProgress.value) * 32 * exEnterDir.value;
+    const enterOpacity = reducedMotion ? 1 : 0.3 + exEnterProgress.value * 0.7;
     return {
       opacity: recessOpacity * enterOpacity,
       transform: [{ translateX: slideX }, { scale: recessScale }],
@@ -500,18 +594,33 @@ export function EffortlessLoggerStage({
     return {
       opacity: Math.min(1, nextCardProgress.value * 1.3),
       transform: [
-        { translateY: (1 - nextCardProgress.value) * 20 },
+        { translateY: (1 - nextCardProgress.value) * 16 },
         { scale: 0.96 + nextCardProgress.value * 0.04 },
       ],
     };
   }, [reducedMotion]);
 
-  const stepperRecoilStyle = useAnimatedStyle(() => {
+  const weightCardAnimStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    return {
+      transform: [{ translateY: stepperRecoilY.value }, { translateX: weightShakeX.value }],
+    };
+  }, [reducedMotion]);
+
+  const repsCardAnimStyle = useAnimatedStyle(() => {
     if (reducedMotion) return {};
     return {
       transform: [{ translateY: stepperRecoilY.value }],
     };
   }, [reducedMotion]);
+
+  const weightWheelStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: weightWheelY.value }],
+  }));
+
+  const repsWheelStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: repsWheelY.value }],
+  }));
 
   if (!activeExercise || !activeSet || !viewState) {
     return (
@@ -575,6 +684,7 @@ export function EffortlessLoggerStage({
 
   const restActive = restRemainingSec > 0;
   const restClockText = formatClock(restActive ? restRemainingSec : activeExercise.defaultRestSec);
+  const isRestUrgent = restActive && restRemainingSec <= 10;
 
   const commitWeightText = (raw: string): number | null | undefined => {
     setWeightDraft(null);
@@ -596,7 +706,7 @@ export function EffortlessLoggerStage({
     setRepsDraft(null);
     const parsed = Number.parseInt(raw.trim(), 10);
     if (Number.isFinite(parsed)) {
-      const clamped = Math.max(1, Math.min(999, parsed));
+      const clamped = Math.max(1, Math.min(200, parsed));
       onChangeReps(safeExIdx, safeSetIdx, clamped);
       return clamped;
     }
@@ -628,716 +738,845 @@ export function EffortlessLoggerStage({
     }
   };
 
+  const weightWheelContent = (
+    <Animated.View style={[styles.wheelDisplay, weightWheelStyle]}>
+      {!weightFocused ? (
+        <View pointerEvents="none" style={styles.rollingOverlay}>
+          <RollingNumber
+            value={weightDisplayStr}
+            numeric={activeSet.weightKg ?? 0}
+            lineHeight={38}
+            textStyle={{
+              color:
+                activeSet.weightKg === null && !isBodyweightExercise
+                  ? palette.inkTertiary
+                  : palette.inkPrimary,
+              fontFamily: fonts.displayMedium,
+              fontSize: 32,
+              fontVariant: ['tabular-nums'],
+            }}
+          />
+        </View>
+      ) : null}
+      <TextInput
+        ref={weightInputRef}
+        testID="weight-input"
+        accessibilityLabel={`Weight in ${unit}`}
+        accessibilityHint={`Enter load in ${unit}`}
+        keyboardType="decimal-pad"
+        returnKeyType="next"
+        placeholder={isBodyweightExercise ? 'BW' : '—'}
+        placeholderTextColor={palette.inkTertiary}
+        value={editingWeight ?? formattedWeight}
+        onFocus={() => {
+          setWeightFocused(true);
+          setWeightDraft(formattedWeight);
+        }}
+        onChangeText={setWeightDraft}
+        onBlur={() => {
+          setWeightFocused(false);
+          const draft = editingWeightRef.current;
+          if (draft !== null) commitWeightText(draft);
+        }}
+        onSubmitEditing={() => {
+          setWeightFocused(false);
+          const draft = editingWeightRef.current;
+          if (draft !== null) commitWeightText(draft);
+          repsInputRef.current?.focus();
+        }}
+        caretHidden={!weightFocused}
+        style={[
+          styles.wheelInput,
+          {
+            color: palette.inkPrimary,
+            fontFamily: fonts.displayMedium,
+            fontSize: 32,
+            lineHeight: 38,
+            opacity: weightFocused ? 1 : 0,
+          },
+        ]}
+      />
+    </Animated.View>
+  );
+
+  const repsWheelContent = (
+    <Animated.View style={[styles.wheelDisplay, repsWheelStyle]}>
+      {!repsFocused ? (
+        <View pointerEvents="none" style={styles.rollingOverlay}>
+          <RollingNumber
+            value={String(activeSet.reps)}
+            numeric={activeSet.reps}
+            lineHeight={38}
+            textStyle={{
+              color: palette.inkPrimary,
+              fontFamily: fonts.displayMedium,
+              fontSize: 32,
+              fontVariant: ['tabular-nums'],
+            }}
+          />
+        </View>
+      ) : null}
+      <TextInput
+        ref={repsInputRef}
+        testID="reps-input"
+        accessibilityLabel="Reps completed"
+        accessibilityHint="Enter number of repetitions completed"
+        keyboardType="number-pad"
+        returnKeyType="done"
+        value={editingReps ?? String(activeSet.reps)}
+        onFocus={() => {
+          setRepsFocused(true);
+          setRepsDraft(String(activeSet.reps));
+        }}
+        onChangeText={setRepsDraft}
+        onBlur={() => {
+          setRepsFocused(false);
+          const draft = editingRepsRef.current;
+          if (draft !== null) commitRepsText(draft);
+        }}
+        onSubmitEditing={() => {
+          setRepsFocused(false);
+          const draft = editingRepsRef.current;
+          if (draft !== null) commitRepsText(draft);
+        }}
+        caretHidden={!repsFocused}
+        style={[
+          styles.wheelInput,
+          {
+            color: palette.inkPrimary,
+            fontFamily: fonts.displayMedium,
+            fontSize: 32,
+            lineHeight: 38,
+            opacity: repsFocused ? 1 : 0,
+          },
+        ]}
+      />
+    </Animated.View>
+  );
+
   return (
     <View style={styles.root}>
-      {/* LANE 1: Quiet Context + Fixed-Geometry 48dp Rest Pill (`A5`, `L4`) */}
+      {/* Slim Single-Line Docked Rest Strip (or compact header bar when rendered standalone) */}
       <View
+        testID="rest-timer-lane"
         style={[
-          styles.lane1,
+          styles.restStrip,
           {
-            backgroundColor: 'transparent',
+            backgroundColor: restActive ? palette.well : palette.ground,
             borderBottomColor: palette.hairline,
             paddingHorizontal: spacing.xl,
-            paddingVertical: spacing.xxs,
-            gap: spacing.sm,
           },
         ]}
       >
-        <View style={styles.lane1Meta}>
+        <View style={styles.restLeft}>
+          {!hideHeaderMeta ? (
+            <Text
+              numberOfLines={1}
+              style={{
+                color: palette.inkPrimary,
+                fontFamily: fonts.sansSemiBold,
+                fontSize: typeScale.meta.fontSize,
+                marginEnd: spacing.sm,
+                maxWidth: '46%',
+              }}
+            >
+              {sessionTitle}
+            </Text>
+          ) : null}
+          <AnimatedProgressRing
+            progress={restActive ? restRatio : 0}
+            size={15}
+            strokeWidth={1.8}
+            color={isRestUrgent ? palette.danger : palette.sage}
+            trackColor={palette.hairlineStrong}
+            smoothTiming
+          />
+          <RollingNumber
+            testID="rest-timer-readout"
+            value={restClockText}
+            numeric={restActive ? restRemainingSec : activeExercise.defaultRestSec}
+            lineHeight={18}
+            accessibilityLabel={`Rest timer ${restClockText}`}
+            textStyle={[
+              styles.tabnum,
+              {
+                color: restActive
+                  ? isRestUrgent
+                    ? palette.danger
+                    : palette.inkPrimary
+                  : palette.inkTertiary,
+                fontFamily: fonts.monoBold,
+                fontSize: typeScale.monoMeta.fontSize,
+              },
+            ]}
+          />
+          {!restActive ? (
+            <Text
+              style={{
+                color: palette.inkTertiary,
+                fontFamily: fonts.sansRegular,
+                fontSize: typeScale.monoMicro.fontSize,
+              }}
+            >
+              rest target
+            </Text>
+          ) : null}
+        </View>
+
+        {restActive ? (
+          <View style={styles.restActionsRow}>
+            <Press
+              testID="rest-sub-15-btn"
+              accessibilityRole="button"
+              accessibilityLabel="Subtract 15 seconds rest"
+              hitSlop={6}
+              haptics={false}
+              onPress={() => {
+                haptic.tick();
+                onAddRestSeconds(-15);
+              }}
+              style={[
+                styles.restActionChip,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairline,
+                  paddingHorizontal: spacing.xs,
+                },
+              ]}
+            >
+              <Text style={{ color: palette.inkSecondary, fontFamily: fonts.monoMedium, fontSize: 11 }}>
+                -15s
+              </Text>
+            </Press>
+            <Press
+              testID="rest-add-30-btn"
+              accessibilityRole="button"
+              accessibilityLabel="Add 30 seconds rest"
+              hitSlop={6}
+              haptics={false}
+              onPress={() => {
+                haptic.light();
+                onAddRestSeconds(30);
+              }}
+              style={[
+                styles.restActionChip,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairline,
+                  paddingHorizontal: spacing.xs,
+                },
+              ]}
+            >
+              <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 11 }}>
+                +30s
+              </Text>
+            </Press>
+            <Press
+              testID="rest-skip-btn"
+              accessibilityRole="button"
+              accessibilityLabel="Skip active rest timer"
+              hitSlop={6}
+              haptics={false}
+              onPress={() => {
+                haptic.tick();
+                onSkipRest();
+              }}
+              style={[
+                styles.restActionChip,
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairline,
+                },
+              ]}
+            >
+              <Svg width={12} height={12} viewBox="0 0 14 14" fill="none">
+                <Path
+                  d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5"
+                  stroke={palette.inkSecondary}
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+              </Svg>
+            </Press>
+          </View>
+        ) : (
           <Text
-            numberOfLines={1}
-            style={{
-              color: palette.inkPrimary,
-              fontFamily: fonts.sansSemiBold,
-              fontSize: typeScale.body.fontSize,
-            }}
-          >
-            {sessionTitle}
-          </Text>
-          <Text
-            numberOfLines={1}
             style={[
               styles.tabnum,
               {
-                color: palette.inkSecondary,
+                color: palette.inkTertiary,
                 fontFamily: fonts.monoRegular,
                 fontSize: typeScale.monoMicro.fontSize,
-                marginTop: 1,
               },
             ]}
           >
             {`Exercise ${safeExIdx + 1} of ${exercises.length}`}
           </Text>
-        </View>
-
-        <View style={styles.lane1RightCluster}>
-          <View
-            testID="rest-timer-lane"
-            style={[
-              styles.restPill,
-              elevation.surface,
-              {
-                backgroundColor: palette.surface,
-                borderColor: restActive ? palette.accentBorder : palette.hairlineStrong,
-                borderTopColor: palette.bevelTop,
-              },
-            ]}
-          >
-            <AnimatedProgressRing
-              progress={restActive ? restRatio : 0}
-              size={16}
-              strokeWidth={1.8}
-              color={palette.accent}
-              trackColor={palette.hairlineStrong}
-              smoothTiming
-            />
-            <RollingNumber
-              testID="rest-timer-readout"
-              value={restClockText}
-              numeric={restActive ? restRemainingSec : activeExercise.defaultRestSec}
-              lineHeight={18}
-              accessibilityLabel={`Rest timer ${restClockText}`}
-              textStyle={[
-                styles.tabnum,
-                {
-                  color: restActive ? palette.inkPrimary : palette.inkSecondary,
-                  fontFamily: fonts.monoMedium,
-                  fontSize: typeScale.monoMeta.fontSize,
-                },
-              ]}
-            />
-            {restActive ? (
-              <View style={styles.restActionsRow}>
-                <Press
-                  testID="rest-add-30-btn"
-                  accessibilityRole="button"
-                  accessibilityLabel="Add 30 seconds rest"
-                  hitSlop={8}
-                  haptics={false}
-                  onPress={() => {
-                    haptic.light();
-                    onAddRestSeconds(30);
-                  }}
-                  style={[
-                    styles.restActionChip,
-                    {
-                      backgroundColor: palette.surfaceElevated,
-                      borderColor: palette.hairline,
-                      paddingHorizontal: spacing.xs,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: palette.inkPrimary,
-                      fontFamily: fonts.monoMedium,
-                      fontSize: typeScale.monoMicro.fontSize,
-                    }}
-                  >
-                    +30s
-                  </Text>
-                </Press>
-                <Press
-                  testID="rest-skip-btn"
-                  accessibilityRole="button"
-                  accessibilityLabel="Skip active rest timer"
-                  hitSlop={8}
-                  haptics={false}
-                  onPress={() => {
-                    haptic.tick();
-                    onSkipRest();
-                  }}
-                  style={[
-                    styles.restActionChip,
-                    {
-                      backgroundColor: palette.well,
-                      borderColor: palette.wellBorder,
-                    },
-                  ]}
-                >
-                  <Svg width={12} height={12} viewBox="0 0 14 14" fill="none">
-                    <Path
-                      d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5"
-                      stroke={palette.inkSecondary}
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                    />
-                  </Svg>
-                </Press>
-              </View>
-            ) : null}
-          </View>
-        </View>
+        )}
       </View>
 
-      {/* LANE 2: Compact 640dp Focus Stage (Zero Auto-Scroll on Log `A3`) */}
-      <ScrollView
-        style={styles.scrollStage}
-        contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={{
-          paddingHorizontal: spacing.xl,
-          paddingTop: spacing.sm,
-          paddingBottom: spacing.sm,
-        }}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        showsVerticalScrollIndicator={false}
-      >
-        <Animated.View style={stageTransformStyle}>
-          <View style={styles.titleRow}>
-            <Text
-              numberOfLines={2}
-              style={{
-                flex: 1,
-                color: palette.inkPrimary,
-                fontFamily: fonts.displayMedium,
-                fontSize: typeScale.liftTitle.fontSize,
-                lineHeight: typeScale.liftTitle.lineHeight,
-                letterSpacing: typeScale.liftTitle.letterSpacing,
-              }}
-            >
-              {activeExercise.name}
-            </Text>
-            {onOpenLiftMenu ? (
-              <Press
-                testID="logger-lift-menu-btn"
-                accessibilityRole="button"
-                accessibilityLabel={`Open exercise menu for ${activeExercise.name}`}
-                haptics={false}
-                onPress={() => {
-                  haptic.tick();
-                  onOpenLiftMenu();
+      {/* Main Above-the-Fold Focus Stage (Clipped horizontal slide — zero double-exposure) */}
+      <View style={styles.stageClip}>
+        <ScrollView
+          style={styles.scrollStage}
+          contentInsetAdjustmentBehavior="never"
+          contentContainerStyle={{
+            paddingHorizontal: spacing.xl,
+            paddingTop: spacing.xs,
+            paddingBottom: spacing.sm,
+          }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          showsVerticalScrollIndicator={false}
+        >
+          <Animated.View style={stageTransformStyle}>
+            <View style={styles.titleRow}>
+              <Text
+                numberOfLines={2}
+                style={{
+                  flex: 1,
+                  color: palette.inkPrimary,
+                  fontFamily: fonts.displayMedium,
+                  fontSize: typeScale.liftTitle.fontSize,
+                  lineHeight: typeScale.liftTitle.lineHeight,
+                  letterSpacing: typeScale.liftTitle.letterSpacing,
                 }}
-                style={[
-                  styles.liftMenuBtn,
-                  elevation.surface,
-                  {
-                    minHeight: targets.min,
-                    borderRadius: radii.pill,
-                    backgroundColor: palette.surface,
-                    borderColor: palette.hairlineStrong,
-                    borderTopColor: palette.bevelTop,
-                    paddingHorizontal: spacing.md,
-                  },
-                ]}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
-                  <MoreDotsIcon size={14} color={palette.inkPrimary} />
-                  <Text
-                    style={{
-                      color: palette.inkPrimary,
-                      fontFamily: fonts.monoMedium,
-                      fontSize: typeScale.monoMicro.fontSize,
-                    }}
-                  >
-                    Menu
-                  </Text>
-                </View>
-              </Press>
-            ) : null}
-          </View>
-
-          {supersetBadge || loadModeLabel || prescriptionHint || exerciseNote ? (
-            <View style={[styles.badgeCluster, { marginTop: spacing.xxs, gap: spacing.xs }]}>
-              {supersetBadge ? (
-                <View
-                  style={[
-                    styles.metaTagPill,
-                    {
-                      backgroundColor: palette.sageSoft,
-                      borderColor: palette.sage,
-                      borderRadius: radii.pill,
-                      paddingHorizontal: spacing.sm,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: palette.sage, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
-                    {supersetBadge}
-                  </Text>
-                </View>
-              ) : null}
-              {loadModeLabel && onCycleLoadMode ? (
+                {activeExercise.name}
+              </Text>
+              {onOpenLiftMenu ? (
                 <Press
-                  testID="logger-load-mode-pill"
+                  testID="logger-lift-menu-btn"
                   accessibilityRole="button"
-                  accessibilityLabel={`Load mode: ${loadModeLabel}. Tap to switch.`}
+                  accessibilityLabel={`Open exercise menu for ${activeExercise.name}`}
                   haptics={false}
                   onPress={() => {
                     haptic.tick();
-                    onCycleLoadMode();
+                    onOpenLiftMenu();
                   }}
                   style={[
-                    styles.metaTagPill,
+                    styles.liftMenuBtn,
                     {
-                      minHeight: targets.min,
-                      backgroundColor: palette.accentSoft,
-                      borderColor: palette.accentBorder,
-                      borderRadius: radii.pill,
+                      minHeight: 40,
+                      borderRadius: radii.md,
+                      backgroundColor: palette.surface,
+                      borderColor: palette.hairlineStrong,
+                      borderTopColor: palette.bevelTop,
                       paddingHorizontal: spacing.sm,
                     },
                   ]}
                 >
-                  <Text style={{ color: palette.accent, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
-                    {loadModeLabel}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <MoreDotsIcon size={14} color={palette.inkPrimary} />
+                    <Text
+                      style={{
+                        color: palette.inkPrimary,
+                        fontFamily: fonts.monoMedium,
+                        fontSize: typeScale.monoMicro.fontSize,
+                      }}
+                    >
+                      Menu
+                    </Text>
+                  </View>
                 </Press>
               ) : null}
-              {prescriptionHint ? (
-                <Text
-                  numberOfLines={2}
-                  style={{
-                    color: palette.sage,
-                    fontFamily: fonts.sansMedium,
-                    fontSize: typeScale.meta.fontSize,
-                  }}
-                >
-                  {prescriptionHint}
-                </Text>
-              ) : null}
-              {exerciseNote ? (
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: palette.inkSecondary,
-                    fontFamily: fonts.sansRegular,
-                    fontSize: typeScale.meta.fontSize,
-                  }}
-                >
-                  {`Note: ${exerciseNote}`}
-                </Text>
-              ) : null}
             </View>
-          ) : null}
 
-          <View style={[styles.targetRow, { marginTop: spacing.xxs, gap: spacing.md }]}>
-            <Text
-              style={[
-                styles.tabnum,
-                {
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.sansRegular,
-                  fontSize: typeScale.meta.fontSize,
-                },
-              ]}
-            >
-              {`Last ${formattedLast}`}
-            </Text>
-            <Text
-              style={[
-                styles.tabnum,
-                {
-                  color: palette.inkPrimary,
-                  fontFamily: fonts.sansMedium,
-                  fontSize: typeScale.meta.fontSize,
-                },
-              ]}
-            >
-              {`Target ${formattedTarget}`}
-            </Text>
-            {deltaLabel ? (
+            {/* Last / Target Row + Optional Setup Pin */}
+            <View style={[styles.targetRow, { marginTop: 2, gap: spacing.md }]}>
               <Text
                 style={[
                   styles.tabnum,
                   {
-                    color: palette.sage,
-                    fontFamily: fonts.monoMedium,
-                    fontSize: typeScale.monoMeta.fontSize,
-                  },
-                ]}
-              >
-                {deltaLabel}
-              </Text>
-            ) : null}
-          </View>
-
-          {/* Horizontal Set Pills (Single Source of Truth `A4`) */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{
-              paddingVertical: spacing.xs,
-              gap: spacing.xs,
-            }}
-          >
-            {activeExercise.sets.map((s, idx) => (
-              <AnimatedSetPill
-                key={s.id}
-                setItem={s}
-                index={idx}
-                isCurrent={idx === safeSetIdx}
-                reducedMotion={reducedMotion}
-                onSelect={() => {
-                  haptic.tick();
-                  onSelectSet(safeExIdx, idx);
-                }}
-              />
-            ))}
-
-            <Press
-              testID="logger-add-set-btn"
-              accessibilityRole="button"
-              accessibilityLabel="Add one more set"
-              haptics={false}
-              onPress={() => {
-                haptic.light();
-                onAddSet(safeExIdx);
-              }}
-              style={[
-                styles.addSetPill,
-                {
-                  minHeight: targets.min,
-                  paddingHorizontal: spacing.md,
-                  borderRadius: radii.pill,
-                  borderColor: palette.hairlineStrong,
-                  backgroundColor: palette.surface,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.sansMedium,
-                  fontSize: typeScale.meta.fontSize,
-                }}
-              >
-                + Add set
-              </Text>
-            </Press>
-          </ScrollView>
-
-          {/* Compact Weight Input Slab (48dp Hold-to-Step + RollingNumber + Sympathetic Recoil) */}
-          <Animated.View layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}>
-            <Animated.View
-              style={[
-                styles.inputSlab,
-                weightFocused ? elevation.floating : elevation.raised,
-                {
-                  backgroundColor: palette.surface,
-                  borderColor: weightFocused ? palette.accentBorder : palette.hairline,
-                  borderTopColor: weightFocused ? palette.accent : palette.bevelTop,
-                  borderRadius: radii.lg,
-                  padding: spacing.sm,
-                  gap: spacing.sm,
-                },
-                stepperRecoilStyle,
-              ]}
-            >
-              <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
-                <Defs>
-                  <LinearGradient id="weightSlabGrad" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.92" />
-                    <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.98" />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" rx={radii.lg} fill="url(#weightSlabGrad)" />
-              </Svg>
-              <Press
-                testID="weight-step-minus"
-                accessibilityRole="button"
-                accessibilityLabel="Decrease weight"
-                haptics={false}
-                depth={press.button}
-                onPressIn={weightMinusHold.start}
-                onPressOut={weightMinusHold.stop}
-                style={[
-                  styles.stepperBtn,
-                  {
-                    minHeight: targets.stepper,
-                    minWidth: targets.stepper,
-                    borderRadius: radii.md,
-                    backgroundColor: palette.surfaceElevated,
-                    borderColor: palette.hairlineStrong,
-                  },
-                ]}
-              >
-                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
-                  −
-                </Text>
-              </Press>
-
-              <View style={styles.inputCenter}>
-                <Text
-                  style={{
                     color: palette.inkSecondary,
-                    fontFamily: fonts.monoRegular,
-                    fontSize: typeScale.monoMicro.fontSize,
-                    letterSpacing: 0.4,
-                  }}
-                >
-                  {`LOAD (${unit.toUpperCase()})`}
-                </Text>
-                <View style={styles.valueStack}>
-                  {!weightFocused ? (
-                    <View pointerEvents="none" style={styles.rollingOverlay}>
-                      <RollingNumber
-                        value={weightDisplayStr}
-                        numeric={activeSet.weightKg ?? 0}
-                        lineHeight={typeScale.statHero.lineHeight}
-                        textStyle={{
-                          color: activeSet.weightKg === null && !isBodyweightExercise ? palette.inkTertiary : palette.inkPrimary,
-                          fontFamily: fonts.displayMedium,
-                          fontSize: typeScale.statHero.fontSize,
-                          fontVariant: ['tabular-nums'],
-                        }}
-                      />
-                    </View>
-                  ) : null}
-                  <TextInput
-                    testID="weight-input"
-                    accessibilityLabel={`Weight in ${unit}`}
-                    accessibilityHint={`Enter load in ${unit}`}
-                    keyboardType="decimal-pad"
-                    returnKeyType="next"
-                    placeholder={isBodyweightExercise ? 'BW' : '—'}
-                    placeholderTextColor={palette.inkTertiary}
-                    value={editingWeight ?? formattedWeight}
-                    onFocus={() => {
-                      setWeightFocused(true);
-                      setWeightDraft(formattedWeight);
-                    }}
-                    onChangeText={setWeightDraft}
-                    onBlur={() => {
-                      setWeightFocused(false);
-                      const draft = editingWeightRef.current;
-                      if (draft !== null) commitWeightText(draft);
-                    }}
-                    onSubmitEditing={() => {
-                      setWeightFocused(false);
-                      const draft = editingWeightRef.current;
-                      if (draft !== null) commitWeightText(draft);
-                      repsInputRef.current?.focus();
-                    }}
-                    caretHidden={!weightFocused}
-                    style={[
-                      styles.heroInput,
-                      {
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.displayMedium,
-                        fontSize: typeScale.statHero.fontSize,
-                        lineHeight: typeScale.statHero.lineHeight,
-                        opacity: weightFocused ? 1 : 0,
-                      },
-                    ]}
-                  />
-                </View>
-              </View>
-
-              <Press
-                testID="weight-step-plus"
-                accessibilityRole="button"
-                accessibilityLabel="Increase weight"
-                haptics={false}
-                depth={press.button}
-                onPressIn={weightPlusHold.start}
-                onPressOut={weightPlusHold.stop}
-                style={[
-                  styles.stepperBtn,
-                  {
-                    minHeight: targets.stepper,
-                    minWidth: targets.stepper,
-                    borderRadius: radii.md,
-                    backgroundColor: palette.surfaceElevated,
-                    borderColor: palette.hairlineStrong,
+                    fontFamily: fonts.sansRegular,
+                    fontSize: typeScale.meta.fontSize,
                   },
                 ]}
               >
-                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
-                  +
-                </Text>
-              </Press>
-            </Animated.View>
-          </Animated.View>
-
-          {/* Compact Reps Input Slab (48dp Hold-to-Step + RollingNumber + Sympathetic Recoil) */}
-          <Animated.View
-            layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
-            style={{ marginTop: spacing.xs }}
-          >
-            <Animated.View
-              style={[
-                styles.inputSlab,
-                repsFocused ? elevation.floating : elevation.raised,
-                {
-                  backgroundColor: palette.surface,
-                  borderColor: repsFocused ? palette.accentBorder : palette.hairline,
-                  borderTopColor: repsFocused ? palette.accent : palette.bevelTop,
-                  borderRadius: radii.lg,
-                  padding: spacing.sm,
-                  gap: spacing.sm,
-                },
-                stepperRecoilStyle,
-              ]}
-            >
-              <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
-                <Defs>
-                  <LinearGradient id="repsSlabGrad" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0" stopColor={palette.surfaceGradient[0]} stopOpacity="0.92" />
-                    <Stop offset="1" stopColor={palette.surfaceGradient[1]} stopOpacity="0.98" />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" rx={radii.lg} fill="url(#repsSlabGrad)" />
-              </Svg>
-              <Press
-                testID="reps-step-minus"
-                accessibilityRole="button"
-                accessibilityLabel="Decrease reps"
-                haptics={false}
-                depth={press.button}
-                onPressIn={repsMinusHold.start}
-                onPressOut={repsMinusHold.stop}
+                {`Last ${formattedLast}`}
+              </Text>
+              <Text
                 style={[
-                  styles.stepperBtn,
+                  styles.tabnum,
                   {
-                    minHeight: targets.stepper,
-                    minWidth: targets.stepper,
-                    borderRadius: radii.md,
-                    backgroundColor: palette.surfaceElevated,
-                    borderColor: palette.hairlineStrong,
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.sansMedium,
+                    fontSize: typeScale.meta.fontSize,
                   },
                 ]}
               >
-                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
-                  −
-                </Text>
-              </Press>
-
-              <View style={styles.inputCenter}>
+                {`Target ${formattedTarget}`}
+              </Text>
+              {deltaLabel ? (
                 <Text
-                  style={{
-                    color: palette.inkSecondary,
-                    fontFamily: fonts.monoRegular,
-                    fontSize: typeScale.monoMicro.fontSize,
-                    letterSpacing: 0.4,
-                  }}
+                  style={[
+                    styles.tabnum,
+                    {
+                      color: palette.sage,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: typeScale.monoMeta.fontSize,
+                    },
+                  ]}
                 >
-                  REPS COMPLETED
+                  {deltaLabel}
                 </Text>
-                <View style={styles.valueStack}>
-                  {!repsFocused ? (
-                    <View pointerEvents="none" style={styles.rollingOverlay}>
-                      <RollingNumber
-                        value={String(activeSet.reps)}
-                        numeric={activeSet.reps}
-                        lineHeight={typeScale.statHero.lineHeight}
-                        textStyle={{
-                          color: palette.inkPrimary,
-                          fontFamily: fonts.displayMedium,
-                          fontSize: typeScale.statHero.fontSize,
-                          fontVariant: ['tabular-nums'],
-                        }}
-                      />
-                    </View>
-                  ) : null}
-                  <TextInput
-                    ref={repsInputRef}
-                    testID="reps-input"
-                    accessibilityLabel="Reps completed"
-                    accessibilityHint="Enter number of repetitions completed"
-                    keyboardType="number-pad"
-                    returnKeyType="done"
-                    value={editingReps ?? String(activeSet.reps)}
-                    onFocus={() => {
-                      setRepsFocused(true);
-                      setRepsDraft(String(activeSet.reps));
-                    }}
-                    onChangeText={setRepsDraft}
-                    onBlur={() => {
-                      setRepsFocused(false);
-                      const draft = editingRepsRef.current;
-                      if (draft !== null) commitRepsText(draft);
-                    }}
-                    onSubmitEditing={() => {
-                      setRepsFocused(false);
-                      const draft = editingRepsRef.current;
-                      if (draft !== null) commitRepsText(draft);
-                    }}
-                    caretHidden={!repsFocused}
-                    style={[
-                      styles.heroInput,
-                      {
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.displayMedium,
-                        fontSize: typeScale.statHero.fontSize,
-                        lineHeight: typeScale.statHero.lineHeight,
-                        opacity: repsFocused ? 1 : 0,
-                      },
-                    ]}
-                  />
-                </View>
-              </View>
-
-              <Press
-                testID="reps-step-plus"
-                accessibilityRole="button"
-                accessibilityLabel="Increase reps"
-                haptics={false}
-                depth={press.button}
-                onPressIn={repsPlusHold.start}
-                onPressOut={repsPlusHold.stop}
-                style={[
-                  styles.stepperBtn,
-                  {
-                    minHeight: targets.stepper,
-                    minWidth: targets.stepper,
-                    borderRadius: radii.md,
-                    backgroundColor: palette.surfaceElevated,
-                    borderColor: palette.hairlineStrong,
-                  },
-                ]}
-              >
-                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
-                  +
-                </Text>
-              </Press>
-            </Animated.View>
-          </Animated.View>
-
-          {/* Single-Layer Gliding Effort Rail (`0..4` Reps left in tank, `A7`) */}
-          <View style={{ marginTop: spacing.xs, gap: spacing.xxs }}>
-            <View style={styles.rirHead}>
-              <Text
-                style={{
-                  color: palette.inkSecondary,
-                  fontFamily: fonts.monoRegular,
-                  fontSize: typeScale.monoMicro.fontSize,
-                  letterSpacing: 0.4,
-                }}
-              >
-                REPS LEFT IN TANK
-              </Text>
-              <Text
-                style={{
-                  color: palette.inkPrimary,
-                  fontFamily: fonts.sansMedium,
-                  fontSize: typeScale.monoMeta.fontSize,
-                }}
-              >
-                {RIR_DESCRIPTIONS[activeSet.rir] ?? 'Solid control'}
-              </Text>
+              ) : null}
             </View>
 
-            <SlidingTrackSelector
-              testID="rir-track-selector"
-              variant="accent"
-              selectedValue={String(activeSet.rir)}
-              onChange={(val) => {
-                const parsed = Number.parseInt(val, 10);
-                if (Number.isFinite(parsed)) {
-                  onChangeRir(safeExIdx, safeSetIdx, parsed);
-                }
-              }}
-              options={RIR_VALUES.map((val) => ({
-                value: String(val),
-                label: String(val),
-                accessibilityLabel: `Reps left in tank ${val}`,
-                testID: `rir-option-${val}`,
-              }))}
-            />
-          </View>
-        </Animated.View>
-      </ScrollView>
+            {supersetBadge || loadModeLabel || prescriptionHint || exerciseNote ? (
+              <View style={[styles.badgeCluster, { marginTop: spacing.xxs, gap: spacing.xs }]}>
+                {supersetBadge ? (
+                  <View
+                    style={[
+                      styles.metaTagPill,
+                      {
+                        backgroundColor: palette.sageSoft,
+                        borderColor: palette.sage,
+                        borderRadius: radii.pill,
+                        paddingHorizontal: spacing.sm,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: palette.sage, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                      {supersetBadge}
+                    </Text>
+                  </View>
+                ) : null}
+                {loadModeLabel && onCycleLoadMode ? (
+                  <Press
+                    testID="logger-load-mode-pill"
+                    accessibilityRole="button"
+                    accessibilityLabel={`Load mode: ${loadModeLabel}. Tap to switch.`}
+                    haptics={false}
+                    onPress={() => {
+                      haptic.tick();
+                      onCycleLoadMode();
+                    }}
+                    style={[
+                      styles.metaTagPill,
+                      {
+                        minHeight: 34,
+                        backgroundColor: palette.accentSoft,
+                        borderColor: palette.accentBorder,
+                        borderRadius: radii.pill,
+                        paddingHorizontal: spacing.sm,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: palette.accent, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                      {loadModeLabel}
+                    </Text>
+                  </Press>
+                ) : null}
+                {prescriptionHint ? (
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: palette.sage,
+                      fontFamily: fonts.sansMedium,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    {prescriptionHint}
+                  </Text>
+                ) : null}
+                {exerciseNote ? (
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: palette.inkSecondary,
+                      fontFamily: fonts.sansRegular,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    {`Note: ${exerciseNote}`}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
 
-      {/* Inline "Next exercise ->" Card (`A2`, Q3 Lock — appears when final set completes) */}
+            {/* Inline 1-line Setup Pin */}
+            {onSaveSetupPin ? (
+              editingSetupPin ? (
+                <View style={{ marginTop: spacing.xxs }}>
+                  <TextInput
+                    testID="logger-setup-pin-input"
+                    accessibilityLabel="Machine setup pin or cue"
+                    accessibilityHint="Enter seat notch, cable height, or grip note"
+                    value={setupPinDraft}
+                    onChangeText={setSetupPinDraft}
+                    placeholder="Add machine pin, seat notch, grip cue…"
+                    placeholderTextColor={palette.inkTertiary}
+                    autoFocus
+                    maxLength={96}
+                    returnKeyType="done"
+                    onBlur={() => {
+                      setEditingSetupPin(false);
+                      onSaveSetupPin(setupPinDraft.trim());
+                    }}
+                    onSubmitEditing={() => {
+                      setEditingSetupPin(false);
+                      onSaveSetupPin(setupPinDraft.trim());
+                    }}
+                    style={[
+                      styles.setupPinInput,
+                      {
+                        backgroundColor: palette.well,
+                        borderColor: palette.accentBorder,
+                        borderRadius: radii.sm,
+                        color: palette.inkPrimary,
+                        fontFamily: fonts.sansRegular,
+                        fontSize: typeScale.meta.fontSize,
+                      },
+                    ]}
+                  />
+                </View>
+              ) : (
+                <Press
+                  testID="logger-setup-pin-pill"
+                  accessibilityRole="button"
+                  accessibilityLabel={setupPin ? `Edit setup pin: ${setupPin}` : 'Add setup pin cue'}
+                  onPress={() => {
+                    haptic.tick();
+                    setEditingSetupPin(true);
+                  }}
+                  style={[
+                    styles.setupPinPill,
+                    {
+                      marginTop: spacing.xxs,
+                      backgroundColor: palette.well,
+                      borderColor: palette.wellBorder,
+                      borderRadius: radii.sm,
+                    },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: setupPin ? palette.inkSecondary : palette.inkTertiary,
+                      fontFamily: fonts.sansRegular,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    {setupPin ? `Setup: ${setupPin}` : '+ Pin seat / bench / cable setup'}
+                  </Text>
+                </Press>
+              )
+            ) : null}
+
+            {/* Horizontal Progressive Set Pills */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{
+                paddingVertical: spacing.xs,
+                gap: spacing.xs,
+              }}
+            >
+              {activeExercise.sets.map((s, idx) => (
+                <AnimatedSetPill
+                  key={s.id}
+                  setItem={s}
+                  index={idx}
+                  isCurrent={idx === safeSetIdx}
+                  reducedMotion={reducedMotion}
+                  onSelect={() => {
+                    haptic.tick();
+                    onSelectSet(safeExIdx, idx);
+                  }}
+                />
+              ))}
+
+              <Press
+                testID="logger-add-set-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Add one more set"
+                haptics={false}
+                onPress={() => {
+                  haptic.light();
+                  onAddSet(safeExIdx);
+                }}
+                style={[
+                  styles.addSetPill,
+                  {
+                    minHeight: 40,
+                    paddingHorizontal: spacing.md,
+                    borderRadius: radii.md,
+                    borderColor: palette.hairlineStrong,
+                    backgroundColor: 'transparent',
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: palette.inkSecondary,
+                    fontFamily: fonts.sansMedium,
+                    fontSize: typeScale.meta.fontSize,
+                  }}
+                >
+                  + Set
+                </Text>
+              </Press>
+            </ScrollView>
+
+            {/* Always-Visible 2.5D Coupled-Physics Equipment Rig */}
+            <View style={{ marginBottom: spacing.xs }}>
+              <KineticEquipmentRig
+                exercise={{
+                  id: activeExercise.exerciseId,
+                  name: activeExercise.name,
+                  equipment: activeExercise.equipment,
+                  bodyweight: activeExercise.bodyweight,
+                  bilateralDumbbell: activeExercise.bilateralDumbbell,
+                }}
+                weightKg={activeSet.weightKg}
+                unit={unit}
+                impulseKey={rigImpulseKey}
+              />
+            </View>
+
+            {/* Side-by-Side Machined Load & Reps Flywheel Cards (Above the Fold) */}
+            <View style={styles.dualStepperGrid}>
+              {/* LOAD CARD */}
+              <Animated.View
+                style={[
+                  styles.dualCard,
+                  weightFocused ? elevation.floating : elevation.surface,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: weightFocused ? palette.inkPrimary : palette.hairline,
+                    borderTopColor: weightFocused ? palette.inkPrimary : palette.bevelTop,
+                    borderRadius: radii.lg,
+                  },
+                  weightCardAnimStyle,
+                ]}
+              >
+                <View style={styles.dualCardHeader}>
+                  <Text
+                    style={{
+                      color: palette.inkTertiary,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: 10.5,
+                      letterSpacing: 0.6,
+                    }}
+                  >
+                    {`LOAD (${unit.toUpperCase()})`}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.tabnum,
+                      {
+                        color: palette.inkTertiary,
+                        fontFamily: fonts.monoRegular,
+                        fontSize: 10.5,
+                      },
+                    ]}
+                  >
+                    {`±${formatLoadNumber(resolvedStepKg, unit)}`}
+                  </Text>
+                </View>
+
+                {Platform.OS === 'web' ? (
+                  weightWheelContent
+                ) : (
+                  <GestureDetector gesture={weightWheelPan}>{weightWheelContent}</GestureDetector>
+                )}
+
+                <View style={styles.dualKeycapRow}>
+                  <Press
+                    testID="weight-step-minus"
+                    accessibilityRole="button"
+                    accessibilityLabel="Decrease weight"
+                    haptics={false}
+                    depth={press.button}
+                    onPressIn={weightMinusHold.start}
+                    onPressOut={weightMinusHold.stop}
+                    style={[
+                      styles.dualKeycap,
+                      {
+                        minHeight: targets.stepper,
+                        borderRadius: radii.md,
+                        backgroundColor: palette.surfaceElevated,
+                        borderColor: palette.hairlineStrong,
+                        borderTopColor: palette.bevelTop,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
+                      −
+                    </Text>
+                  </Press>
+                  <Press
+                    testID="weight-step-plus"
+                    accessibilityRole="button"
+                    accessibilityLabel="Increase weight"
+                    haptics={false}
+                    depth={press.button}
+                    onPressIn={weightPlusHold.start}
+                    onPressOut={weightPlusHold.stop}
+                    style={[
+                      styles.dualKeycap,
+                      {
+                        minHeight: targets.stepper,
+                        borderRadius: radii.md,
+                        backgroundColor: palette.surfaceElevated,
+                        borderColor: palette.hairlineStrong,
+                        borderTopColor: palette.bevelTop,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
+                      +
+                    </Text>
+                  </Press>
+                </View>
+              </Animated.View>
+
+              {/* REPS CARD */}
+              <Animated.View
+                style={[
+                  styles.dualCard,
+                  repsFocused ? elevation.floating : elevation.surface,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: repsFocused ? palette.inkPrimary : palette.hairline,
+                    borderTopColor: repsFocused ? palette.inkPrimary : palette.bevelTop,
+                    borderRadius: radii.lg,
+                  },
+                  repsCardAnimStyle,
+                ]}
+              >
+                <View style={styles.dualCardHeader}>
+                  <Text
+                    style={{
+                      color: palette.inkTertiary,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: 10.5,
+                      letterSpacing: 0.6,
+                    }}
+                  >
+                    REPS
+                  </Text>
+                  <Text
+                    style={[
+                      styles.tabnum,
+                      {
+                        color: palette.inkTertiary,
+                        fontFamily: fonts.monoRegular,
+                        fontSize: 10.5,
+                      },
+                    ]}
+                  >
+                    {`Goal ${activeExercise.targetReps}`}
+                  </Text>
+                </View>
+
+                {Platform.OS === 'web' ? (
+                  repsWheelContent
+                ) : (
+                  <GestureDetector gesture={repsWheelPan}>{repsWheelContent}</GestureDetector>
+                )}
+
+                <View style={styles.dualKeycapRow}>
+                  <Press
+                    testID="reps-step-minus"
+                    accessibilityRole="button"
+                    accessibilityLabel="Decrease reps"
+                    haptics={false}
+                    depth={press.button}
+                    onPressIn={repsMinusHold.start}
+                    onPressOut={repsMinusHold.stop}
+                    style={[
+                      styles.dualKeycap,
+                      {
+                        minHeight: targets.stepper,
+                        borderRadius: radii.md,
+                        backgroundColor: palette.surfaceElevated,
+                        borderColor: palette.hairlineStrong,
+                        borderTopColor: palette.bevelTop,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
+                      −
+                    </Text>
+                  </Press>
+                  <Press
+                    testID="reps-step-plus"
+                    accessibilityRole="button"
+                    accessibilityLabel="Increase reps"
+                    haptics={false}
+                    depth={press.button}
+                    onPressIn={repsPlusHold.start}
+                    onPressOut={repsPlusHold.stop}
+                    style={[
+                      styles.dualKeycap,
+                      {
+                        minHeight: targets.stepper,
+                        borderRadius: radii.md,
+                        backgroundColor: palette.surfaceElevated,
+                        borderColor: palette.hairlineStrong,
+                        borderTopColor: palette.bevelTop,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: 22 }}>
+                      +
+                    </Text>
+                  </Press>
+                </View>
+              </Animated.View>
+            </View>
+
+            {/* Gliding Effort Rail (`0..4` Reps left in tank) */}
+            <View style={{ marginTop: spacing.xs, gap: 4 }}>
+              <View style={styles.rirHead}>
+                <Text
+                  style={{
+                    color: palette.inkTertiary,
+                    fontFamily: fonts.monoMedium,
+                    fontSize: 10.5,
+                    letterSpacing: 0.6,
+                  }}
+                >
+                  REPS LEFT IN TANK
+                </Text>
+                <Text
+                  style={{
+                    color: palette.inkPrimary,
+                    fontFamily: fonts.sansMedium,
+                    fontSize: typeScale.monoMeta.fontSize,
+                  }}
+                >
+                  {RIR_DESCRIPTIONS[activeSet.rir] ?? 'Solid control'}
+                </Text>
+              </View>
+
+              <SlidingTrackSelector
+                testID="rir-track-selector"
+                variant="raised"
+                selectedValue={String(activeSet.rir)}
+                onChange={(val) => {
+                  const parsed = Number.parseInt(val, 10);
+                  if (Number.isFinite(parsed)) {
+                    onChangeRir(safeExIdx, safeSetIdx, parsed);
+                  }
+                }}
+                options={RIR_VALUES.map((val) => ({
+                  value: String(val),
+                  label: val === 0 ? '0 Fail' : String(val),
+                  accessibilityLabel:
+                    val === 0 ? 'Reps left in tank 0 Failure' : `Reps left in tank ${val}`,
+                  testID: `rir-option-${val}`,
+                }))}
+              />
+            </View>
+          </Animated.View>
+        </ScrollView>
+      </View>
+
+      {/* Inline "Next exercise ->" Card when final working set completes */}
       {viewState.allWorkingSetsComplete && viewState.nextExerciseTarget ? (
         <Animated.View
           style={[
@@ -1363,7 +1602,6 @@ export function EffortlessLoggerStage({
             }}
             style={[
               styles.nextExerciseCard,
-              elevation.surface,
               {
                 backgroundColor: palette.sageSoft,
                 borderColor: palette.sage,
@@ -1408,7 +1646,7 @@ export function EffortlessLoggerStage({
         </Animated.View>
       ) : null}
 
-      {/* LANE 3: Grounded 1-Tap Matte Log Action + Bottom Magnetic Queue Deck (`A1`, `B9`, Q2) */}
+      {/* Pinned Opaque Bottom Dock painted cleanly across insets.bottom */}
       <View
         testID="logger-action-bar"
         onLayout={(e) => {
@@ -1428,89 +1666,92 @@ export function EffortlessLoggerStage({
           },
         ]}
       >
-        <Animated.View
-          layout={reducedMotion ? undefined : LIST_LAYOUT_SPRING}
-          style={[styles.actionRow, { gap: spacing.sm }]}
-        >
-          <TactileButton
-            testID="log-active-set-btn"
-            label={primaryCtaLabel}
-            secondaryMeta={primaryCtaMeta}
-            variant="primary"
-            checkMorph={ctaMorphing}
-            disabled={!hasValidWeight}
-            accessibilityHint={hasValidWeight ? 'Logs the active set' : `Enter weight in ${unit} first`}
-            silentHaptic
-            style={styles.logPrimaryBtn}
-            onPress={() => {
-              const now = Date.now();
-              if (now - lastLogGuardRef.current.atMs < 600) {
-                return;
+        <TactileButton
+          testID="log-active-set-btn"
+          label={primaryCtaLabel}
+          secondaryMeta={primaryCtaMeta}
+          variant="primary"
+          disabled={!hasValidWeight}
+          checkMorph={ctaMorphing}
+          accessibilityHint={hasValidWeight ? 'Logs the active set' : `Enter weight in ${unit} first`}
+          silentHaptic
+          onPress={() => {
+            const now = Date.now();
+            if (now - lastLogGuardRef.current.atMs < 600) {
+              return;
+            }
+            const overrides: { weightKg?: number | null; reps?: number } = {};
+            const pendingWeight = editingWeightRef.current;
+            const pendingReps = editingRepsRef.current;
+            if (pendingWeight !== null) {
+              const committedKg = commitWeightText(pendingWeight);
+              if (committedKg !== undefined) {
+                overrides.weightKg = committedKg;
               }
-              const overrides: { weightKg?: number | null; reps?: number } = {};
-              const pendingWeight = editingWeightRef.current;
-              const pendingReps = editingRepsRef.current;
-              if (pendingWeight !== null) {
-                const committedKg = commitWeightText(pendingWeight);
-                if (committedKg !== undefined) {
-                  overrides.weightKg = committedKg;
-                }
+            }
+            if (pendingReps !== null) {
+              const committedReps = commitRepsText(pendingReps);
+              if (committedReps !== undefined) {
+                overrides.reps = committedReps;
               }
-              if (pendingReps !== null) {
-                const committedReps = commitRepsText(pendingReps);
-                if (committedReps !== undefined) {
-                  overrides.reps = committedReps;
-                }
-              }
-              const effectiveWeightKg =
-                'weightKg' in overrides ? overrides.weightKg : activeSet.weightKg;
-              if (!isBodyweightExercise && (effectiveWeightKg === null || effectiveWeightKg === undefined)) {
-                haptics.warning();
-                showToast({
-                  message: `Enter a load in ${unit} before logging`,
-                  tone: 'neutral',
-                });
-                return;
-              }
-              lastLogGuardRef.current = { setId: activeSet.id, atMs: now };
-              if (overrides.reps === undefined && activeSet.reps <= 0) {
-                overrides.reps = 1;
-                onChangeReps(safeExIdx, safeSetIdx, 1);
-              }
-              const loggedSetNum = safeSetIdx + 1;
-              const loggedSetId = activeSet.id;
-              const loggedExerciseId = activeExercise.id;
-              const loggedExerciseName = activeExercise.name;
-              haptics.logSet();
+            }
+            const effectiveWeightKg =
+              'weightKg' in overrides ? overrides.weightKg : activeSet.weightKg;
+            if (!isBodyweightExercise && (effectiveWeightKg === null || effectiveWeightKg === undefined)) {
+              haptic.error();
               if (!reducedMotion) {
-                setCtaMorphing(true);
-                if (ctaMorphTimerRef.current) clearTimeout(ctaMorphTimerRef.current);
-                ctaMorphTimerRef.current = setTimeout(() => {
-                  setCtaMorphing(false);
-                }, dur.base);
-                stepperRecoilY.value = withSequence(
-                  withSpring(2.5, spring.recoil),
-                  withSpring(0, spring.settle)
+                weightShakeX.value = withSequence(
+                  withTiming(-5, { duration: dur.hitStop }),
+                  withTiming(5, { duration: dur.hitStop }),
+                  withTiming(-4, { duration: dur.hitStop }),
+                  withTiming(0, { duration: dur.hitStop })
                 );
               }
-              onLogActiveSet(
-                'weightKg' in overrides || 'reps' in overrides ? overrides : undefined
-              );
               showToast({
-                message: `${loggedExerciseName} — Set ${loggedSetNum} logged`,
-                actionLabel: 'Undo',
-                tone: 'success',
-                durationMs: 5000,
-                exerciseId: loggedExerciseId,
-                setId: loggedSetId,
-                onAction: () => {
-                  lastLogGuardRef.current = { setId: '', atMs: 0 };
-                  onUndoLastLogRef.current(loggedSetId);
-                },
+                message: `Enter a load in ${unit} before logging`,
+                tone: 'neutral',
               });
-            }}
-          />
-        </Animated.View>
+              return;
+            }
+            lastLogGuardRef.current = { setId: activeSet.id, atMs: now };
+            if (overrides.reps === undefined && activeSet.reps <= 0) {
+              overrides.reps = 1;
+              onChangeReps(safeExIdx, safeSetIdx, 1);
+            }
+            const loggedSetNum = safeSetIdx + 1;
+            const loggedSetId = activeSet.id;
+            const loggedExerciseId = activeExercise.id;
+            const loggedExerciseName = activeExercise.name;
+            haptics.logSet();
+            setRigImpulseKey((k) => k + 1);
+            if (!reducedMotion) {
+              setCtaMorphing(true);
+              if (ctaMorphTimerRef.current) clearTimeout(ctaMorphTimerRef.current);
+              ctaMorphTimerRef.current = setTimeout(() => {
+                setCtaMorphing(false);
+              }, dur.base);
+              stepperRecoilY.value = withSequence(
+                withSpring(2.5, spring.recoil),
+                withSpring(0, spring.settle)
+              );
+            }
+            onLogActiveSet(
+              'weightKg' in overrides || 'reps' in overrides ? overrides : undefined
+            );
+            showToast({
+              message: `${loggedExerciseName} — Set ${loggedSetNum} logged`,
+              actionLabel: 'Undo',
+              tone: 'success',
+              durationMs: 5000,
+              exerciseId: loggedExerciseId,
+              setId: loggedSetId,
+              onAction: () => {
+                lastLogGuardRef.current = { setId: '', atMs: 0 };
+                onUndoLastLogRef.current(loggedSetId);
+              },
+            });
+          }}
+        />
 
         <BottomMagneticQueueDeck
           exercises={exercises}
@@ -1520,6 +1761,45 @@ export function EffortlessLoggerStage({
           deckProgress={queueDeckProgress}
         />
       </View>
+
+      {/* Ephemeral Pocket Guard Overlay (never persisted; clears cleanly on unlock) */}
+      {pocketGuardLocked ? (
+        <View
+          testID="logger-pocket-guard-overlay"
+          style={[styles.pocketGuardOverlay, { backgroundColor: palette.scrim }]}
+        >
+          <View
+            style={[
+              styles.pocketGuardCard,
+              {
+                backgroundColor: palette.surfaceElevated,
+                borderColor: palette.hairlineStrong,
+                borderTopColor: palette.bevelTop,
+                borderRadius: radii.lg,
+              },
+            ]}
+          >
+            <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize, letterSpacing: 1 }}>
+              POCKET GUARD ACTIVE
+            </Text>
+            <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: 38 }]}>
+              {restClockText}
+            </Text>
+            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize, textAlign: 'center' }}>
+              Touch controls are locked to prevent pocket taps.
+            </Text>
+            <TactileButton
+              testID="logger-pocket-guard-unlock-btn"
+              label="Unlock Controls"
+              variant="primary"
+              onPress={() => {
+                haptic.medium();
+                unlockPocketGuard();
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -1533,45 +1813,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  lane1: {
+  restStrip: {
+    height: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderBottomWidth: 1,
+    gap: 8,
   },
-  lane1Meta: {
+  restLeft: {
     flex: 1,
-    minWidth: '44%',
-  },
-  lane1RightCluster: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexShrink: 0,
-  },
-  restPill: {
-    height: 44,
-    borderRadius: 22,
-    padding: 4,
-    paddingStart: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderWidth: 1,
-    overflow: 'hidden',
-    flexShrink: 0,
+    gap: 7,
+    minWidth: 0,
   },
   restActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
+    flexShrink: 0,
   },
   restActionChip: {
-    height: 34,
-    minWidth: 34,
-    borderRadius: 17,
+    height: 28,
+    minWidth: 28,
+    borderRadius: 8,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  stageClip: {
+    flex: 1,
+    overflow: 'hidden',
   },
   scrollStage: {
     flex: 1,
@@ -1591,28 +1864,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderStyle: 'dashed',
   },
-  inputSlab: {
+  dualStepperGrid: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  dualCard: {
+    flex: 1,
+    borderWidth: 1,
+    padding: 10,
+    gap: 6,
+    overflow: 'hidden',
+  },
+  dualCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderWidth: 1,
-    overflow: 'hidden',
+    gap: 4,
   },
-  stepperBtn: {
-    borderWidth: 1,
+  wheelDisplay: {
+    minHeight: 42,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  inputCenter: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  valueStack: {
-    minHeight: 44,
-    minWidth: 108,
-    alignItems: 'center',
-    justifyContent: 'center',
+    position: 'relative',
   },
   rollingOverlay: {
     position: 'absolute',
@@ -1623,11 +1896,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  heroInput: {
-    minWidth: 96,
+  wheelInput: {
+    minWidth: 84,
     textAlign: 'center',
     paddingVertical: 0,
     fontVariant: ['tabular-nums'],
+  },
+  dualKeycapRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  dualKeycap: {
+    flex: 1,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   rirHead: {
     flexDirection: 'row',
@@ -1645,20 +1928,13 @@ const styles = StyleSheet.create({
   lane3: {
     borderTopWidth: 1,
   },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  logPrimaryBtn: {
-    flex: 1,
-  },
   tabnum: {
     fontVariant: ['tabular-nums'],
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   liftMenuBtn: {
     borderWidth: 1,
@@ -1674,6 +1950,39 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 4,
+    paddingVertical: 3,
+  },
+  setupPinInput: {
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 36,
+  },
+  setupPinPill: {
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    minHeight: 30,
+    justifyContent: 'center',
+  },
+  pocketGuardOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  pocketGuardCard: {
+    width: '100%',
+    maxWidth: 340,
+    borderWidth: 1,
+    paddingHorizontal: 24,
+    paddingVertical: 28,
+    alignItems: 'center',
+    gap: 12,
   },
 });

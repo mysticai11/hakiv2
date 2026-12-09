@@ -83,7 +83,7 @@ describe('HAKI v3 Backend Integration, Kill-and-Resume & B1-B10 Hardening', () =
       bodyweightKgSnapshot: 82.4,
       contextTags: ['belt', 'paused'],
     });
-    expect(LATEST_SCHEMA_VERSION).toBe(4);
+    expect(LATEST_SCHEMA_VERSION).toBe(5);
     await db.close();
   });
 

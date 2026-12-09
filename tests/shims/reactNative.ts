@@ -9,6 +9,10 @@ export const Vibration = {
 
 export const NativeModules: Record<string, unknown> = {};
 
+export const Appearance = {
+  getColorScheme: (): 'dark' | 'light' | null => 'dark',
+};
+
 export const TurboModuleRegistry = {
   get: <T>(_name: string): T | null => null,
 };

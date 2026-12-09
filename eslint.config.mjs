@@ -136,6 +136,7 @@ export default tseslint.config(
       'src/domain/backup/**',
       'src/domain/program/**',
       'src/domain/exercises/**',
+      'src/domain/__tests__/**',
       'src/data/**',
     ],
     rules: {

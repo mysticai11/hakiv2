@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import type { ViewStyle } from 'react-native';
 import { Rail } from '../motion';
-import { useTheme } from '../theme';
+import { concentricRadius, useTheme } from '../theme';
 
 export interface SlidingTrackOption {
   readonly value: string;
@@ -14,7 +14,7 @@ export interface SlidingTrackSelectorProps {
   readonly options: readonly SlidingTrackOption[];
   readonly selectedValue: string;
   readonly onChange: (value: string) => void;
-  /** `'accent'` lifts a Frost/Ink magnetic thumb; `'raised'` lifts a neutral top-bevel surface thumb. */
+  /** `'raised'` lifts an L2 top-bevel hardware thumb (default reference style); `'accent'` uses high-contrast ivory/ink thumb. */
   readonly variant?: 'accent' | 'raised';
   readonly minHeight?: number;
   readonly style?: ViewStyle;
@@ -24,23 +24,25 @@ export interface SlidingTrackSelectorProps {
 }
 
 const TRACK_INSET = 4;
+const TRACK_OUTER_RADIUS = 16;
 
 /**
- * Themed segmented control backed directly by `src/motion/Rail` (`A7`):
+ * Themed segmented control backed directly by `src/motion/Rail`:
+ * - Concentric recessed L3 track (`radius 16, pad 4`) + solid L2 thumb (`radius 12`).
  * - Single `Animated.Text` per segment with continuous `interpolateColor` (zero double-vision ghosting).
- * - Velocity-driven capsule smear, logarithmic wall rubber-banding, and vertical-scroll-safe pan.
+ * - Scroll-safe horizontal pan locking, hyperbolic edge resistance, velocity-projected snap, and `startTransition` commit.
  */
 export function SlidingTrackSelector({
   options,
   selectedValue,
   onChange,
-  variant = 'accent',
+  variant = 'raised',
   minHeight,
   style,
   testID,
   onPressOrigin,
 }: SlidingTrackSelectorProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, targets } = useTheme();
+  const { palette, fonts, typeScale, targets } = useTheme();
 
   const selectedIndex = Math.max(
     0,
@@ -55,7 +57,7 @@ export function SlidingTrackSelector({
   );
 
   const isAccent = variant === 'accent';
-  const thumbBg = isAccent ? palette.accent : palette.surfaceElevated;
+  const thumbBg = isAccent ? palette.ctaFill : palette.surfaceElevated;
   const thumbBorder = isAccent ? palette.accentBorder : palette.hairlineStrong;
   const activeTextColor = isAccent ? palette.ctaInk : palette.inkPrimary;
   const resolvedHeight = Math.max(targets.stepper, minHeight ?? targets.stepper);
@@ -69,13 +71,13 @@ export function SlidingTrackSelector({
       index={selectedIndex}
       height={resolvedHeight}
       pad={TRACK_INSET}
-      radius={Math.max(6, radii.md - TRACK_INSET)}
+      radius={concentricRadius(TRACK_OUTER_RADIUS, TRACK_INSET)}
       trackColor={palette.well}
       trackBorderColor={palette.wellBorder}
       thumbColor={thumbBg}
       thumbBorderColor={thumbBorder}
       thumbTopRimColor={palette.bevelTop}
-      textColor={palette.inkSecondary}
+      textColor={palette.inkTertiary}
       thumbTextColor={activeTextColor}
       labelStyle={{
         fontFamily: fonts.sansSemiBold,

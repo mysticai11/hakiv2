@@ -158,6 +158,6 @@ describe('Stage 5 Body Mutations & Kotlin Vault Auto-Backup Contracts', () => {
 
     const roundTrip = await decryptHakiVault(container, 'test-vault-passphrase', nodeCryptoAdapter);
     expect(roundTrip.app).toBe('haki');
-    expect(roundTrip.schemaVersion).toBe(3);
+    expect(roundTrip.schemaVersion).toBe(4);
   });
 });

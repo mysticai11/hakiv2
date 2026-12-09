@@ -1,10 +1,10 @@
 /**
- * Tactile Haptic Vocabulary — HAKI Phase 2 Engine
+ * Tactile Haptic Vocabulary — HAKI Unified 70ms-Cooldown Native Engine
  *
  * Uses synchronous JSI worklet haptics via `react-native-turbo-haptics` when compiled into
- * the native Dev Client binary (`TurboModuleRegistry.get('TurboHaptics')`), and automatically
- * drives direct Android `Vibration` LRA pulses (`VIBRATE` permission declared in `app.config.ts`)
- * + `expo-haptics` when running over Metro on an older APK so taps always give tactile feedback.
+ * the native Dev Client binary (`TurboModuleRegistry.get('TurboHaptics')`), with automatic
+ * Android `Vibration` LRA pulses + `expo-haptics` fallback, all governed by a single
+ * centralized `70ms` global cooldown gate (bypassed on earned milestones and error feedback).
  */
 
 import * as Haptics from 'expo-haptics';
@@ -12,7 +12,11 @@ import { NativeModules, Platform, TurboModuleRegistry, Vibration } from 'react-n
 import type { HapticType } from 'react-native-turbo-haptics';
 import { scheduleOnRN } from 'react-native-worklets';
 
+const HAPTIC_COOLDOWN_MS = 70;
+const FAST_SPIN_COOLDOWN_MS = 24;
+
 let hapticsEnabled = true;
+let lastHapticAtMs = 0;
 
 interface WorkletBoolRef {
   value: boolean;
@@ -75,12 +79,51 @@ export function getHapticsEngineMode(): HapticsEngineMode {
 }
 
 export function setHapticsEnabled(enabled: boolean): void {
-  hapticsEnabled = enabled;
-  hapticsEnabledShared.value = enabled;
+  hapticsEnabled = Boolean(enabled);
+  hapticsEnabledShared.value = Boolean(enabled);
 }
 
 export function isHapticsEnabled(): boolean {
   return hapticsEnabled;
+}
+
+export function resetHapticsCooldownForTest(): void {
+  lastHapticAtMs = 0;
+}
+
+function allowHapticPulse(cooldownMs: number, bypassCooldown: boolean): boolean {
+  if (!hapticsEnabled) return false;
+  const now = Date.now();
+  if (!bypassCooldown && now - lastHapticAtMs < cooldownMs) {
+    return false;
+  }
+  lastHapticAtMs = now;
+  return true;
+}
+
+/**
+ * Unified global 70ms cooldown-gated vibration primitive shared across HAKI tactile surfaces.
+ */
+export function vibrateWithCooldown(
+  pattern: number | readonly number[],
+  bypassCooldown = false
+): boolean {
+  if (!allowHapticPulse(HAPTIC_COOLDOWN_MS, bypassCooldown)) return false;
+  if (Platform.OS === 'web') return true;
+  try {
+    if (Platform.OS === 'android' && typeof Vibration?.vibrate === 'function') {
+      if (Array.isArray(pattern)) {
+        Vibration.vibrate([...pattern]);
+      } else {
+        Vibration.vibrate(pattern as number);
+      }
+      return true;
+    }
+    void Haptics.selectionAsync().catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function runFallbackWorkletHaptic(type: HapticType): void {
@@ -94,8 +137,7 @@ function runFallbackWorkletHaptic(type: HapticType): void {
 
 /**
  * Fires a synchronous UI-thread JSI haptic pulse when called from Reanimated/RNGH worklets,
- * capturing `triggerHaptics` + reactive `hapticsEnabledShared` cleanly and falling back to
- * `scheduleOnRN` LRA pulses on APKs without native TurboHaptics.
+ * falling back to `scheduleOnRN` LRA pulses on APKs without native TurboHaptics.
  */
 export function triggerWorkletHaptic(type: HapticType): void {
   'worklet';
@@ -106,9 +148,12 @@ export function triggerWorkletHaptic(type: HapticType): void {
 function safeRun(
   turboType: HapticType | null,
   androidPulseMs: number | readonly number[] | null,
-  fallbackFn: () => Promise<void> | void
+  fallbackFn: () => Promise<void> | void,
+  options: { readonly bypassCooldown?: boolean; readonly cooldownMs?: number } = {}
 ): void {
-  if (!hapticsEnabled || Platform.OS === 'web') return;
+  const cooldown = options.cooldownMs ?? HAPTIC_COOLDOWN_MS;
+  if (!allowHapticPulse(cooldown, Boolean(options.bypassCooldown))) return;
+  if (Platform.OS === 'web') return;
   try {
     if (turboType) {
       const turbo = getTurboTrigger();
@@ -147,6 +192,11 @@ export const haptics = {
     safeRun('selection', 8, () => Haptics.selectionAsync());
   },
 
+  /** Tight 24ms detent exclusively for rapid flywheel stepper spins. */
+  spinTick(): void {
+    safeRun('selection', 6, () => Haptics.selectionAsync(), { cooldownMs: FAST_SPIN_COOLDOWN_MS });
+  },
+
   /** Light selection tick for navigation switches and overlays. */
   lightTick(): void {
     safeRun('selection', 8, () => Haptics.selectionAsync());
@@ -157,23 +207,40 @@ export const haptics = {
     safeRun('impactMedium', 18, () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
   },
 
+  /** Heavy tactile detent for major gear shifts. */
+  heavy(): void {
+    safeRun('impactHeavy', 24, () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy));
+  },
+
   /** Crisp medium thump when completing a working set. */
   logSet(): void {
-    safeRun('impactMedium', 24, () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    safeRun('impactMedium', 24, () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium), {
+      bypassCooldown: true,
+    });
+  },
+
+  /** Sharp double-tick error pulse for empty-load validation rejection. */
+  error(): void {
+    safeRun('notificationError', [0, 12, 34, 14], () =>
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error), {
+      bypassCooldown: true,
+    });
   },
 
   /** Distinct 3-pulse pocket buzz when the rest timer expires (`[0, 35, 65, 35, 65, 35]`). */
   restComplete(): void {
     safeRun(null, [0, 35, 65, 35, 65, 35], () =>
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-    );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), {
+      bypassCooldown: true,
+    });
   },
 
   /** Distinct two-pulse waveform for personal records (`[0, 18, 45, 32]`). */
   prPulse(): void {
     safeRun(null, [0, 18, 45, 32], () =>
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-    );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), {
+      bypassCooldown: true,
+    });
   },
 
   /** Alias for PR milestone feedback. */
@@ -184,21 +251,24 @@ export const haptics = {
   /** Session saved confirmation. */
   workoutSaved(): void {
     safeRun('notificationSuccess', [0, 16, 40, 26], () =>
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-    );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), {
+      bypassCooldown: true,
+    });
   },
 
   /** Subtle caution notification tick before destructive/unsaved prompts. */
   warning(): void {
     safeRun('notificationWarning', [0, 18, 36, 18], () =>
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
-    );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning), {
+      bypassCooldown: true,
+    });
   },
 
   /** Destructive confirm / warning feedback. */
   destructiveConfirm(): void {
     safeRun('notificationWarning', [0, 28, 40, 28], () =>
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
-    );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning), {
+      bypassCooldown: true,
+    });
   },
 };

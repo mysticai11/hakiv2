@@ -281,9 +281,9 @@ describe('Surgical Bug-Kill Regressions: Readiness Band, Grammar & Log All Sets'
   });
 
   it('formats singular and plural session counts cleanly', () => {
-    expect(formatSessionCount(0)).toBe('0 sessions');
-    expect(formatSessionCount(1)).toBe('1 session');
-    expect(formatSessionCount(2)).toBe('2 sessions');
+    expect(formatSessionCount(0)).toBe('0\u00A0sessions');
+    expect(formatSessionCount(1)).toBe('1\u00A0session');
+    expect(formatSessionCount(2)).toBe('2\u00A0sessions');
   });
 
   it('logs all valid unlogged sets cleanly, skips blank rows, supports bodyweight, and handles invalid indexes', async () => {

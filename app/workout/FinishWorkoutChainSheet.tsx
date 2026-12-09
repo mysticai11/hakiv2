@@ -26,10 +26,11 @@ export interface FinishWorkoutChainSheetProps {
 }
 
 /**
- * 2-Stage Finish Workout Chain (`EditorialSheet`):
- * 1. Review & Save (working sets, volume, duration, notes, explicit 2-step Discard confirm)
- * 2. Earned Summary Celebration (Tape Review ghost diff, RestPacingStrip, ArchivalPixelSeal,
- *    Tier-2/3 <Atlas> Sakuga, and 1-tap Share Day Poster CTA)
+ * 2-Stage Finish Workout Chain (Unified EditorialSheet):
+ * 1. Review & Save: Clear Adjust Duration (-15m / -5m / +5m) vs Completion Time (-15m / Set to Now),
+ *    session notes, and visually separated crimson 2-step Discard Workout.
+ * 2. Earned Summary Celebration: Volume, working sets, PRs, Tape Review, RestPacingStrip,
+ *    ArchivalPixelSeal, and 1-tap Share Day Poster CTA.
  */
 export function FinishWorkoutChainSheet({
   visible,
@@ -38,7 +39,7 @@ export function FinishWorkoutChainSheet({
   onCompletedDone,
   onShareDayPoster,
 }: FinishWorkoutChainSheetProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
   const unit = usePreferencesStore((s) => s.unit);
   const profile = useActiveSessionStore((s) => s.profile);
   const activeSession = useActiveSessionStore((s) => s.activeSession);
@@ -49,6 +50,7 @@ export function FinishWorkoutChainSheet({
 
   const [sessionNotes, setSessionNotes] = useState('');
   const [durationOffsetMin, setDurationOffsetMin] = useState(0);
+  const [completedBackMin, setCompletedBackMin] = useState(0);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmNotesClose, setConfirmNotesClose] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -57,13 +59,22 @@ export function FinishWorkoutChainSheet({
   useEffect(() => {
     if (visible) {
       setDurationOffsetMin(0);
+      setCompletedBackMin(0);
       setConfirmDiscard(false);
       setConfirmNotesClose(false);
     }
   }, [visible]);
 
-  const rawDurationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
-  const resolvedDurationMinutes = Math.max(1, rawDurationMinutes + durationOffsetMin);
+  const rawDurationMinutes = Math.max(1, Math.min(360, Math.round(elapsedSeconds / 60)));
+  const resolvedDurationMinutes = Math.max(1, Math.min(360, rawDurationMinutes + durationOffsetMin));
+  const resolvedCompletedAtMs = Date.now() - completedBackMin * 60_000;
+  const completedTimeLabel =
+    completedBackMin === 0
+      ? 'Now'
+      : new Date(resolvedCompletedAtMs).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
 
   const draftStats = useMemo(() => {
     if (!activeSession) return { sets: 0, volumeKg: 0 };
@@ -116,10 +127,13 @@ export function FinishWorkoutChainSheet({
     if (saving || !activeSession || draftStats.sets === 0) return;
     setSaving(true);
     try {
+      const nowMs = Date.now();
       const summary = await finishWorkout({
         notes: sessionNotes.trim() || undefined,
         overrideDurationMinutes: durationOffsetMin !== 0 ? resolvedDurationMinutes : undefined,
-        nowMs: Date.now(),
+        overrideCompletedAtMs:
+          completedBackMin > 0 ? Math.min(nowMs, nowMs - completedBackMin * 60_000) : undefined,
+        nowMs,
       });
       if (summary && summary.prCount > 0) {
         haptics.prPulse();
@@ -151,6 +165,12 @@ export function FinishWorkoutChainSheet({
     <EditorialSheet
       sheetId="finish-workout-chain-sheet"
       visible={visible}
+      title={showCelebration ? lastCompletedSummary?.workout.name : 'Finish workout?'}
+      subtitle={
+        showCelebration
+          ? 'Session recorded to your training log'
+          : `${plural(draftStats.sets, 'completed working set')}   ${formatTonnage(draftStats.volumeKg, unit).compact}   ${formatDuration(resolvedDurationMinutes)}`
+      }
       onDismiss={() => {
         setConfirmDiscard(false);
         if (showCelebration) {
@@ -166,45 +186,32 @@ export function FinishWorkoutChainSheet({
         setConfirmNotesClose(false);
         onDismiss();
       }}
-      detents={['auto', 0.86]}
+      detents={['auto', 0.88]}
       testID="finish-workout-chain-sheet"
     >
       {showCelebration && lastCompletedSummary ? (
         <View style={{ gap: spacing.md }}>
           <View style={styles.celebrateHead}>
-            <View style={{ flex: 1 }}>
-              <Text
-                style={{
-                  color: palette.sage,
-                  fontFamily: fonts.monoMedium,
-                  fontSize: typeScale.monoMicro.fontSize,
-                }}
-              >
-                SESSION RECORDED
-              </Text>
-              <Text
-                style={{
-                  color: palette.inkPrimary,
-                  fontFamily: fonts.displayMedium,
-                  fontSize: typeScale.sheetTitle.fontSize,
-                  lineHeight: typeScale.sheetTitle.lineHeight,
-                }}
-              >
-                {lastCompletedSummary.workout.name}
-              </Text>
-            </View>
+            <Text
+              style={{
+                color: palette.sage,
+                fontFamily: fonts.monoMedium,
+                fontSize: typeScale.monoMicro.fontSize,
+              }}
+            >
+              SESSION RECORDED
+            </Text>
             <EarnedVfxBurst
               testID="finish-celebration-vfx"
               tier={lastCompletedSummary.prCount > 0 ? 2 : 3}
               triggerCount={vfxCount}
-              size={56}
+              size={48}
             />
           </View>
 
           <View
             style={[
               styles.summaryCard,
-              elevation.surface,
               {
                 backgroundColor: palette.well,
                 borderColor: palette.wellBorder,
@@ -302,29 +309,6 @@ export function FinishWorkoutChainSheet({
         </View>
       ) : (
         <View style={{ gap: spacing.md }}>
-          <View>
-            <Text
-              style={{
-                color: palette.inkPrimary,
-                fontFamily: fonts.displayMedium,
-                fontSize: typeScale.sheetTitle.fontSize,
-                lineHeight: typeScale.sheetTitle.lineHeight,
-              }}
-            >
-              Finish workout?
-            </Text>
-            <Text
-              style={{
-                color: palette.inkSecondary,
-                fontFamily: fonts.sansRegular,
-                fontSize: typeScale.meta.fontSize,
-                marginTop: 2,
-              }}
-            >
-              {`${plural(draftStats.sets, 'completed working set')}   ${formatTonnage(draftStats.volumeKg, unit).compact}   ${formatDuration(resolvedDurationMinutes)}`}
-            </Text>
-          </View>
-
           <View
             style={[
               styles.durationRow,
@@ -333,18 +317,25 @@ export function FinishWorkoutChainSheet({
                 borderColor: palette.wellBorder,
                 borderRadius: radii.md,
                 padding: spacing.sm,
-                gap: spacing.sm,
+                gap: spacing.xs,
               },
             ]}
           >
             <View style={styles.flexCol}>
               <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                SESSION DURATION
+                ADJUST DURATION
               </Text>
               <Text testID="finish-duration-value" style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.rowTitle.fontSize }]}>
                 {formatDuration(resolvedDurationMinutes)}
               </Text>
             </View>
+            <TactileButton
+              testID="finish-duration-minus15-btn"
+              label="-15m"
+              variant="stepper"
+              accessibilityLabel="Subtract 15 minutes from workout duration"
+              onPress={() => setDurationOffsetMin((d) => Math.max(1 - rawDurationMinutes, d - 15))}
+            />
             <TactileButton
               testID="finish-duration-minus-btn"
               label="-5m"
@@ -358,6 +349,42 @@ export function FinishWorkoutChainSheet({
               variant="stepper"
               accessibilityLabel="Add 5 minutes to workout duration"
               onPress={() => setDurationOffsetMin((d) => Math.min(360 - rawDurationMinutes, d + 5))}
+            />
+          </View>
+
+          <View
+            style={[
+              styles.durationRow,
+              {
+                backgroundColor: palette.well,
+                borderColor: palette.wellBorder,
+                borderRadius: radii.md,
+                padding: spacing.sm,
+                gap: spacing.xs,
+              },
+            ]}
+          >
+            <View style={styles.flexCol}>
+              <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
+                COMPLETION TIME
+              </Text>
+              <Text testID="finish-completed-time-value" style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.rowTitle.fontSize }]}>
+                {completedTimeLabel}
+              </Text>
+            </View>
+            <TactileButton
+              testID="finish-time-earlier-btn"
+              label="-15m"
+              variant="stepper"
+              accessibilityLabel="Set completion time 15 minutes earlier"
+              onPress={() => setCompletedBackMin((m) => Math.min(720, m + 15))}
+            />
+            <TactileButton
+              testID="finish-time-now-btn"
+              label="Set to Now"
+              variant="stepper"
+              accessibilityLabel="Reset completion time to now"
+              onPress={() => setCompletedBackMin(0)}
             />
           </View>
 
@@ -434,13 +461,22 @@ export function FinishWorkoutChainSheet({
 
           <TactileButton
             testID="finish-confirm-save-btn"
-            label={saving ? 'Saving…' : 'Save & Review Workout'}
+            label={saving ? 'Saving…' : 'Save & Finish Workout'}
             variant="primary"
             disabled={saving || draftStats.sets === 0}
             onPress={() => void handleSaveWorkout()}
           />
 
-          <View style={{ marginTop: spacing.xl, alignItems: 'center' }}>
+          <View
+            style={[
+              styles.discardWrap,
+              {
+                borderTopColor: palette.hairline,
+                paddingTop: spacing.md,
+                marginTop: spacing.xs,
+              },
+            ]}
+          >
             <Press
               testID="finish-discard-btn"
               haptics={false}
@@ -456,6 +492,10 @@ export function FinishWorkoutChainSheet({
                 {
                   minHeight: targets.stepper,
                   paddingHorizontal: spacing.lg,
+                  borderRadius: radii.md,
+                  backgroundColor: confirmDiscard ? palette.dangerSoft : 'transparent',
+                  borderColor: confirmDiscard ? palette.dangerBorder : 'transparent',
+                  borderWidth: 1,
                 },
               ]}
             >
@@ -468,7 +508,7 @@ export function FinishWorkoutChainSheet({
                 }}
               >
                 {confirmDiscard
-                  ? `Discard ${plural(draftStats.sets, 'set')}? This cannot be undone.`
+                  ? `Discard ${draftStats.sets} ${draftStats.sets === 1 ? 'set' : 'sets'}? This cannot be undone.`
                   : 'Discard Workout'}
               </Text>
             </Press>
@@ -509,6 +549,10 @@ const styles = StyleSheet.create({
   },
   flexCol: {
     flex: 1,
+  },
+  discardWrap: {
+    borderTopWidth: 1,
+    alignItems: 'center',
   },
   discardLink: {
     alignItems: 'center',

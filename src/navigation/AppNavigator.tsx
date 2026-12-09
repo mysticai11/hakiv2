@@ -24,6 +24,7 @@ import { IronPassportScreen } from '../../app/history/IronPassportScreen';
 import { LiftDossierScreen } from '../../app/history/LiftDossierScreen';
 import { PosterStudioScreen } from '../../app/history/PosterStudioScreen';
 import { WorkoutDetailScreen } from '../../app/history/WorkoutDetailScreen';
+import { SmartTextImportScreen } from '../../app/import/SmartTextImportScreen';
 import { OnboardingScreen } from '../../app/onboarding/OnboardingScreen';
 import { MesocyclePlannerScreen } from '../../app/programs/MesocyclePlannerScreen';
 import { ProgramsScreen } from '../../app/programs/ProgramsScreen';
@@ -133,10 +134,35 @@ function TabIconLift({
   return <Animated.View style={animStyle}>{children}</Animated.View>;
 }
 
+function MiniBarElapsedClock({
+  session,
+}: {
+  readonly session: NonNullable<ReturnType<typeof useActiveSessionStore.getState>['activeSession']>;
+}): React.JSX.Element {
+  const { palette, fonts, typeScale } = useTheme();
+  const nowMs = useClockNow(!session.isPaused, 1000);
+  const elapsedSec = computeSessionElapsedSeconds(session, nowMs);
+  return (
+    <Text
+      numberOfLines={1}
+      style={[
+        styles.tabnum,
+        {
+          color: palette.inkTertiary,
+          fontFamily: fonts.monoRegular,
+          fontSize: typeScale.monoMicro.fontSize,
+        },
+      ]}
+    >
+      {`${session.name}   ${formatElapsedClock(elapsedSec)}${session.isPaused ? ' (Paused)' : ''}`}
+    </Text>
+  );
+}
+
 /**
  * Quiet 3-plane gliding bottom rail (`Train | Programs | History`) with:
  * - Velocity-stretching magnetic capsule thumb synced to ambient Skia lightfield coordinates.
- * - Critically-damped icon focus elevation and non-colliding live Resume Workout strip.
+ * - Critically-damped icon focus elevation and non-colliding live Resume Workout strip (Programs & History only).
  */
 function QuietTabBar({
   state,
@@ -151,15 +177,16 @@ function QuietTabBar({
   const focusedExerciseIndex = useActiveSessionStore((s) => s.focusedExerciseIndex);
   const [barWidth, setBarWidth] = useState(360);
   const isPaused = Boolean(activeSession?.isPaused);
-  const nowMs = useClockNow(Boolean(activeSession) && !isPaused, 1000);
+  const activeRouteName = state.routes[state.index]?.name ?? 'Train';
+  const showResumeStrip = Boolean(activeSession) && activeRouteName !== 'Train';
 
   const tabIndexValue = useSharedValue(state.index);
-  const resumeProgress = useSharedValue(activeSession ? 1 : 0);
+  const resumeProgress = useSharedValue(showResumeStrip ? 1 : 0);
 
   useEffect(() => {
     onIndexChange?.(state.index);
-    const activeRouteName = state.routes[state.index]?.name ?? 'Train';
-    const anchor = TAB_LIGHT_ANCHORS[activeRouteName] ?? [0.5, 0.36];
+    const routeName = state.routes[state.index]?.name ?? 'Train';
+    const anchor = TAB_LIGHT_ANCHORS[routeName] ?? [0.5, 0.36];
     ambient.glideLightSpot(anchor[0], anchor[1]);
     if (reducedMotion) {
       tabIndexValue.value = state.index;
@@ -169,7 +196,7 @@ function QuietTabBar({
   }, [state.index, state.routes, reducedMotion, tabIndexValue, motion.springs.tab, ambient, onIndexChange]);
 
   useEffect(() => {
-    if (!activeSession) {
+    if (!showResumeStrip) {
       resumeProgress.value = 0;
       return;
     }
@@ -179,7 +206,7 @@ function QuietTabBar({
     }
     resumeProgress.value = 0;
     resumeProgress.value = withSpring(1, motion.springs.tab);
-  }, [activeSession, motion.springs.tab, reducedMotion, resumeProgress]);
+  }, [showResumeStrip, motion.springs.tab, reducedMotion, resumeProgress]);
 
   const resumeBarAnimStyle = useAnimatedStyle(() => {
     if (reducedMotion) return {};
@@ -218,11 +245,10 @@ function QuietTabBar({
     activeSession && activeSession.exercises.length === 0
       ? 'Empty Workout — Tap to add exercise'
       : focusedEx?.name ?? 'Active Session';
-  const elapsedSec = activeSession ? computeSessionElapsedSeconds(activeSession, nowMs) : 0;
 
   return (
     <View style={{ backgroundColor: palette.ground }}>
-      {activeSession ? (
+      {showResumeStrip && activeSession ? (
         <Animated.View
           style={[
             {
@@ -276,19 +302,7 @@ function QuietTabBar({
               >
                 {currentExName}
               </Text>
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.tabnum,
-                  {
-                    color: palette.inkTertiary,
-                    fontFamily: fonts.monoRegular,
-                    fontSize: typeScale.monoMicro.fontSize,
-                  },
-                ]}
-              >
-                {`${activeSession.name}   ${formatElapsedClock(elapsedSec)}${activeSession.isPaused ? ' (Paused)' : ''}`}
-              </Text>
+              <MiniBarElapsedClock session={activeSession} />
             </View>
             <Text
               style={{
@@ -475,6 +489,8 @@ function MainTabsNavigator(): React.JSX.Element {
                   onOpenSplitSimulator={() => navigation.getParent()?.navigate('SplitSimulator')}
                   onOpenMesocyclePlanner={() => navigation.getParent()?.navigate('MesocyclePlanner')}
                   onOpenExerciseLibrary={() => navigation.getParent()?.navigate('ExerciseLibrary')}
+                  onOpenSmartImport={() => navigation.getParent()?.navigate('SmartImport')}
+                  onStartWorkout={() => navigation.getParent()?.navigate('ActiveWorkoutModal')}
                 />
               </TabSceneShell>
             )}
@@ -490,6 +506,7 @@ function MainTabsNavigator(): React.JSX.Element {
                   onOpenBodyTrend={() => navigation.getParent()?.navigate('BodyTrend')}
                   onOpenIronPassport={() => navigation.getParent()?.navigate('IronPassport')}
                   onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
+                  onOpenSmartImport={() => navigation.getParent()?.navigate('SmartImport')}
                   onOpenPosterStudio={(params) =>
                     navigation.getParent()?.navigate('PosterStudio', params)
                   }
@@ -546,7 +563,7 @@ export function AppNavigator(): React.JSX.Element {
           >
             {({ navigation }) => (
               <OnboardingScreen
-                onOpenImport={() => navigation.navigate('SettingsVault')}
+                onOpenImport={() => navigation.navigate('SmartImport', { initialTab: 'history' })}
                 onComplete={() => {
                   navigation.reset({
                     index: 0,
@@ -660,6 +677,15 @@ export function AppNavigator(): React.JSX.Element {
             )}
           </RootStack.Screen>
 
+          <RootStack.Screen name="SmartImport">
+            {({ navigation, route }) => (
+              <SmartTextImportScreen
+                initialTab={route.params?.initialTab}
+                onBack={() => navigation.goBack()}
+              />
+            )}
+          </RootStack.Screen>
+
           <RootStack.Screen
             name="SettingsVault"
             options={{
@@ -671,6 +697,7 @@ export function AppNavigator(): React.JSX.Element {
               <SettingsVaultScreen
                 onBack={() => navigation.goBack()}
                 onOpenDevGallery={() => navigation.navigate('DevGallery')}
+                onOpenSmartImport={() => navigation.navigate('SmartImport')}
               />
             )}
           </RootStack.Screen>

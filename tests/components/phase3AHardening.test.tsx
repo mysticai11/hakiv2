@@ -10,7 +10,7 @@ import {
   EditorialSheet,
   SlidingTrackSelector,
 } from '../../src/kit';
-import { createFullBody3DayProgram } from '../../src/domain/program';
+import { createFullBody3DayProgram, getLocalDateKey } from '../../src/domain/program';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
 import { ThemeProvider } from '../../src/theme';
@@ -37,11 +37,11 @@ function makeCompletedProfile() {
       {
         id: 'wk_test_1',
         profileId: 'default',
-        dateKey: '2026-12-05',
+        dateKey: getLocalDateKey(Date.now()),
         name: 'Upper Strength',
         durationMinutes: 46,
-        startedAtMs: 1733390000000,
-        finishedAtMs: 1733392760000,
+        startedAtMs: Date.now() - 3_600_000,
+        finishedAtMs: Date.now() - 900_000,
         totalVolumeKg: 3200,
         prCount: 1,
         exercises: [
@@ -110,7 +110,7 @@ describe('Brick 0 Phase 3A Hardening & New Primitives', () => {
 
     expect(screen.getByText('Upper Strength')).toBeTruthy();
     expect(screen.queryByText(/\[object Object\]/)).toBeNull();
-    expect(screen.getByText(/640 kg/)).toBeTruthy();
+    expect(screen.getByText(/640\s*kg/)).toBeTruthy();
   });
 
   it('syncs selected anatomy telemetry region when rotating Train figure to back', async () => {
@@ -121,16 +121,15 @@ describe('Brick 0 Phase 3A Hardening & New Primitives', () => {
             <TrainScreen
               onStartWorkout={jest.fn()}
               onOpenSettings={jest.fn()}
-              onOpenFreshGuide={jest.fn()}
             />
           </ThemeProvider>
         </NavigationContainer>
       </SafeAreaProvider>
     );
 
-    expect(screen.getByText('1 set')).toBeTruthy();
+    expect(screen.getByText('1\u00A0set')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('anatomy-rotate-btn'));
-    expect(screen.getByText('0 sets')).toBeTruthy();
+    expect(screen.getByText('0\u00A0sets')).toBeTruthy();
     expect(screen.getByText('BACK   DRAG 3D')).toBeTruthy();
   });
 

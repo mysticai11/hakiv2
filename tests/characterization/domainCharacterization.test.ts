@@ -245,13 +245,13 @@ describe('Sprint 0.2 — Domain Characterization Golden Fixtures', () => {
       freshnessPct: 53,
       status: 'recovering',
     });
-    // Characterization: hamstring curls currently assign carryover stimulus to lower_back
-    expect(recovery.lower_back.stimulusSets).toBe(0.9);
+    // Characterization: hamstring curls assign conservative carryover stimulus to lower_back
+    expect(recovery.lower_back.stimulusSets).toBe(0.8);
     expect(recovery.chest.freshnessPct).toBe(100);
 
     const readiness = getSystemicReadiness(recentWorkouts, nowMs, 'intermediate');
     expect(readiness).toMatchObject({
-      percentage: 88,
+      percentage: 89,
       status: 'push',
     });
   });

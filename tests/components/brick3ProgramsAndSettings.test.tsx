@@ -6,6 +6,7 @@ import { BodyTrendScreen } from '../../app/history/BodyTrendScreen';
 import { ExerciseLibraryScreen } from '../../app/history/ExerciseLibraryScreen';
 import { IronPassportScreen } from '../../app/history/IronPassportScreen';
 import { LiftDossierScreen } from '../../app/history/LiftDossierScreen';
+import { SmartTextImportScreen } from '../../app/import/SmartTextImportScreen';
 import { MesocyclePlannerScreen } from '../../app/programs/MesocyclePlannerScreen';
 import { ProgramsScreen } from '../../app/programs/ProgramsScreen';
 import { SplitSimulatorScreen } from '../../app/programs/SplitSimulatorScreen';
@@ -183,6 +184,7 @@ describe('Brick 3: Programs/Split Studio, Notes/CSV, Library, Dossier, Body/Tape
     });
     expect(useV3EnginesStore.getState().mesocycles.length).toBe(1);
 
+    const onOpenSmartImport = jest.fn();
     await render(
       <SafeAreaProvider>
         <ThemeProvider mode="dark">
@@ -191,23 +193,34 @@ describe('Brick 3: Programs/Split Studio, Notes/CSV, Library, Dossier, Body/Tape
               onOpenSplitSimulator={() => {}}
               onOpenMesocyclePlanner={() => {}}
               onOpenExerciseLibrary={() => {}}
+              onOpenSmartImport={onOpenSmartImport}
             />
           </NavigationContainer>
         </ThemeProvider>
       </SafeAreaProvider>
     );
 
-    await fireEvent.press(screen.getByTestId('programs-notes-import-row'));
-    expect(screen.getByTestId('notes-import-sheet')).toBeTruthy();
-    await fireEvent.changeText(
-      screen.getByTestId('notes-raw-input'),
-      '2026-12-06\nBench Press 82.5x8, 82.5x8'
+    await fireEvent.press(screen.getByTestId('programs-smart-import-btn'));
+    expect(onOpenSmartImport).toHaveBeenCalledTimes(1);
+
+    await render(
+      <SafeAreaProvider>
+        <ThemeProvider mode="dark">
+          <SmartTextImportScreen onBack={() => {}} />
+        </ThemeProvider>
+      </SafeAreaProvider>
     );
-    expect(screen.getByTestId('notes-parse-summary')).toBeTruthy();
+
+    await fireEvent.changeText(
+      screen.getByTestId('smart-import-textarea'),
+      '2026-12-06\nBench Press 82.5kg x8, x8'
+    );
+    await fireEvent.press(screen.getByTestId('smart-import-parse-btn'));
     await act(async () => {
-      await fireEvent.press(screen.getByTestId('notes-import-submit-btn'));
+      await fireEvent.press(screen.getByTestId('smart-import-commit-btn'));
     });
-    expect(useActiveSessionStore.getState().profile?.workouts.length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByTestId('smart-import-committed-card')).toBeTruthy();
+    expect(useActiveSessionStore.getState().profile?.workouts.length).toBeGreaterThanOrEqual(1);
   });
 
   it('supports ExerciseLibrary Custom Lift creation & LiftDossier Approximate Guide + note', async () => {

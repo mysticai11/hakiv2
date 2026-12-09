@@ -6,6 +6,7 @@ export * from './program';
 export * from './analytics';
 export * from './insights';
 export * from './backup/cryptoPort';
+export * from './backup/sha256';
 export * from './backup/hakiCodec';
 export * from './backup/importer';
 export * from './workout';
@@ -17,6 +18,7 @@ export * from './fatigue';
 
 // ---- HAKI v3 engines (namespaced to avoid name collisions with the v2 flat exports) ----
 export * from './core/types';
+export * from './core/clock';
 export * as dateKeys from './core/dateKey';
 export * as stats from './core/stats';
 export * as e1rm from './core/e1rm';
@@ -38,4 +40,6 @@ export * as strategies from './progression/strategies';
 export * as passport from './passport';
 export * as tapeReview from './tapeReview';
 export * as freshGenerator from './freshGenerator';
-
+export * from './equipmentRig';
+export * as splitBalancer from './splitBalancer';
+export * as textImport from './textImport';

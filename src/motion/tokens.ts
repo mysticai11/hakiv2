@@ -8,6 +8,8 @@ const rm = ReduceMotion?.System ?? ('system' as ReduceMotion);
  * Every spring is verified critically damped (`zeta >= 0.90`) for tactile precision without rubbery bounce.
  */
 export const spring = {
+  pressDown: { ...MOTION.springs.pressDown, reduceMotion: rm },
+  pressRelease: { ...MOTION.springs.pressRelease, reduceMotion: rm },
   press: { ...MOTION.springs.press, reduceMotion: rm },
   thumb: { ...MOTION.springs.thumb, reduceMotion: rm },
   drum: { ...MOTION.springs.drum, reduceMotion: rm },
@@ -24,6 +26,7 @@ export const spring = {
   tab: { ...MOTION.springs.tab, reduceMotion: rm },
   progress: { ...MOTION.springs.progress, reduceMotion: rm },
   ambient: { ...MOTION.springs.ambient, reduceMotion: rm },
+  plate: { ...MOTION.springs.plate, reduceMotion: rm },
 } as const;
 
 export const dur = {
@@ -41,6 +44,7 @@ export const dur = {
   base: MOTION.durationMs.base,
   sheet: MOTION.durationMs.sheet,
   screen: MOTION.durationMs.screen,
+  wipe: MOTION.durationMs.wipe,
   slow: MOTION.durationMs.slow,
   complex: MOTION.durationMs.complex,
   chartReveal: MOTION.durationMs.chartReveal,
@@ -62,13 +66,13 @@ export const ease = {
   exit: Easing.bezier(0.3, 0, 0.8, 0.15),
 } as const;
 
-/** Press depth (scale-down amount), physical depression travel (dp), and 3D card tilt (deg). */
+/** Press depth (scale-down amount), physical Z depression travel (dp), and restrained 3D tilt (deg). */
 export const press = {
   button: 0.045,
-  card: 0.025,
-  tiltCard: 0,
-  displacementButton: 1.5,
-  displacementCard: 0.8,
+  card: 0.022,
+  tiltCard: 1.4,
+  displacementButton: 1.8,
+  displacementCard: 1.5,
 } as const;
 
 /** Stagger choreography — capped at `max` items so long lists stay immediate. */
@@ -84,6 +88,6 @@ export const spatial = {
   liftY: 26,
   screenSlideX: 44,
   tabSlideX: 32,
-  modalScale: 0.95,
+  modalScale: 0.962,
   parallaxRatio: 0.22,
 } as const;

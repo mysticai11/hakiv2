@@ -77,7 +77,7 @@ export function formatLoadWithUnit(
 ): string {
   if (kg === null || kg === undefined || !Number.isFinite(kg)) return EMPTY_METRIC;
   if (!options.allowZero && kg <= 0) return EMPTY_METRIC;
-  return `${formatLoadNumber(kg, unit)} ${unit}`;
+  return `${formatLoadNumber(kg, unit)}\u00A0${unit}`;
 }
 
 /**
@@ -92,7 +92,7 @@ export function formatBodyweightNumber(kg: number | null | undefined, unit: Weig
 export function formatBodyweight(kg: number | null | undefined, unit: WeightUnit = 'kg'): string {
   const num = formatBodyweightNumber(kg, unit);
   if (num === EMPTY_METRIC) return EMPTY_METRIC;
-  return `${num} ${unit}`;
+  return `${num}\u00A0${unit}`;
 }
 
 export function formatBodyweightDelta(
@@ -136,26 +136,26 @@ export function formatTonnage(
 
   if (options.compactTonnes && unit === 'kg' && disp >= 10000) {
     const tonnes = (disp / 1000).toFixed(1);
-    return { value: tonnes, unit: 't', compact: `${tonnes} t`, rawRounded: rounded };
+    return { value: tonnes, unit: 't', compact: `${tonnes}\u00A0t`, rawRounded: rounded };
   }
 
   const formatted = formatIntegerWithCommas(rounded);
   return {
     value: formatted,
     unit,
-    compact: `${formatted} ${unit}`,
+    compact: `${formatted}\u00A0${unit}`,
     rawRounded: rounded,
   };
 }
 
 export function formatVolume(kg: number, unit: WeightUnit = 'kg'): string {
-  return `${formatTonnage(kg, unit).compact} VOL`;
+  return `${formatTonnage(kg, unit).compact} volume`;
 }
 
 export function plural(count: number, singular: string, pluralForm?: string): string {
   const n = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
   const word = n === 1 ? singular : (pluralForm ?? `${singular}s`);
-  return `${n} ${word}`;
+  return `${n}\u00A0${word}`;
 }
 
 export function formatSetCount(
@@ -189,9 +189,9 @@ export function formatSetSummary(
   const reps = Math.max(0, Math.floor(setRow.reps || 0));
   if (isBodyweight) {
     if (wKg > 0) {
-      return `BW+${formatLoadNumber(wKg, unit)} ${unit} × ${reps}`;
+      return `Bodyweight + ${formatLoadNumber(wKg, unit)} ${unit} × ${reps}`;
     }
-    return `BW × ${reps}`;
+    return `Bodyweight × ${reps}`;
   }
   if (wKg <= 0) {
     return reps > 0 ? `${reps} ${reps === 1 ? 'rep' : 'reps'}` : EMPTY_METRIC;
@@ -208,16 +208,29 @@ export function formatPrevSet(
   const wKg = prevSet.weightKg ?? 0;
   const reps = Math.max(0, Math.floor(prevSet.reps || 0));
   if (isBodyweight) {
-    return wKg > 0 ? `+${formatLoadNumber(wKg, unit)}×${reps}` : `BW×${reps}`;
+    return wKg > 0 ? `+${formatLoadNumber(wKg, unit)} × ${reps}` : `Bodyweight × ${reps}`;
   }
-  return wKg > 0 ? `${formatLoadNumber(wKg, unit)}×${reps}` : EMPTY_METRIC;
+  return wKg > 0 ? `${formatLoadNumber(wKg, unit)} × ${reps}` : EMPTY_METRIC;
+}
+
+/**
+ * Rounds Estimated 1-Rep Max cleanly:
+ * - Metric (`kg`): nearest 0.5 kg (e.g., 89.42 -> 89.5, 41.17 -> 41)
+ * - Imperial (`lb`): nearest 1 lb (e.g., 197.13 -> 197)
+ */
+export function roundE1RMDisplayValue(e1rmKg: number, unit: WeightUnit = 'kg'): number {
+  const disp = kgToUnit(e1rmKg, unit);
+  if (!Number.isFinite(disp) || disp <= 0) return 0;
+  return unit === 'lb' ? Math.round(disp) : Math.round(disp * 2) / 2;
 }
 
 export function formatE1RM(e1rmKg: number | null | undefined, unit: WeightUnit = 'kg'): string {
   if (e1rmKg === null || e1rmKg === undefined || !Number.isFinite(e1rmKg) || e1rmKg <= 0) {
     return EMPTY_METRIC;
   }
-  return `${formatLoadNumber(e1rmKg, unit)} ${unit}`;
+  const rounded = roundE1RMDisplayValue(e1rmKg, unit);
+  const str = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  return `${str}\u00A0${unit}`;
 }
 
 export function formatElapsedClock(totalSeconds: number): string {
@@ -243,10 +256,10 @@ export function formatDuration(minutes: number | null | undefined): string {
     return EMPTY_METRIC;
   }
   const m = Math.round(minutes);
-  if (m < 60) return `${m} min`;
+  if (m < 60) return `${m}\u00A0min`;
   const hrs = Math.floor(m / 60);
   const rem = m % 60;
-  return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+  return rem > 0 ? `${hrs}h\u00A0${rem}m` : `${hrs}h`;
 }
 
 export function parseDateKeyParts(dateKey: string): { year: number; month: number; day: number } | null {
@@ -273,7 +286,7 @@ export function formatDateShort(dateKey: string): string {
   const dt = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0));
   const wd = WEEKDAY_SHORT[dt.getUTCDay()] ?? '';
   const mo = MONTH_SHORT[parts.month - 1] ?? '';
-  return `${wd}, ${mo} ${parts.day}`;
+  return `${wd}, ${mo}\u00A0${parts.day}`;
 }
 
 export function formatWeekRange(startDateKey: string, endDateKey: string): string {
@@ -286,14 +299,14 @@ export function formatWeekRange(startDateKey: string, endDateKey: string): strin
   const edt = new Date(Date.UTC(end.year, end.month - 1, end.day, 12, 0, 0));
   const swd = WEEKDAY_SHORT[sdt.getUTCDay()] ?? '';
   const ewd = WEEKDAY_SHORT[edt.getUTCDay()] ?? '';
-  return `${swd}, ${sm} ${start.day} to ${ewd}, ${em} ${end.day}`;
+  return `${swd}, ${sm}\u00A0${start.day} to ${ewd}, ${em}\u00A0${end.day}`;
 }
 
 export function formatChartDate(dateKey: string): string {
   const parts = parseDateKeyParts(dateKey);
   if (!parts) return dateKey || EMPTY_METRIC;
   const mo = MONTH_SHORT[parts.month - 1] ?? '';
-  return `${mo} ${parts.day}`;
+  return `${mo}\u00A0${parts.day}`;
 }
 
 export function formatMonthYear(monthPrefix: string): string {
@@ -351,24 +364,24 @@ export function formatPrescriptionSummary(params: {
 
   const loadStr = isBodyweight
     ? targetKg && targetKg > 0
-      ? `BW+${formatLoadNumber(targetKg, unit)} ${unit}`
-      : 'BW'
+      ? `Bodyweight + ${formatLoadNumber(targetKg, unit)} ${unit}`
+      : 'Bodyweight'
     : targetKg && targetKg > 0
       ? `${formatLoadNumber(targetKg, unit)} ${unit}`
       : EMPTY_METRIC;
 
   if (status === 'deload') {
-    return `DELOAD  ${loadStr} × ${targetReps} (${deltaLabel})`;
+    return `Deload ${loadStr} × ${targetReps} (${deltaLabel})`;
   }
 
   if (status === 'hold') {
     if (isPlateau) {
-      return `PLATEAU  Hold ${loadStr} × ${targetReps} (Target RIR ${targetRir})`;
+      return `Plateau Hold ${loadStr} × ${targetReps} (${targetRir} Reps in Reserve)`;
     }
-    return `HOLD  ${loadStr} × ${targetReps} (Target RIR ${targetRir})`;
+    return `Hold ${loadStr} × ${targetReps} (${targetRir} Reps in Reserve)`;
   }
 
-  return `TARGET  ${loadStr} × ${targetReps} (Target RIR ${targetRir}, ${deltaLabel})`;
+  return `Target ${loadStr} × ${targetReps} (${targetRir} Reps in Reserve, ${deltaLabel})`;
 }
 
 export function formatRecoveryHours(hoursRemaining: number): string {

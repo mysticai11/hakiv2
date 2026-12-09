@@ -18,6 +18,7 @@ import { computeAnatomy14Recovery, deriveEffectiveWeeklyTargets } from '../../sr
 import {
   formatDateShort,
   formatDuration,
+  formatE1RM,
   formatLoadWithUnit,
   formatMonthYear,
   formatMuscleLabel,
@@ -30,6 +31,11 @@ import {
 import { buildWeeklyRecapModel, type WeeklyRecapModel } from '../../src/domain/posters';
 import { deriveProgramTargets, getLocalDateKey } from '../../src/domain/program';
 import { selectSessionVolumeTrend } from '../../src/domain/selectors/history';
+import {
+  selectMonthlyHistoryBlocks,
+  selectQuarterHistoryBlocks,
+  type HistoryPeriodTier,
+} from '../../src/domain/selectors/historyHierarchy';
 import type { WorkoutRecord } from '../../src/domain/types';
 import {
   BACK_ANATOMY_REGIONS,
@@ -37,14 +43,18 @@ import {
   type AnatomySide,
 } from '../../src/graphics/anatomy/anatomyVectors';
 import {
+  CardSurface,
   ChevronIcon,
   LineCurveChart,
   ScreenHeader,
   SculptedAnatomyStage,
   SettingsIcon,
   SlidingTrackSelector,
+  SwipeableRow,
   TactileButton,
+  WidgetErrorBoundary,
   useBottomOverlayHeight,
+  useToast,
 } from '../../src/kit';
 import {
   AnimatedProgressBar,
@@ -65,7 +75,7 @@ import { useTheme } from '../../src/theme';
 export type HistoryViewMode = 'timeline' | 'calendar' | 'stats' | 'prs';
 
 export interface HistoryPosterLaunch {
-  readonly scope: 'day' | 'week' | 'month';
+  readonly scope: 'day' | 'week' | 'month' | 'quarter';
   readonly workoutId?: string;
   readonly anchorDateKey?: string;
   readonly monthKey?: string;
@@ -76,6 +86,7 @@ export interface HistoryScreenProps {
   readonly onOpenBodyTrend: () => void;
   readonly onOpenIronPassport: () => void;
   readonly onOpenSettings: () => void;
+  readonly onOpenSmartImport?: () => void;
   readonly onOpenPosterStudio?: (params: HistoryPosterLaunch) => void;
   readonly onOpenLiftDossier?: (exerciseId: string) => void;
   readonly onOpenTrain?: () => void;
@@ -101,30 +112,43 @@ function getMondayStartOffset(monthPrefix: string): number {
   return dow === 0 ? 6 : dow - 1;
 }
 
+function daysBetweenDateKeysUtcNoon(startKey: string, endKey: string): number {
+  const a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startKey);
+  const b = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endKey);
+  if (!a || !b) return 0;
+  const msA = Date.UTC(Number(a[1]), Number(a[2]) - 1, Number(a[3]), 12, 0, 0);
+  const msB = Date.UTC(Number(b[1]), Number(b[2]) - 1, Number(b[3]), 12, 0, 0);
+  return Math.max(0, Math.round((msB - msA) / 86_400_000));
+}
+
 /**
  * Rich History Logbook (`AGENTS.md` §6):
- * - Gliding `Timeline | Calendar | Stats | PRs` modes inside the shared clean-slate theme.
- * - `Timeline`: search filter + ISO Week Summary Capstone cards (`Share Week`) grouping
- *   full-visibility Day Session cards (exercises, top set, PRs, `Share Day`).
- * - `Calendar`: interactive month matrix with workout indicators and daily session filter.
- * - `Stats`: `7D | 30D | 90D` trend line + Front/Back Muscle Balance Heat Map vs targets.
- * - `PRs`: ranked Estimated 1-Rep Max leaderboard & personal-record log.
+ * - Equal-height untruncated Weight Trend & Strength Record machined `CardSurface` hub tiles.
+ * - Gliding `Timeline | Calendar | Stats | PRs` modes.
+ * - `Timeline`: Swipe-to-delete via opacity-gated `SwipeableRow` with 6s Undo toast.
+ * - `Stats`: Inline `7 Days | 30 Days | 90 Days` pills, 4-metric equal-height 2×2 machined KPI cards
+ *   (3-tier vertical Total Volume preventing overflow), dated Session Volume chart, and Week-1
+ *   active-span muscle balance normalization.
  */
 export function HistoryScreen({
   onOpenWorkoutDetail,
   onOpenBodyTrend,
   onOpenIronPassport,
   onOpenSettings,
+  onOpenSmartImport,
   onOpenPosterStudio,
   onOpenLiftDossier,
   onOpenTrain,
 }: HistoryScreenProps): React.JSX.Element {
-  const { palette, fonts, typeScale, radii, spacing, targets, elevation } = useTheme();
+  const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
+  const toast = useToast();
   const scrollDepth = useScrollDepth({ baseSpotX: 0.72, baseSpotY: 0.3 });
   const unit = usePreferencesStore((s) => s.unit);
   const volumeLandmarkPreset = usePreferencesStore((s) => s.volumeLandmarkPreset);
   const profile = useActiveSessionStore((s) => s.profile);
   const storeStatus = useActiveSessionStore((s) => s.status);
+  const deleteWorkoutRecord = useActiveSessionStore((s) => s.deleteWorkoutRecord);
+  const restoreWorkout = useActiveSessionStore((s) => s.restoreWorkout);
   const excludedMuscles = useV3EnginesStore((s) => s.excludedMuscles);
   const bottomOverlayPadding = useBottomOverlayHeight({ hasTabBar: true });
   const flashListRef = useRef<React.ComponentRef<typeof FlashList<TimelineBlock>>>(null);
@@ -151,6 +175,9 @@ export function HistoryScreen({
 
   const [mode, setMode] = useState<HistoryViewMode>('timeline');
   const [modeDirection, setModeDirection] = useState<1 | -1>(1);
+  const [timelineTier, setTimelineTier] = useState<HistoryPeriodTier>('week');
+  const [visibleWorkoutLimit, setVisibleWorkoutLimit] = useState(25);
+  const [visiblePrLimit, setVisiblePrLimit] = useState(30);
   const [searchQuery, setSearchQuery] = useState('');
   const [calendarMonth, setCalendarMonth] = useState(() => latestAnchorKey.slice(0, 7));
   const [calendarDirection, setCalendarDirection] = useState<1 | -1>(1);
@@ -186,24 +213,41 @@ export function HistoryScreen({
     });
   }, [workouts, searchQuery]);
 
+  const windowedWorkouts = useMemo(
+    () => filteredWorkouts.slice(0, visibleWorkoutLimit),
+    [filteredWorkouts, visibleWorkoutLimit]
+  );
+
+  const monthlyBlocks = useMemo(
+    () => selectMonthlyHistoryBlocks(filteredWorkouts, profile?.customExercises ?? []),
+    [filteredWorkouts, profile?.customExercises]
+  );
+
+  const quarterlyBlocks = useMemo(
+    () => selectQuarterHistoryBlocks(filteredWorkouts, profile?.customExercises ?? []),
+    [filteredWorkouts, profile?.customExercises]
+  );
+
   const timelineBlocks: readonly TimelineBlock[] = useMemo(() => {
     const blocks: TimelineBlock[] = [];
     let currentWeekKey: string | null = null;
-    for (const w of filteredWorkouts) {
-      const wk = getIsoWeekStartKey(w.dateKey);
-      if (wk !== currentWeekKey) {
-        currentWeekKey = wk;
-        blocks.push({
-          kind: 'week_capstone',
-          key: `week-${wk}`,
-          weekStartKey: wk,
-          recap: buildWeeklyRecapModel({
-            workouts,
-            anchorDateKey: wk,
-            unit,
-            customExercises: profile?.customExercises ?? [],
-          }),
-        });
+    for (const w of windowedWorkouts) {
+      if (timelineTier === 'week') {
+        const wk = getIsoWeekStartKey(w.dateKey);
+        if (wk !== currentWeekKey) {
+          currentWeekKey = wk;
+          blocks.push({
+            kind: 'week_capstone',
+            key: `week-${wk}`,
+            weekStartKey: wk,
+            recap: buildWeeklyRecapModel({
+              workouts,
+              anchorDateKey: wk,
+              unit,
+              customExercises: profile?.customExercises ?? [],
+            }),
+          });
+        }
       }
       blocks.push({
         kind: 'workout',
@@ -216,7 +260,7 @@ export function HistoryScreen({
       });
     }
     return blocks;
-  }, [filteredWorkouts, workouts, unit, profile?.customExercises, loadCtx]);
+  }, [windowedWorkouts, timelineTier, workouts, unit, profile?.customExercises, loadCtx]);
 
   const statsWindowDays = Number.parseInt(statsWindowStr, 10) as 7 | 30 | 90;
   const periodStats = useMemo(
@@ -229,6 +273,15 @@ export function HistoryScreen({
       ),
     [workouts, statsWindowDays, todayKey, profile?.customExercises]
   );
+
+  // Active-span normalization prevents Week-1 users from dividing by 4.3 weeks in 30D/90D views.
+  const effectiveSpanDays = useMemo(() => {
+    if (statsWindowDays === 7 || workouts.length === 0) return statsWindowDays;
+    const earliest = workouts[workouts.length - 1]?.dateKey;
+    if (!earliest) return statsWindowDays;
+    const elapsed = daysBetweenDateKeysUtcNoon(earliest, todayKey) + 1;
+    return Math.max(7, Math.min(statsWindowDays, elapsed));
+  }, [statsWindowDays, workouts, todayKey]);
 
   const weeklyPlannedDays = useMemo(() => {
     if (!profile?.program?.weekSchedule) return 4;
@@ -323,7 +376,7 @@ export function HistoryScreen({
         }
       }
     }
-    return items.slice(0, 20);
+    return items;
   }, [workouts]);
 
   const workoutsByDate = useMemo(() => {
@@ -337,6 +390,22 @@ export function HistoryScreen({
     return map;
   }, [workouts]);
 
+  const handleDeleteWorkoutWithUndo = (workout: WorkoutRecord) => {
+    haptic.light();
+    void deleteWorkoutRecord(workout.id).then((removed) => {
+      if (!removed) return;
+      toast.showToast({
+        message: `Deleted "${removed.name}".`,
+        tone: 'neutral',
+        durationMs: 6000,
+        actionLabel: 'Undo',
+        onAction: () => {
+          void restoreWorkout(removed);
+        },
+      });
+    });
+  };
+
   const commonHeader = (
     <View style={{ gap: spacing.md, marginBottom: spacing.md }}>
       <ScreenHeader
@@ -349,6 +418,7 @@ export function HistoryScreen({
               <Press
                 testID="history-share-month-btn"
                 haptics={false}
+                inScrollList
                 accessibilityRole="button"
                 accessibilityLabel="Share monthly recap poster"
                 onPress={() => {
@@ -362,11 +432,12 @@ export function HistoryScreen({
                     borderRadius: radii.pill,
                     backgroundColor: palette.surface,
                     borderColor: palette.hairlineStrong,
+                    borderTopColor: palette.bevelTop,
                     paddingHorizontal: spacing.md,
                   },
                 ]}
               >
-                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
+                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
                   Recap
                 </Text>
               </Press>
@@ -375,6 +446,7 @@ export function HistoryScreen({
             <Press
               testID="history-settings-btn"
               haptics={false}
+              inScrollList
               accessibilityRole="button"
               accessibilityLabel="Open preferences and vault settings"
               onPress={() => {
@@ -389,6 +461,7 @@ export function HistoryScreen({
                   borderRadius: radii.pill,
                   backgroundColor: palette.surface,
                   borderColor: palette.hairlineStrong,
+                  borderTopColor: palette.bevelTop,
                 },
               ]}
             >
@@ -398,32 +471,21 @@ export function HistoryScreen({
         }
       />
 
-      {/* Vast Two-Up Pushed Destinations */}
+      {/* Equal-Height Untruncated Two-Up Machined Hub Tiles */}
       <View style={[styles.twoUp, { gap: spacing.sm }]}>
-        <Press
+        <CardSurface
           testID="history-body-trend-btn"
-          depth={press.card}
-          scaleOnTap="card"
-          tilt={0}
-          haptics={false}
-          accessibilityRole="button"
+          interactive
+          inScrollList
+          elevationLevel="surface"
+          radius={radii.lg}
+          padding={spacing.md}
           accessibilityLabel="Open Weight Trend and measurements"
           onPress={() => {
             haptic.light();
             onOpenBodyTrend();
           }}
-          style={[
-            styles.pushTile,
-            elevation.surface,
-            {
-              minHeight: targets.primary * 1.3,
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-              borderTopColor: palette.specularRim,
-              borderRadius: radii.lg,
-              padding: spacing.md,
-            },
-          ]}
+          style={styles.pushTile}
         >
           <View style={styles.pushTileHead}>
             <Text
@@ -443,37 +505,26 @@ export function HistoryScreen({
               color: palette.inkSecondary,
               fontFamily: fonts.sansRegular,
               fontSize: typeScale.meta.fontSize,
-              marginTop: 2,
+              marginTop: 3,
             }}
           >
             Body weight and tape
           </Text>
-        </Press>
+        </CardSurface>
 
-        <Press
+        <CardSurface
           testID="history-passport-btn"
-          depth={press.card}
-          scaleOnTap="card"
-          tilt={0}
-          haptics={false}
-          accessibilityRole="button"
+          interactive
+          inScrollList
+          elevationLevel="surface"
+          radius={radii.lg}
+          padding={spacing.md}
           accessibilityLabel="Open Strength Record and milestones"
           onPress={() => {
             haptic.light();
             onOpenIronPassport();
           }}
-          style={[
-            styles.pushTile,
-            elevation.surface,
-            {
-              minHeight: targets.primary * 1.3,
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-              borderTopColor: palette.specularRim,
-              borderRadius: radii.lg,
-              padding: spacing.md,
-            },
-          ]}
+          style={styles.pushTile}
         >
           <View style={styles.pushTileHead}>
             <Text
@@ -493,12 +544,12 @@ export function HistoryScreen({
               color: palette.inkSecondary,
               fontFamily: fonts.sansRegular,
               fontSize: typeScale.meta.fontSize,
-              marginTop: 2,
+              marginTop: 3,
             }}
           >
             All-time milestones
           </Text>
-        </Press>
+        </CardSurface>
       </View>
 
       <SlidingTrackSelector
@@ -514,25 +565,107 @@ export function HistoryScreen({
       />
 
       {mode === 'timeline' ? (
-        <MotionInput
-          testID="history-search-input"
-          accessibilityLabel="Search recorded workouts"
-          accessibilityHint="Filter sessions by workout title, exercise name, or date"
-          placeholder="Search workouts or exercises…"
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-        />
+        <View style={{ gap: spacing.xs }}>
+          <View style={styles.tierRow}>
+            {(
+              [
+                { id: 'day', label: 'Daily' },
+                { id: 'week', label: 'Weekly' },
+                { id: 'month', label: 'Monthly' },
+                { id: 'quarter', label: '3 Months' },
+              ] as const
+            ).map((tier) => {
+              const active = timelineTier === tier.id;
+              return (
+                <Press
+                  key={tier.id}
+                  testID={`history-tier-${tier.id}`}
+                  depth={press.button}
+                  haptics={false}
+                  inScrollList
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => {
+                    haptic.tick();
+                    setTimelineTier(tier.id);
+                  }}
+                  style={[
+                    styles.tierChip,
+                    {
+                      backgroundColor: active ? palette.ctaFill : palette.well,
+                      borderColor: active ? palette.accentBorder : palette.wellBorder,
+                      borderRadius: radii.pill,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: active ? palette.ctaInk : palette.inkSecondary,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    {tier.label}
+                  </Text>
+                </Press>
+              );
+            })}
+          </View>
+          <MotionInput
+            testID="history-search-input"
+            accessibilityLabel="Search recorded workouts"
+            accessibilityHint="Filter sessions by workout title, exercise name, or date"
+            placeholder="Search workouts or exercises…"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+          />
+          {onOpenSmartImport ? (
+            <Press
+              testID="history-smart-import-link"
+              depth={press.button}
+              haptics={false}
+              inScrollList
+              onPress={() => {
+                haptic.tick();
+                onOpenSmartImport();
+              }}
+              style={{ alignSelf: 'flex-start', paddingVertical: 4 }}
+            >
+              <Text
+                style={{
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.sansMedium,
+                  fontSize: typeScale.meta.fontSize,
+                }}
+              >
+                Import notes or CSV history ›
+              </Text>
+            </Press>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
 
-  if (mode === 'timeline') {
+  if (mode === 'timeline' && (timelineTier === 'day' || timelineTier === 'week')) {
     return (
       <FlashList
         ref={flashListRef}
         data={timelineBlocks}
         keyExtractor={(item) => item.key}
         ListHeaderComponent={commonHeader}
+        ListFooterComponent={
+          filteredWorkouts.length > visibleWorkoutLimit ? (
+            <View style={{ paddingTop: spacing.sm }}>
+              <TactileButton
+                testID="history-load-more-btn"
+                label={`Show older workouts (${filteredWorkouts.length - visibleWorkoutLimit} left)`}
+                variant="secondary"
+                onPress={() => setVisibleWorkoutLimit((n) => n + 25)}
+              />
+            </View>
+          ) : null
+        }
         onScroll={scrollDepth.onScroll}
         scrollEventThrottle={16}
         contentContainerStyle={{
@@ -546,18 +679,11 @@ export function HistoryScreen({
               <SkeletonCard lines={3} />
             </View>
           ) : (
-            <View
-              style={[
-                styles.emptyCard,
-                elevation.surface,
-                {
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairline,
-                  borderRadius: radii.lg,
-                  padding: spacing.lg,
-                  gap: spacing.sm,
-                },
-              ]}
+            <CardSurface
+              elevationLevel="surface"
+              radius={radii.lg}
+              padding={spacing.lg}
+              style={{ gap: spacing.sm }}
             >
               <Text
                 style={{
@@ -594,26 +720,18 @@ export function HistoryScreen({
                   onPress={onOpenTrain}
                 />
               ) : null}
-            </View>
+            </CardSurface>
           )
         }
         renderItem={({ item }) => {
           if (item.kind === 'week_capstone') {
             return (
-              <View
+              <CardSurface
                 testID={`week-capstone-${item.weekStartKey}`}
-                style={[
-                  styles.weekCard,
-                  elevation.surface,
-                  {
-                    backgroundColor: palette.well,
-                    borderColor: palette.wellBorder,
-                    borderRadius: radii.lg,
-                    padding: spacing.md,
-                    marginBottom: spacing.sm,
-                    gap: spacing.xs,
-                  },
-                ]}
+                elevationLevel="well"
+                radius={radii.lg}
+                padding={spacing.md}
+                style={{ marginBottom: spacing.sm, gap: spacing.xs }}
               >
                 <View style={styles.weekHead}>
                   <View style={styles.titleCol}>
@@ -657,6 +775,7 @@ export function HistoryScreen({
                     <Press
                       testID={`share-week-${item.weekStartKey}`}
                       haptics={false}
+                      inScrollList
                       accessibilityRole="button"
                       accessibilityLabel={`Share summary poster for week ${item.recap.rangeLabel}`}
                       onPress={() => {
@@ -670,6 +789,7 @@ export function HistoryScreen({
                         styles.miniShareBtn,
                         {
                           minHeight: targets.min,
+                          backgroundColor: palette.surface,
                           borderColor: palette.hairlineStrong,
                           borderRadius: radii.pill,
                           paddingHorizontal: spacing.sm,
@@ -714,7 +834,7 @@ export function HistoryScreen({
                     </View>
                   ))}
                 </View>
-              </View>
+              </CardSurface>
             );
           }
 
@@ -726,162 +846,174 @@ export function HistoryScreen({
           );
 
           return (
-            <View
-              style={[
-                styles.dayCard,
-                elevation.surface,
-                {
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairline,
-                  borderTopColor: palette.specularRim,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  marginBottom: spacing.sm,
-                  gap: spacing.xs,
-                },
-              ]}
-            >
-              <Press
-                testID={`workout-card-${workout.id}`}
-                depth={press.card}
-                scaleOnTap="card"
-                tilt={0}
-                haptics={false}
-                accessibilityRole="button"
-                accessibilityLabel={`Inspect ${workout.name} from ${formatDateShort(workout.dateKey)}`}
-                onPress={() => {
-                  haptic.light();
-                  onOpenWorkoutDetail(workout.id);
-                }}
-                style={{ gap: spacing.xs }}
+            <View style={{ marginBottom: spacing.sm }}>
+              <SwipeableRow
+                borderRadius={radii.lg}
+                deleteLabel="Delete"
+                deleteTestID={`delete-day-${workout.id}`}
+                onDelete={() => handleDeleteWorkoutWithUndo(workout)}
               >
-                <View style={styles.dayHead}>
-                  <View style={styles.titleCol}>
-                    <Text
-                      style={{
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.sansSemiBold,
-                        fontSize: typeScale.rowTitle.fontSize,
-                      }}
-                    >
-                      {workout.name}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.tabnum,
-                        {
-                          color: palette.inkSecondary,
-                          fontFamily: fonts.monoRegular,
-                          fontSize: typeScale.monoMeta.fontSize,
-                          marginTop: 2,
-                        },
-                      ]}
-                    >
-                      {`${formatDateShort(workout.dateKey)}   ${formatTonnage(item.tonnageKg, unit).compact}   ${formatDuration(workout.durationMinutes)}   ${plural(totalSets, 'set')}`}
-                    </Text>
-                  </View>
-                  <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-                    <Path
-                      d="M6 3.5L10.5 8L6 12.5"
-                      stroke={palette.inkTertiary}
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </Svg>
-                </View>
-
-                {/* Full-Visibility Exercise Manifest */}
-                <View style={{ gap: 4 }}>
-                  {workout.exercises.slice(0, 5).map((ex) => {
-                    const working = ex.sets.filter(isWorkingSet);
-                    const best = working.reduce<typeof working[0] | null>(
-                      (top, s) =>
-                        !top || (s.weightKg ?? 0) > (top.weightKg ?? 0) ? s : top,
-                      null
-                    );
-                    return (
-                      <View key={ex.id} style={styles.dayLiftRow}>
+                <CardSurface
+                  elevationLevel="surface"
+                  radius={radii.lg}
+                  padding={spacing.md}
+                  style={{ gap: spacing.xs }}
+                >
+                  <Press
+                    testID={`workout-card-${workout.id}`}
+                    depth={press.card}
+                    scaleOnTap="card"
+                    tilt={0}
+                    inScrollList
+                    haptics={false}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Inspect ${workout.name} from ${formatDateShort(workout.dateKey)}`}
+                    onPress={() => {
+                      haptic.light();
+                      onOpenWorkoutDetail(workout.id);
+                    }}
+                    style={{ gap: spacing.xs }}
+                  >
+                    <View style={styles.dayHead}>
+                      <View style={styles.titleCol}>
                         <Text
-                          numberOfLines={1}
                           style={{
-                            color: palette.inkSecondary,
-                            fontFamily: fonts.sansRegular,
-                            fontSize: typeScale.meta.fontSize,
-                            flex: 1,
+                            color: palette.inkPrimary,
+                            fontFamily: fonts.sansSemiBold,
+                            fontSize: typeScale.rowTitle.fontSize,
                           }}
                         >
-                          {ex.name}
+                          {workout.name}
                         </Text>
                         <Text
                           style={[
                             styles.tabnum,
                             {
-                              color: palette.inkTertiary,
+                              color: palette.inkSecondary,
                               fontFamily: fonts.monoRegular,
-                              fontSize: typeScale.monoMicro.fontSize,
+                              fontSize: typeScale.monoMeta.fontSize,
+                              marginTop: 2,
                             },
                           ]}
                         >
-                          {best
-                            ? `${plural(working.length, 'set')}   Top ${best.weightKg !== null ? formatLoadWithUnit(best.weightKg, unit) : 'BW'} × ${best.reps}`
-                            : plural(ex.sets.length, 'set')}
+                          {`${formatDateShort(workout.dateKey)}   ${formatTonnage(item.tonnageKg, unit).compact}   ${formatDuration(workout.durationMinutes)}   ${plural(totalSets, 'set')}`}
                         </Text>
                       </View>
-                    );
-                  })}
-                  {workout.exercises.length > 5 ? (
-                    <Text
-                      style={{
-                        color: palette.inkTertiary,
-                        fontFamily: fonts.monoRegular,
-                        fontSize: typeScale.monoMicro.fontSize,
-                      }}
-                    >
-                      {`+${workout.exercises.length - 5} more exercises`}
-                    </Text>
-                  ) : null}
-                </View>
-              </Press>
+                      <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+                        <Path
+                          d="M6 3.5L10.5 8L6 12.5"
+                          stroke={palette.inkTertiary}
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </Svg>
+                    </View>
 
-              <View style={styles.dayFooter}>
-                {prCount > 0 ? (
-                  <Text
-                    style={{
-                      color: palette.sage,
-                      fontFamily: fonts.monoMedium,
-                      fontSize: typeScale.monoMicro.fontSize,
-                    }}
-                  >
-                    {`${prCount} PR${prCount === 1 ? '' : 'S'}`}
-                  </Text>
-                ) : (
-                  <View />
-                )}
-                {onOpenPosterStudio ? (
-                  <Press
-                    testID={`share-day-${workout.id}`}
-                    haptics={false}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Share day poster for ${workout.name}`}
-                    onPress={() => {
-                      haptic.light();
-                      onOpenPosterStudio({ scope: 'day', workoutId: workout.id });
-                    }}
-                    style={[styles.dayShareLink, { minHeight: targets.min }]}
-                  >
-                    <Text
-                      style={{
-                        color: palette.accent,
-                        fontFamily: fonts.monoMedium,
-                        fontSize: typeScale.monoMicro.fontSize,
-                      }}
-                    >
-                      Share Day Poster ›
-                    </Text>
+                    {/* Full-Visibility Exercise Manifest */}
+                    <View style={{ gap: 4 }}>
+                      {workout.exercises.slice(0, 5).map((ex) => {
+                        const working = ex.sets.filter(isWorkingSet);
+                        const best = working.reduce<typeof working[0] | null>(
+                          (top, s) =>
+                            !top || (s.weightKg ?? 0) > (top.weightKg ?? 0) ? s : top,
+                          null
+                        );
+                        return (
+                          <View key={ex.id} style={styles.dayLiftRow}>
+                            <Text
+                              numberOfLines={1}
+                              style={{
+                                color: palette.inkSecondary,
+                                fontFamily: fonts.sansRegular,
+                                fontSize: typeScale.meta.fontSize,
+                                flex: 1,
+                              }}
+                            >
+                              {ex.name}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.tabnum,
+                                {
+                                  color: palette.inkTertiary,
+                                  fontFamily: fonts.monoRegular,
+                                  fontSize: typeScale.monoMicro.fontSize,
+                                },
+                              ]}
+                            >
+                              {best
+                                ? `${plural(working.length, 'set')}   Top ${best.weightKg !== null ? formatLoadWithUnit(best.weightKg, unit) : 'BW'} × ${best.reps}`
+                                : plural(ex.sets.length, 'set')}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                      {workout.exercises.length > 5 ? (
+                        <Text
+                          style={{
+                            color: palette.inkTertiary,
+                            fontFamily: fonts.monoRegular,
+                            fontSize: typeScale.monoMicro.fontSize,
+                          }}
+                        >
+                          {`+${workout.exercises.length - 5} more exercises`}
+                        </Text>
+                      ) : null}
+                    </View>
                   </Press>
-                ) : null}
-              </View>
+
+                  <View style={styles.dayFooter}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      {prCount > 0 ? (
+                        <Text
+                          style={{
+                            color: palette.sage,
+                            fontFamily: fonts.monoMedium,
+                            fontSize: typeScale.monoMicro.fontSize,
+                          }}
+                        >
+                          {`${prCount} PR${prCount === 1 ? '' : 'S'}`}
+                        </Text>
+                      ) : (
+                        <Text
+                          style={{
+                            color: palette.inkTertiary,
+                            fontFamily: fonts.monoRegular,
+                            fontSize: typeScale.monoMicro.fontSize,
+                          }}
+                        >
+                          Swipe left to delete
+                        </Text>
+                      )}
+                    </View>
+                    {onOpenPosterStudio ? (
+                      <Press
+                        testID={`share-day-${workout.id}`}
+                        haptics={false}
+                        inScrollList
+                        accessibilityRole="button"
+                        accessibilityLabel={`Share day poster for ${workout.name}`}
+                        onPress={() => {
+                          haptic.light();
+                          onOpenPosterStudio({ scope: 'day', workoutId: workout.id });
+                        }}
+                        style={[styles.dayShareLink, { minHeight: targets.min }]}
+                      >
+                        <Text
+                          style={{
+                            color: palette.inkPrimary,
+                            fontFamily: fonts.monoMedium,
+                            fontSize: typeScale.monoMicro.fontSize,
+                          }}
+                        >
+                          Share Day Poster ›
+                        </Text>
+                      </Press>
+                    ) : null}
+                  </View>
+                </CardSurface>
+              </SwipeableRow>
             </View>
           );
         }}
@@ -914,12 +1046,108 @@ export function HistoryScreen({
     >
       {commonHeader}
 
+      {mode === 'timeline' && timelineTier === 'month' ? (
+        <View style={{ gap: spacing.sm }}>
+          {monthlyBlocks.length === 0 ? (
+            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
+              No monthly summaries yet.
+            </Text>
+          ) : (
+            monthlyBlocks.map((mb) => (
+              <CardSurface
+                key={mb.id}
+                elevationLevel="surface"
+                radius={radii.lg}
+                padding={spacing.md}
+                style={{ gap: spacing.xs }}
+              >
+                <View style={styles.dayHead}>
+                  <View style={styles.titleCol}>
+                    <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.rowTitle.fontSize }}>
+                      {mb.monthLabel}
+                    </Text>
+                    <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMeta.fontSize }]}>
+                      {`${formatSessionCount(mb.sessionCount)}   ${formatSetCount(mb.totalSets)}   ${formatTonnage(mb.totalVolumeKg, unit).compact}`}
+                    </Text>
+                  </View>
+                  <Text
+                    style={{
+                      color: mb.delta.direction === 'up' ? palette.sage : palette.inkTertiary,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    {mb.delta.label}
+                  </Text>
+                </View>
+                {onOpenPosterStudio ? (
+                  <Press
+                    haptics={false}
+                    inScrollList
+                    onPress={() => {
+                      haptic.light();
+                      onOpenPosterStudio({ scope: 'month', monthKey: mb.monthPrefix });
+                    }}
+                    style={{ alignSelf: 'flex-end', paddingVertical: 4 }}
+                  >
+                    <Text style={{ color: palette.inkPrimary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                      Share Month Poster ›
+                    </Text>
+                  </Press>
+                ) : null}
+              </CardSurface>
+            ))
+          )}
+        </View>
+      ) : null}
+
+      {mode === 'timeline' && timelineTier === 'quarter' ? (
+        <View style={{ gap: spacing.sm }}>
+          {quarterlyBlocks.length === 0 ? (
+            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
+              No 3-month summaries yet.
+            </Text>
+          ) : (
+            quarterlyBlocks.map((qb) => (
+              <CardSurface
+                key={qb.id}
+                elevationLevel="surface"
+                radius={radii.lg}
+                padding={spacing.md}
+                style={{ gap: spacing.xs }}
+              >
+                <View style={styles.dayHead}>
+                  <View style={styles.titleCol}>
+                    <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.rowTitle.fontSize }}>
+                      {`${qb.title}   ${qb.rangeLabel}`}
+                    </Text>
+                    <Text style={[styles.tabnum, { color: palette.inkSecondary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMeta.fontSize }]}>
+                      {`${formatSessionCount(qb.sessionCount)}   ${formatSetCount(qb.totalSets)}   ${formatTonnage(qb.totalVolumeKg, unit).compact}`}
+                    </Text>
+                  </View>
+                  <Text
+                    style={{
+                      color: qb.delta.direction === 'up' ? palette.sage : palette.inkTertiary,
+                      fontFamily: fonts.monoMedium,
+                      fontSize: typeScale.monoMicro.fontSize,
+                    }}
+                  >
+                    {qb.delta.label}
+                  </Text>
+                </View>
+              </CardSurface>
+            ))
+          )}
+        </View>
+      ) : null}
+
       {mode === 'calendar' ? (
         <DirectionPanel activeKey="calendar" direction={modeDirection} style={{ gap: spacing.md }}>
           <View style={styles.calBar}>
             <Press
               testID="cal-prev-month-btn"
               haptics={false}
+              inScrollList
               accessibilityRole="button"
               accessibilityLabel="Previous month"
               hitSlop={6}
@@ -947,6 +1175,7 @@ export function HistoryScreen({
             <Press
               testID="cal-next-month-btn"
               haptics={false}
+              inScrollList
               accessibilityRole="button"
               accessibilityLabel="Next month"
               hitSlop={6}
@@ -965,109 +1194,102 @@ export function HistoryScreen({
           </View>
 
           <DirectionPanel activeKey={calendarMonth} direction={calendarDirection}>
-            <View
+            <CardSurface
               testID="calendar-grid"
-              style={[
-                styles.calCard,
-                elevation.surface,
-                {
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairline,
-                  borderTopColor: palette.bevelTop,
-                  borderRadius: radii.lg,
-                  padding: spacing.md,
-                  gap: spacing.xs,
-                },
-              ]}
+              elevationLevel="surface"
+              radius={radii.lg}
+              padding={spacing.md}
+              style={{ gap: spacing.xs }}
             >
-            <View style={styles.calWeekHeaders}>
-              {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((letter, idx) => (
-                <Text
-                  key={`dow-${idx}`}
-                  style={[
-                    styles.calHeaderCell,
-                    {
-                      color: palette.inkTertiary,
-                      fontFamily: fonts.monoMedium,
-                      fontSize: typeScale.monoMicro.fontSize,
-                    },
-                  ]}
-                >
-                  {letter}
-                </Text>
-              ))}
-            </View>
-            <View style={styles.calCellsWrap}>
-              {calCells.map((dateKey, idx) => {
-                if (!dateKey) {
-                  return (
-                    <View
-                      key={`blank-${idx}`}
-                      style={styles.calDayCell}
-                      accessible={false}
-                      importantForAccessibility="no-hide-descendants"
-                    />
-                  );
-                }
-                const dayCount = workoutsByDate.get(dateKey)?.length ?? 0;
-                const isSelected = selectedDateKey === dateKey;
-                const dayNum = Number(dateKey.slice(8, 10));
-                return (
-                  <Press
-                    key={dateKey}
-                    testID={`cal-day-${dateKey}`}
-                    haptics={false}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected }}
-                    accessibilityLabel={`${formatDateShort(dateKey)}, ${plural(dayCount, 'workout')}`}
-                    onPress={() => {
-                      haptic.tick();
-                      setSelectedDateKey(dateKey);
-                    }}
+              <View style={styles.calWeekHeaders}>
+                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((letter, idx) => (
+                  <Text
+                    key={`dow-${idx}`}
                     style={[
-                      styles.calDayCell,
+                      styles.calHeaderCell,
                       {
-                        minHeight: targets.min,
-                        borderWidth: 1,
-                        borderRadius: radii.sm,
-                        backgroundColor: isSelected
-                          ? palette.ctaFill
-                          : dayCount > 0
-                            ? palette.accentSoft
-                            : 'transparent',
-                        borderColor: isSelected ? palette.accentBorder : 'transparent',
+                        color: palette.inkTertiary,
+                        fontFamily: fonts.monoMedium,
+                        fontSize: typeScale.monoMicro.fontSize,
                       },
                     ]}
                   >
-                    <Text
+                    {letter}
+                  </Text>
+                ))}
+              </View>
+              <View style={styles.calCellsWrap}>
+                {calCells.map((dateKey, idx) => {
+                  if (!dateKey) {
+                    return (
+                      <View
+                        key={`blank-${idx}`}
+                        style={styles.calDayCell}
+                        accessible={false}
+                        importantForAccessibility="no-hide-descendants"
+                      />
+                    );
+                  }
+                  const dayCount = workoutsByDate.get(dateKey)?.length ?? 0;
+                  const isSelected = selectedDateKey === dateKey;
+                  const dayNum = Number(dateKey.slice(8, 10));
+                  return (
+                    <Press
+                      key={dateKey}
+                      testID={`cal-day-${dateKey}`}
+                      haptics={false}
+                      inScrollList
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isSelected }}
+                      accessibilityLabel={`${formatDateShort(dateKey)}, ${plural(dayCount, 'workout')}`}
+                      onPress={() => {
+                        haptic.tick();
+                        setSelectedDateKey(dateKey);
+                      }}
                       style={[
-                        styles.tabnum,
+                        styles.calDayCell,
                         {
-                          color: isSelected
-                            ? palette.ctaInk
+                          minHeight: targets.min,
+                          borderWidth: 1,
+                          borderRadius: radii.sm,
+                          backgroundColor: isSelected
+                            ? palette.ctaFill
                             : dayCount > 0
-                              ? palette.inkPrimary
-                              : palette.inkTertiary,
-                          fontFamily: dayCount > 0 ? fonts.monoBold : fonts.monoRegular,
-                          fontSize: typeScale.monoMeta.fontSize,
+                              ? palette.accentSoft
+                              : 'transparent',
+                          borderColor: isSelected ? palette.accentBorder : 'transparent',
                         },
                       ]}
                     >
-                      {dayNum}
-                    </Text>
-                    {dayCount > 0 ? (
-                      <View
+                      <Text
                         style={[
-                          styles.calDot,
-                          { backgroundColor: isSelected ? palette.ctaInk : palette.sage },
+                          styles.tabnum,
+                          {
+                            color: isSelected
+                              ? palette.ctaInk
+                              : dayCount > 0
+                                ? palette.inkPrimary
+                                : palette.inkTertiary,
+                            fontFamily: dayCount > 0 ? fonts.monoBold : fonts.monoRegular,
+                            fontSize: typeScale.monoMeta.fontSize,
+                          },
                         ]}
-                      />
-                    ) : null}
-                  </Press>
-                );
-              })}
-            </View>
-            </View>
+                      >
+                        {dayNum}
+                      </Text>
+                      {dayCount > 0 ? (
+                        <View
+                          style={[
+                            styles.calDot,
+                            { backgroundColor: isSelected ? palette.ctaInk : palette.sage },
+                          ]}
+                        />
+                      ) : null}
+                    </Press>
+                  );
+                })}
+              </View>
+            </CardSurface>
           </DirectionPanel>
 
           {selectedDateKey ? (
@@ -1113,35 +1335,62 @@ export function HistoryScreen({
 
       {mode === 'stats' ? (
         <DirectionPanel activeKey="stats" direction={modeDirection} style={{ gap: spacing.md }}>
-          <SlidingTrackSelector
-            testID="stats-window-track"
-            selectedValue={statsWindowStr}
-            onChange={(val) => {
-              React.startTransition(() => {
-                setStatsWindowStr(val as '7' | '30' | '90');
-              });
-            }}
-            options={[
-              { value: '7', label: '7D', testID: 'stats-window-7' },
-              { value: '30', label: '30D', testID: 'stats-window-30' },
-              { value: '90', label: '90D', testID: 'stats-window-90' },
-            ]}
-          />
+          {/* Inline 7 Days / 30 Days / 90 Days Period Pills */}
+          <View testID="stats-window-track" style={[styles.periodPillRow, { gap: spacing.xs }]}>
+            {(
+              [
+                { value: '7', label: '7 Days', testID: 'stats-window-7' },
+                { value: '30', label: '30 Days', testID: 'stats-window-30' },
+                { value: '90', label: '90 Days', testID: 'stats-window-90' },
+              ] as const
+            ).map((opt) => {
+              const active = statsWindowStr === opt.value;
+              return (
+                <Press
+                  key={opt.value}
+                  testID={opt.testID}
+                  depth={press.button}
+                  haptics={false}
+                  inScrollList
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => {
+                    haptic.tick();
+                    React.startTransition(() => {
+                      setStatsWindowStr(opt.value);
+                    });
+                  }}
+                  style={[
+                    styles.periodPill,
+                    {
+                      minHeight: 38,
+                      backgroundColor: active ? palette.ctaFill : palette.surface,
+                      borderColor: active ? palette.ctaFill : palette.hairline,
+                      borderRadius: radii.pill,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: active ? palette.ctaInk : palette.inkSecondary,
+                      fontFamily: fonts.sansSemiBold,
+                      fontSize: typeScale.meta.fontSize,
+                    }}
+                  >
+                    {opt.label}
+                  </Text>
+                </Press>
+              );
+            })}
+          </View>
 
           {workouts.length === 0 ? (
-            <View
+            <CardSurface
               testID="stats-empty-card"
-              style={[
-                styles.emptyCard,
-                elevation.surface,
-                {
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairline,
-                  borderRadius: radii.lg,
-                  padding: spacing.lg,
-                  gap: spacing.xs,
-                },
-              ]}
+              elevationLevel="surface"
+              radius={radii.lg}
+              padding={spacing.lg}
+              style={{ gap: spacing.xs }}
             >
               <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.rowTitle.fontSize }}>
                 No training data yet
@@ -1149,69 +1398,138 @@ export function HistoryScreen({
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
                 Log at least 3 workouts to unlock consistency scores, volume curves, and muscle set comparisons.
               </Text>
-            </View>
+            </CardSurface>
           ) : (
             <>
-              <View
-                testID="stats-summary-card"
-                style={[
-                  styles.statsSummary,
-                  elevation.surface,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor: palette.hairline,
-                    borderRadius: radii.lg,
-                    padding: spacing.md,
-                  },
-                ]}
-              >
-                <View>
-                  <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                    WEIGHT LIFTED
-                  </Text>
-                  <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
-                    {formatTonnage(periodStats.volumeKg, unit).compact}
-                  </Text>
+              {/* 4-Metric Equal-Height 2×2 Machined KPI Cards (3-Tier Vertical Total Volume) */}
+              <View testID="stats-summary-card" style={{ gap: spacing.sm }}>
+                <View style={[styles.kpiRow, { gap: spacing.sm }]}>
+                  <CardSurface
+                    elevationLevel="surface"
+                    radius={radii.lg}
+                    padding={spacing.md}
+                    style={styles.kpiCard}
+                  >
+                    <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                      WORKOUTS
+                    </Text>
+                    <Text
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: palette.inkPrimary,
+                          fontFamily: fonts.monoBold,
+                          fontSize: 22,
+                          lineHeight: 28,
+                          marginTop: 4,
+                        },
+                      ]}
+                    >
+                      {periodStats.sessions}
+                    </Text>
+                  </CardSurface>
+
+                  <CardSurface
+                    elevationLevel="surface"
+                    radius={radii.lg}
+                    padding={spacing.md}
+                    style={styles.kpiCard}
+                  >
+                    <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                      TOTAL VOLUME
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: palette.inkPrimary,
+                          fontFamily: fonts.monoBold,
+                          fontSize: 22,
+                          lineHeight: 28,
+                          marginTop: 4,
+                        },
+                      ]}
+                    >
+                      {formatTonnage(periodStats.volumeKg, unit).compact}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: palette.inkTertiary,
+                          fontFamily: fonts.monoRegular,
+                          fontSize: 11,
+                          marginTop: 2,
+                        },
+                      ]}
+                    >
+                      {`${statsWindowStr}-day total`}
+                    </Text>
+                  </CardSurface>
                 </View>
-                <View>
-                  <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                    SESSIONS
-                  </Text>
-                  <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
-                    {periodStats.sessions}
-                  </Text>
-                </View>
-                <View>
-                  <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                    CONSISTENCY
-                  </Text>
-                  <Text testID="stats-consistency-pct" style={[styles.tabnum, { color: palette.sage, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
-                    {`${consistencyReport.consistencyPct}%`}
-                  </Text>
-                </View>
-                <View>
-                  <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoRegular, fontSize: typeScale.monoMicro.fontSize }}>
-                    SETS
-                  </Text>
-                  <Text style={[styles.tabnum, { color: palette.inkPrimary, fontFamily: fonts.monoBold, fontSize: typeScale.rowTitle.fontSize }]}>
-                    {periodStats.workingSets}
-                  </Text>
+
+                <View style={[styles.kpiRow, { gap: spacing.sm }]}>
+                  <CardSurface
+                    elevationLevel="surface"
+                    radius={radii.lg}
+                    padding={spacing.md}
+                    style={styles.kpiCard}
+                  >
+                    <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                      WORKING SETS
+                    </Text>
+                    <Text
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: palette.inkPrimary,
+                          fontFamily: fonts.monoBold,
+                          fontSize: 22,
+                          lineHeight: 28,
+                          marginTop: 4,
+                        },
+                      ]}
+                    >
+                      {periodStats.workingSets}
+                    </Text>
+                  </CardSurface>
+
+                  <CardSurface
+                    elevationLevel="surface"
+                    radius={radii.lg}
+                    padding={spacing.md}
+                    style={styles.kpiCard}
+                  >
+                    <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
+                      CONSISTENCY
+                    </Text>
+                    <Text
+                      testID="stats-consistency-pct"
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: palette.sage,
+                          fontFamily: fonts.monoBold,
+                          fontSize: 22,
+                          lineHeight: 28,
+                          marginTop: 4,
+                        },
+                      ]}
+                    >
+                      {`${consistencyReport.consistencyPct}%`}
+                    </Text>
+                  </CardSurface>
                 </View>
               </View>
 
-              <View
+              <CardSurface
                 testID="stats-daily-activity-card"
-                style={[
-                  styles.card,
-                  elevation.surface,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor: palette.hairline,
-                    borderRadius: radii.lg,
-                    padding: spacing.md,
-                    gap: spacing.xs,
-                  },
-                ]}
+                elevationLevel="surface"
+                radius={radii.lg}
+                padding={spacing.md}
+                style={{ gap: spacing.xs }}
               >
                 <View style={styles.dayHead}>
                   <Text style={{ color: palette.inkTertiary, fontFamily: fonts.monoMedium, fontSize: typeScale.monoMicro.fontSize }}>
@@ -1238,7 +1556,7 @@ export function HistoryScreen({
                     );
                   })}
                 </View>
-              </View>
+              </CardSurface>
 
               {workouts.length >= 3 ? (
                 <LineCurveChart
@@ -1248,21 +1566,15 @@ export function HistoryScreen({
                   accessibilitySummary={`${periodStats.sessions} sessions totaling ${formatTonnage(periodStats.volumeKg, unit).compact}`}
                 />
               ) : (
-                <View
-                  style={[
-                    styles.card,
-                    {
-                      backgroundColor: palette.well,
-                      borderColor: palette.wellBorder,
-                      borderRadius: radii.md,
-                      padding: spacing.md,
-                    },
-                  ]}
+                <CardSurface
+                  elevationLevel="well"
+                  radius={radii.md}
+                  padding={spacing.md}
                 >
                   <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize }}>
                     {`Log ${plural(3 - workouts.length, 'more session')} to unlock your session volume curve.`}
                   </Text>
-                </View>
+                </CardSurface>
               )}
             </>
           )}
@@ -1277,44 +1589,34 @@ export function HistoryScreen({
           >
             MUSCLE BALANCE HEAT MAP
           </Text>
-          <View
-            style={[
-              styles.card,
-              elevation.surface,
-              {
-                height: 368,
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                borderTopColor: palette.bevelTop,
-                borderRadius: radii.lg,
-                paddingVertical: spacing.xs,
-                overflow: 'hidden',
-              },
-            ]}
+          <CardSurface
+            elevationLevel="surface"
+            radius={radii.lg}
+            padding={0}
+            style={{
+              height: 368,
+              paddingVertical: spacing.xs,
+              overflow: 'hidden',
+            }}
           >
-            <SculptedAnatomyStage
-              side={statsAnatomySide}
-              onChangeSide={setStatsAnatomySide}
-              selectedRegionId={activeRegionSpec.id}
-              focusSetsSummary={formatSetCount(periodStats.muscleSets[activeRegionSpec.canonicalMuscle] ?? 0)}
-              focusRestSummary={`${recoveryByRegion[activeRegionSpec.id]?.freshnessPct ?? 100}% fresh`}
-              onInspectMuscle={(region) => setSelectedMuscleRegionId(region.id)}
-            />
-          </View>
+            <WidgetErrorBoundary label="Muscle Heat Map">
+              <SculptedAnatomyStage
+                side={statsAnatomySide}
+                onChangeSide={setStatsAnatomySide}
+                selectedRegionId={activeRegionSpec.id}
+                recoveryMap={recoveryByRegion}
+                focusSetsSummary={formatSetCount(periodStats.muscleSets[activeRegionSpec.canonicalMuscle] ?? 0)}
+                focusRestSummary={`${recoveryByRegion[activeRegionSpec.id]?.freshnessPct ?? 100}% fresh`}
+                onInspectMuscle={(region) => setSelectedMuscleRegionId(region.id)}
+              />
+            </WidgetErrorBoundary>
+          </CardSurface>
 
-          <View
-            style={[
-              styles.card,
-              elevation.surface,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                borderTopColor: palette.bevelTop,
-                borderRadius: radii.lg,
-                padding: spacing.md,
-                gap: spacing.sm,
-              },
-            ]}
+          <CardSurface
+            elevationLevel="surface"
+            radius={radii.lg}
+            padding={spacing.md}
+            style={{ gap: spacing.sm }}
           >
             <Text
               style={{
@@ -1323,16 +1625,16 @@ export function HistoryScreen({
                 fontSize: typeScale.monoMicro.fontSize,
               }}
             >
-              {statsWindowDays === 7 ? 'WEEKLY SETS BY MUSCLE' : 'AVG WEEKLY SETS BY MUSCLE'}
+              {effectiveSpanDays <= 7 ? 'WEEKLY SETS BY MUSCLE' : 'AVG WEEKLY SETS BY MUSCLE'}
             </Text>
             {CANONICAL_MUSCLE_ORDER.map((muscle, mIdx) => {
               const eff = effectiveWeeklyTargets[muscle];
               const isSkipped = eff.isExcluded;
               const rawSets = periodStats.muscleSets[muscle] ?? 0;
               const weeklyAvg =
-                statsWindowDays === 7
+                effectiveSpanDays <= 7
                   ? rawSets
-                  : Math.round(((rawSets * 7) / statsWindowDays) * 10) / 10;
+                  : Math.round(((rawSets * 7) / effectiveSpanDays) * 10) / 10;
               const target = eff.targetSets;
               const metTarget = !isSkipped && target > 0 && weeklyAvg >= target;
               const ratio = target > 0 ? Math.min(1, weeklyAvg / target) : 0;
@@ -1376,7 +1678,7 @@ export function HistoryScreen({
                 </View>
               );
             })}
-          </View>
+          </CardSurface>
         </DirectionPanel>
       ) : null}
 
@@ -1392,19 +1694,12 @@ export function HistoryScreen({
             BEST EXERCISES (ESTIMATED 1-REP MAX)
           </Text>
           {bestLifts.length === 0 ? (
-            <View
+            <CardSurface
               testID="prs-empty-card"
-              style={[
-                styles.emptyCard,
-                elevation.surface,
-                {
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairline,
-                  borderRadius: radii.lg,
-                  padding: spacing.lg,
-                  gap: spacing.xs,
-                },
-              ]}
+              elevationLevel="surface"
+              radius={radii.lg}
+              padding={spacing.lg}
+              style={{ gap: spacing.xs }}
             >
               <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.rowTitle.fontSize }}>
                 No personal records ranked yet
@@ -1412,33 +1707,23 @@ export function HistoryScreen({
               <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.body.fontSize }}>
                 Log working sets between 1 and 10 reps to calculate Estimated 1-Rep Maxes and rank your best exercises.
               </Text>
-            </View>
+            </CardSurface>
           ) : (
             bestLifts.map((item) => (
-              <Press
+              <CardSurface
                 key={item.exerciseKey}
                 testID={`best-lift-${item.exerciseKey}`}
-                depth={press.card}
-                scaleOnTap="card"
-                tilt={0}
-                haptics={false}
-                accessibilityRole="button"
+                interactive
+                inScrollList
+                elevationLevel="surface"
+                radius={radii.md}
+                padding={spacing.md}
                 accessibilityLabel={`Open dossier for ${item.name}`}
                 onPress={() => {
                   haptic.light();
                   onOpenLiftDossier?.(item.exerciseKey);
                 }}
-                style={[
-                  styles.prCard,
-                  elevation.surface,
-                  {
-                    minHeight: targets.min,
-                    backgroundColor: palette.surface,
-                    borderColor: palette.hairline,
-                    borderRadius: radii.md,
-                    padding: spacing.md,
-                  },
-                ]}
+                style={[styles.prCard, { minHeight: targets.min }]}
               >
                 <View style={styles.titleCol}>
                   <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.rowTitle.fontSize }}>
@@ -1458,9 +1743,9 @@ export function HistoryScreen({
                     },
                   ]}
                 >
-                  {formatLoadWithUnit(item.bestE1rmKg, unit)}
+                  {formatE1RM(item.bestE1rmKg, unit)}
                 </Text>
-              </Press>
+              </CardSurface>
             ))
           )}
 
@@ -1475,18 +1760,13 @@ export function HistoryScreen({
               >
                 RECENT PERSONAL RECORDS
               </Text>
-              {prRows.map((pr) => (
-                <View
+              {prRows.slice(0, visiblePrLimit).map((pr) => (
+                <CardSurface
                   key={pr.id}
-                  style={[
-                    styles.prCard,
-                    {
-                      backgroundColor: palette.well,
-                      borderColor: palette.wellBorder,
-                      borderRadius: radii.md,
-                      padding: spacing.sm,
-                    },
-                  ]}
+                  elevationLevel="well"
+                  radius={radii.md}
+                  padding={spacing.sm}
+                  style={styles.prCard}
                 >
                   <View style={styles.titleCol}>
                     <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansMedium, fontSize: typeScale.meta.fontSize }}>
@@ -1508,8 +1788,15 @@ export function HistoryScreen({
                   >
                     {`${pr.weightKg !== null ? formatLoadWithUnit(pr.weightKg, unit) : 'BW'} × ${pr.reps}`}
                   </Text>
-                </View>
+                </CardSurface>
               ))}
+              {prRows.length > visiblePrLimit ? (
+                <TactileButton
+                  label={`Show more records (${prRows.length - visiblePrLimit} left)`}
+                  variant="secondary"
+                  onPress={() => setVisiblePrLimit((n) => n + 30)}
+                />
+              ) : null}
             </View>
           ) : null}
         </DirectionPanel>
@@ -1519,12 +1806,6 @@ export function HistoryScreen({
 }
 
 const styles = StyleSheet.create({
-  headerBar: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1545,10 +1826,10 @@ const styles = StyleSheet.create({
   },
   twoUp: {
     flexDirection: 'row',
+    alignItems: 'stretch',
   },
   pushTile: {
     flex: 1,
-    borderWidth: 1,
     justifyContent: 'center',
   },
   pushTileHead: {
@@ -1556,16 +1837,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 6,
-  },
-  searchInput: {
-    borderWidth: 1,
-    minHeight: 46,
-  },
-  emptyCard: {
-    borderWidth: 1,
-  },
-  weekCard: {
-    borderWidth: 1,
   },
   weekHead: {
     flexDirection: 'row',
@@ -1602,9 +1873,6 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     overflow: 'hidden',
   },
-  dayCard: {
-    borderWidth: 1,
-  },
   dayHead: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1634,9 +1902,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 8,
   },
-  calCard: {
-    borderWidth: 1,
-  },
   calWeekHeaders: {
     flexDirection: 'row',
   },
@@ -1660,12 +1925,24 @@ const styles = StyleSheet.create({
     borderRadius: 99,
     marginTop: 2,
   },
-  statsSummary: {
+  periodPillRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 10,
+  },
+  periodPill: {
+    flex: 1,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  kpiRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  kpiCard: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'flex-start',
   },
   dailyBarsRow: {
     flexDirection: 'row',
@@ -1678,9 +1955,6 @@ const styles = StyleSheet.create({
     height: '100%',
     justifyContent: 'flex-end',
   },
-  card: {
-    borderWidth: 1,
-  },
   muscleBalanceRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1691,8 +1965,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderWidth: 1,
     gap: 10,
+  },
+  tierRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  tierChip: {
+    flex: 1,
+    borderWidth: 1,
+    minHeight: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
   },
   tabnum: {
     fontVariant: ['tabular-nums'],

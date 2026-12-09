@@ -12,6 +12,8 @@ import {
 import { defaultLoad } from '../core/load';
 import { getExerciseById, normalizeExerciseName } from '../exercises/catalog';
 import { computeSessionDurationMinutes } from '../timers';
+import { resolveExercisePrefill } from '../textImport';
+import type { ExerciseBaseline } from '../textImport/types';
 import type {
   ActiveSession,
   ExerciseDefinition,
@@ -107,6 +109,7 @@ export function createActiveSessionFromProgramDay(params: {
   readonly day: ProgramDay;
   readonly workouts: readonly WorkoutRecord[];
   readonly customExercises?: readonly ExerciseDefinition[];
+  readonly baselines?: Readonly<Record<string, ExerciseBaseline>>;
   readonly isExtra?: boolean;
 }): ActiveSession {
   const custom = params.customExercises ?? [];
@@ -114,19 +117,36 @@ export function createActiveSessionFromProgramDay(params: {
   const exercises: WorkoutExercise[] = params.day.lifts.map((lift, exIdx) => {
     const cat = getExerciseById(lift.exerciseId, custom);
     const prevSets = getPreviousExerciseSets(params.workouts, lift.exerciseId, custom);
+    const resolvedPrefill = resolveExercisePrefill({
+      exerciseId: lift.exerciseId,
+      workouts: params.workouts,
+      baselines: params.baselines,
+      customExercises: custom,
+      setIndex: 0,
+    });
     const setCount = Math.max(1, lift.sets || cat?.sets || 3);
 
     const sets: WorkoutSet[] = Array.from({ length: setCount }, (_, sIdx) => {
       const prev = prevSets[sIdx] ?? prevSets[prevSets.length - 1] ?? null;
-      const initialLoadKg = defaultLoad(cat ?? { bodyweight: false }, prev);
+      const useBaseline = resolvedPrefill.source === 'baseline';
+      const initialLoadKg = useBaseline
+        ? resolvedPrefill.weightKg
+        : defaultLoad(cat ?? { bodyweight: false }, prev);
+      const initialReps = useBaseline
+        ? resolvedPrefill.reps ?? lift.repMin
+        : prev?.reps ?? lift.repMin;
+      const initialLoadMode = useBaseline
+        ? resolvedPrefill.loadMode ?? undefined
+        : prev?.loadMode ?? undefined;
       return {
         id: `${params.sessionId}_e${exIdx}_s${sIdx + 1}`,
         setNumber: sIdx + 1,
         weightKg: initialLoadKg,
-        reps: prev?.reps ?? lift.repMin,
+        reps: initialReps,
         plannedWeightKg: initialLoadKg,
-        plannedReps: prev?.reps ?? lift.repMin,
+        plannedReps: initialReps,
         setType: 'working',
+        ...(initialLoadMode ? { loadMode: initialLoadMode } : {}),
         isCompleted: false,
         rir: null,
         effortSelected: false,
@@ -196,18 +216,29 @@ export function finalizeActiveSessionToWorkout(params: {
   readonly session: ActiveSession;
   readonly nowMs: number;
   readonly overrideDurationMinutes?: number;
+  readonly overrideCompletedAtMs?: number;
   readonly notes?: string;
   readonly priorWorkouts: readonly WorkoutRecord[];
   readonly customExercises?: readonly ExerciseDefinition[];
 }): { readonly workout: WorkoutRecord; readonly prCount: number } {
   const custom = params.customExercises ?? [];
+  const rawDuration =
+    params.overrideDurationMinutes ??
+    computeSessionDurationMinutes(params.session, params.nowMs);
+  // Guardrail #5: clamp edited durations strictly to 1..360 min
   const durationMinutes = Math.max(
     1,
-    Math.round(
-      params.overrideDurationMinutes ??
-        computeSessionDurationMinutes(params.session, params.nowMs)
-    )
+    Math.min(360, Math.round(Number.isFinite(rawDuration) ? rawDuration : 1))
   );
+  // Guardrail #5: clamp completion timestamp to <= nowMs and sync startTime = completedAt - duration
+  const clampedCompletedAtMs =
+    params.overrideCompletedAtMs !== undefined && Number.isFinite(params.overrideCompletedAtMs)
+      ? Math.min(params.nowMs, params.overrideCompletedAtMs)
+      : params.nowMs;
+  const computedStartMs =
+    params.overrideCompletedAtMs !== undefined || params.overrideDurationMinutes !== undefined
+      ? clampedCompletedAtMs - durationMinutes * 60_000
+      : params.session.startedAtMs;
 
   let prCount = 0;
 
@@ -250,8 +281,8 @@ export function finalizeActiveSessionToWorkout(params: {
     name: params.session.name,
     programId: params.session.programId ?? null,
     programDayId: params.session.programDayId ?? null,
-    startTime: new Date(params.session.startedAtMs).toISOString(),
-    endTime: new Date(params.nowMs).toISOString(),
+    startTime: new Date(computedStartMs).toISOString(),
+    endTime: new Date(clampedCompletedAtMs).toISOString(),
     durationMinutes,
     notes: params.notes ?? params.session.notes,
     exercises: finalizedExercises,

@@ -107,8 +107,10 @@ export function rankWorkoutMuscles(
   const map = new Map<CanonicalMuscleId, { workingSets: number; tonnageKg: number }>();
 
   for (const ex of exercises) {
-    const cat = getExerciseById(ex.exerciseId || ex.name, customExercises);
-    const muscle: MuscleId = ex.primaryMuscle ?? cat?.primaryMuscle ?? 'other';
+    const muscle: MuscleId =
+      ex.primaryMuscle ??
+      getExerciseById(ex.exerciseId || ex.name, customExercises)?.primaryMuscle ??
+      'other';
     if (muscle === 'other') continue;
 
     let workingSets = 0;
@@ -593,6 +595,7 @@ export function suggestNextProgression(
 
 export interface PeriodAnalytics {
   readonly days: number;
+  readonly activeSpanWeeks: number;
   readonly sessions: number;
   readonly workingSets: number;
   readonly volumeKg: number;
@@ -621,11 +624,15 @@ export function computePeriodAnalytics(
   let workingSets = 0;
   let currentRawVol = 0;
   let prevRawVol = 0;
+  let earliestWindowDateKey: string | null = null;
 
   for (const w of workouts) {
     if (!hasCompletedWorkingSets(w)) continue;
     if (w.dateKey >= currentStart && w.dateKey <= anchorDateKey) {
       sessions += 1;
+      if (earliestWindowDateKey === null || w.dateKey < earliestWindowDateKey) {
+        earliestWindowDateKey = w.dateKey;
+      }
       for (const ex of w.exercises) {
         const cat = getExerciseById(ex.exerciseId || ex.name, customExercises);
         const muscle = ex.primaryMuscle ?? cat?.primaryMuscle ?? 'other';
@@ -643,6 +650,25 @@ export function computePeriodAnalytics(
     }
   }
 
+  let activeSpanWeeks = Math.max(1, safeDays / 7);
+  if (earliestWindowDateKey) {
+    const pStart = parseDateKeyParts(earliestWindowDateKey);
+    const pEnd = parseDateKeyParts(anchorDateKey);
+    if (pStart && pEnd) {
+      const spanDays = Math.max(
+        1,
+        Math.round(
+          (Date.UTC(pEnd.year, pEnd.month - 1, pEnd.day) -
+            Date.UTC(pStart.year, pStart.month - 1, pStart.day)) /
+            86400000
+        ) + 1
+      );
+      activeSpanWeeks = Math.max(1, Math.min(safeDays / 7, spanDays / 7));
+    }
+  } else {
+    activeSpanWeeks = 1;
+  }
+
   const volumeKg = Math.round(currentRawVol * 100) / 100;
   const previousVolumeKg = Math.round(prevRawVol * 100) / 100;
   const volumeDeltaPct =
@@ -652,6 +678,7 @@ export function computePeriodAnalytics(
 
   return {
     days: safeDays,
+    activeSpanWeeks: Math.round(activeSpanWeeks * 100) / 100,
     sessions,
     workingSets,
     volumeKg,
@@ -731,6 +758,14 @@ export interface SmoothedWeightPoint {
   readonly smoothedKg: number;
 }
 
+export function compareWeightEntriesChrono(a: WeightEntry, b: WeightEntry): number {
+  const dateCmp = a.dateKey.localeCompare(b.dateKey);
+  if (dateCmp !== 0) return dateCmp;
+  const createdCmp = (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
+  if (createdCmp !== 0) return createdCmp;
+  return a.id.localeCompare(b.id);
+}
+
 export function computeSmoothedWeightSeries(
   entries: readonly WeightEntry[],
   alpha = 0.25
@@ -738,7 +773,7 @@ export function computeSmoothedWeightSeries(
   const sorted = entries
     .filter((e) => Number.isFinite(e.weightKg) && e.weightKg > 0 && Boolean(e.dateKey))
     .slice()
-    .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+    .sort(compareWeightEntriesChrono);
 
   const result: SmoothedWeightPoint[] = [];
   let ema = 0;
@@ -753,6 +788,29 @@ export function computeSmoothedWeightSeries(
     });
   }
   return result;
+}
+
+/**
+ * Single Source of Truth for current bodyweight across Train, Log Your Weight, History,
+ * Weight Trend, and Settings. Always resolves to the latest logged weigh-in (with createdAt
+ * tie-breaking for multiple weigh-ins on the same day), falling back cleanly to profileBodyweightKg.
+ */
+export function resolveCanonicalBodyweightKg(
+  entries: readonly WeightEntry[] | null | undefined,
+  profileBodyweightKg?: number | null
+): number | null {
+  if (entries && entries.length > 0) {
+    const valid = entries
+      .filter((e) => Number.isFinite(e.weightKg) && e.weightKg > 0 && Boolean(e.dateKey))
+      .slice()
+      .sort(compareWeightEntriesChrono);
+    const latest = valid[valid.length - 1];
+    if (latest) return Math.round(latest.weightKg * 10) / 10;
+  }
+  if (typeof profileBodyweightKg === 'number' && Number.isFinite(profileBodyweightKg) && profileBodyweightKg > 0) {
+    return Math.round(profileBodyweightKg * 10) / 10;
+  }
+  return null;
 }
 
 export interface BodyWeightProgress {

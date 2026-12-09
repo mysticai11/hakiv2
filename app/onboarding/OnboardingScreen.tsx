@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler,
   ScrollView,
@@ -13,11 +13,31 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { programStudio } from '../../src/domain';
-import { formatLoadNumber } from '../../src/domain/formatters';
-import { BrandMark, EarnedVfxBurst, EditorialSheet, EditorialSurface, SlidingTrackSelector, TactileButton } from '../../src/kit';
-import { AnimatedProgressBar, DirectionPanel, MotionStage, Press, haptic, press, spring } from '../../src/motion';
+import { formatLoadNumber, plural, unitToKg } from '../../src/domain/formatters';
+import { getLocalDateKey } from '../../src/domain/program';
+import type { VolumeLandmarkPreset } from '../../src/domain/fatigue';
+import type { GymSetup, ProfileGoal, ThemePreference, TrainingProgram } from '../../src/domain/types';
+import {
+  BrandMark,
+  CardSurface,
+  EarnedVfxBurst,
+  EditorialSheet,
+  EditorialSurface,
+  SlidingTrackSelector,
+  TactileButton,
+} from '../../src/kit';
+import {
+  AnimatedProgressBar,
+  DirectionPanel,
+  MotionInput,
+  MotionStage,
+  Press,
+  haptic,
+  press,
+  spring,
+} from '../../src/motion';
 import { haptics } from '../../src/native/haptics';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
@@ -26,6 +46,17 @@ import { NotesImportSheet } from '../import/NotesImportSheet';
 import { CsvTransferSheet } from '../settings/CsvTransferSheet';
 
 type OnboardingStep = 1 | 2 | 3;
+type WeekScheduleKey = keyof TrainingProgram['weekSchedule'];
+
+const WEEKDAY_PREVIEW_KEYS: readonly { readonly key: WeekScheduleKey; readonly letter: string }[] = [
+  { key: 'mon', letter: 'M' },
+  { key: 'tue', letter: 'T' },
+  { key: 'wed', letter: 'W' },
+  { key: 'thu', letter: 'T' },
+  { key: 'fri', letter: 'F' },
+  { key: 'sat', letter: 'S' },
+  { key: 'sun', letter: 'S' },
+];
 
 const STARTER_PLANS = [
   {
@@ -55,30 +86,87 @@ export interface OnboardingScreenProps {
   readonly onOpenImport?: () => void;
 }
 
+function ThemeModeIcon({
+  kind,
+  color,
+}: {
+  readonly kind: ThemePreference;
+  readonly color: string;
+}): React.JSX.Element {
+  if (kind === 'light') {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+        <Circle cx={12} cy={12} r={4} stroke={color} strokeWidth={1.85} />
+        <Path
+          d="M12 2.5V5M12 19V21.5M4.5 12H2M22 12H19.5M6.3 6.3L4.6 4.6M19.4 19.4L17.7 17.7M17.7 6.3L19.4 4.6M4.6 19.4L6.3 17.7"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinecap="round"
+        />
+      </Svg>
+    );
+  }
+  if (kind === 'dark') {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+        <Path
+          d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11z"
+          stroke={color}
+          strokeWidth={1.85}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    );
+  }
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 14.5v-9zM8.5 20h7M12 16v4"
+        stroke={color}
+        strokeWidth={1.85}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 /**
  * Vast 3-Step Instrument Calibration (`AGENTS.md` §6, Phase 3A):
- * 1. Look & Weight Unit (Daylight Paper / Dark Carbon + kg / lb)
- * 2. Weekly Plan or Notes/CSV Import
+ * 1. Look & Weight Unit (System / Daylight Paper / Dark Carbon + kg / lb + gym profile)
+ * 2. Weekly Plan with accurate live M–S schedule preview dots or Notes/CSV Import
  * 3. Deterministic Telemetry Calibration Reveal -> Main App
  */
 export function OnboardingScreen({
   onComplete,
+  onOpenImport,
 }: OnboardingScreenProps): React.JSX.Element {
-  const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, elevation, toggleThemeWithWipe } =
+  const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, toggleThemeWithWipe } =
     useTheme();
   const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
 
+  const themePreference = usePreferencesStore((s) => s.themePreference);
   const unit = usePreferencesStore((s) => s.unit);
+  const gymSetup = usePreferencesStore((s) => s.gymSetup);
+  const profileGoal = usePreferencesStore((s) => s.profileGoal);
+  const volumeLandmarkPreset = usePreferencesStore((s) => s.volumeLandmarkPreset);
   const setUnitLocal = usePreferencesStore((s) => s.setUnit);
   const setOnboardingLocal = usePreferencesStore((s) => s.setOnboardingCompleted);
   const updateProfile = useActiveSessionStore((s) => s.updateProfile);
+  const setThemePreference = useActiveSessionStore((s) => s.setThemePreference);
+  const setGymSetup = useActiveSessionStore((s) => s.setGymSetup);
+  const setProfileGoal = useActiveSessionStore((s) => s.setProfileGoal);
+  const setVolumeLandmarkPreset = useActiveSessionStore((s) => s.setVolumeLandmarkPreset);
+  const logWeightEntry = useActiveSessionStore((s) => s.logWeightEntry);
   const setOnboardingPersisted = useActiveSessionStore((s) => s.setOnboardingCompleted);
   const updateProgram = useActiveSessionStore((s) => s.updateProgram);
 
   const [step, setStep] = useState<OnboardingStep>(1);
   const [stepDirection, setStepDirection] = useState<1 | -1>(1);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('prime_hypertrophy_5');
+  const [bodyweightDraft, setBodyweightDraft] = useState('');
   const [revealStage, setRevealStage] = useState<1 | 2 | 3>(1);
   const [vfxCount, setVfxCount] = useState(0);
   const [importPickerOpen, setImportPickerOpen] = useState(false);
@@ -108,12 +196,33 @@ export function OnboardingScreen({
     return () => sub.remove();
   }, [step, calibrationError]);
 
+  const previewProgram = useMemo(
+    () => programStudio.createProgramFromTemplate(selectedPlanId),
+    [selectedPlanId]
+  );
+
+  const previewSummary = useMemo(() => {
+    if (!previewProgram) return { trainingDays: 0, totalSets: 0 };
+    let trainingDays = 0;
+    for (const { key } of WEEKDAY_PREVIEW_KEYS) {
+      const slot = previewProgram.weekSchedule[key];
+      if (slot && !slot.rest && slot.dayId) trainingDays += 1;
+    }
+    const totalSets = previewProgram.days.reduce(
+      (sum, d) => sum + d.lifts.reduce((acc, l) => acc + l.sets, 0),
+      0
+    );
+    return { trainingDays, totalSets };
+  }, [previewProgram]);
+
   const ringCircumference = 2 * Math.PI * 52;
 
-  const handleSelectSurface = (nextMode: 'dark' | 'light', ox?: number, oy?: number) => {
-    if (mode === nextMode) return;
+  const handleSelectSurface = (nextMode: ThemePreference, ox?: number, oy?: number) => {
     haptic.tick();
-    toggleThemeWithWipe(ox ?? (nextMode === 'light' ? 110 : 270), oy ?? 240);
+    if (nextMode !== 'system' && mode !== nextMode) {
+      toggleThemeWithWipe(ox ?? (nextMode === 'light' ? 110 : 270), oy ?? 240);
+    }
+    void setThemePreference(nextMode);
   };
 
   const handleSelectUnit = (nextUnit: 'kg' | 'lb') => {
@@ -143,6 +252,14 @@ export function OnboardingScreen({
     timersRef.current.push(watchdogId);
 
     try {
+      const parsedBw = Number.parseFloat(bodyweightDraft.replace(',', '.'));
+      if (Number.isFinite(parsedBw) && parsedBw >= 25 && parsedBw <= 450) {
+        const bwKg = Math.round(unitToKg(parsedBw, unit) * 10) / 10;
+        await logWeightEntry({
+          weightKg: bwKg,
+          dateKey: getLocalDateKey(Date.now()),
+        });
+      }
       const templateProgram = programStudio.createProgramFromTemplate(selectedPlanId);
       if (templateProgram) {
         await updateProgram(templateProgram);
@@ -214,6 +331,12 @@ export function OnboardingScreen({
   const kgStepLabel = `${formatLoadNumber(1.25, 'kg')} and ${formatLoadNumber(2.5, 'kg')} steps`;
   const lbStepLabel = `${formatLoadNumber(1.134, 'lb')} and ${formatLoadNumber(2.268, 'lb')} steps`;
 
+  const themeCards: readonly { readonly id: ThemePreference; readonly label: string; readonly testID: string }[] = [
+    { id: 'system', label: 'System', testID: 'onboarding-theme-system' },
+    { id: 'light', label: 'Daylight Paper', testID: 'onboarding-theme-light' },
+    { id: 'dark', label: 'Dark Carbon', testID: 'onboarding-theme-dark' },
+  ];
+
   return (
     <EditorialSurface spotX={0.5} spotY={0.34}>
       <View
@@ -252,7 +375,7 @@ export function OnboardingScreen({
 
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: spacing.xl, paddingTop: spacing.xl, gap: spacing.xl }}
+              contentContainerStyle={{ paddingHorizontal: spacing.xl, paddingTop: spacing.xl, paddingBottom: spacing.md, gap: spacing.xl }}
             >
               <View>
                 <Text
@@ -289,116 +412,52 @@ export function OnboardingScreen({
                 >
                   LOOK &amp; FEEL
                 </Text>
-                <View style={[styles.twoUp, { gap: spacing.sm }]}>
-                  <Press
-                    testID="onboarding-theme-light"
-                    depth={press.card}
-                    scaleOnTap="card"
-                    tilt={0}
-                    haptics={false}
-                    accessibilityRole="radio"
-                    accessibilityLabel="Daylight Paper light mode"
-                    accessibilityState={{ selected: mode === 'light' }}
-                    onPressWithOrigin={(ox, oy) => handleSelectSurface('light', ox, oy)}
-                    style={[
-                      styles.choiceCard,
-                      elevation.surface,
-                      {
-                        minHeight: targets.primary * 2,
-                        backgroundColor: palette.surface,
-                        borderColor: mode === 'light' ? palette.accent : palette.hairline,
-                        borderTopColor: mode === 'light' ? palette.accent : palette.bevelTop,
-                        borderWidth: mode === 'light' ? 1.5 : 1,
-                        borderRadius: radii.lg,
-                        padding: spacing.md,
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.swatchCircle,
-                        {
-                          backgroundColor: palette.surfaceElevated,
-                          borderColor: mode === 'light' ? palette.accent : palette.hairlineStrong,
-                        },
-                      ]}
-                    />
-                    <Text
-                      style={{
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.sansSemiBold,
-                        fontSize: typeScale.rowTitle.fontSize,
-                        marginTop: spacing.sm,
-                      }}
-                    >
-                      Daylight Paper
-                    </Text>
-                    <Text
-                      style={{
-                        color: palette.inkSecondary,
-                        fontFamily: fonts.sansRegular,
-                        fontSize: typeScale.meta.fontSize,
-                        marginTop: 2,
-                      }}
-                    >
-                      Bright studio look
-                    </Text>
-                  </Press>
-
-                  <Press
-                    testID="onboarding-theme-dark"
-                    depth={press.card}
-                    scaleOnTap="card"
-                    tilt={0}
-                    haptics={false}
-                    accessibilityRole="radio"
-                    accessibilityLabel="Dark Carbon mode"
-                    accessibilityState={{ selected: mode === 'dark' }}
-                    onPressWithOrigin={(ox, oy) => handleSelectSurface('dark', ox, oy)}
-                    style={[
-                      styles.choiceCard,
-                      elevation.surface,
-                      {
-                        minHeight: targets.primary * 2,
-                        backgroundColor: palette.surface,
-                        borderColor: mode === 'dark' ? palette.accent : palette.hairline,
-                        borderTopColor: mode === 'dark' ? palette.accent : palette.bevelTop,
-                        borderWidth: mode === 'dark' ? 1.5 : 1,
-                        borderRadius: radii.lg,
-                        padding: spacing.md,
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.swatchCircle,
-                        {
-                          backgroundColor: palette.inkPrimary,
-                          borderColor: mode === 'dark' ? palette.accent : palette.hairlineStrong,
-                        },
-                      ]}
-                    />
-                    <Text
-                      style={{
-                        color: palette.inkPrimary,
-                        fontFamily: fonts.sansSemiBold,
-                        fontSize: typeScale.rowTitle.fontSize,
-                        marginTop: spacing.sm,
-                      }}
-                    >
-                      Dark Carbon
-                    </Text>
-                    <Text
-                      style={{
-                        color: palette.inkSecondary,
-                        fontFamily: fonts.sansRegular,
-                        fontSize: typeScale.meta.fontSize,
-                        marginTop: 2,
-                      }}
-                    >
-                      Low-glare gym mode
-                    </Text>
-                  </Press>
+                <View style={[styles.themeCardRow, { gap: spacing.xs }]}>
+                  {themeCards.map((opt) => {
+                    const selected =
+                      opt.id === 'system'
+                        ? themePreference === 'system'
+                        : themePreference === opt.id || (themePreference !== 'system' && mode === opt.id);
+                    return (
+                      <Press
+                        key={opt.id}
+                        testID={opt.testID}
+                        depth={press.button}
+                        haptics={false}
+                        inScrollList
+                        accessibilityRole="radio"
+                        accessibilityLabel={`${opt.label} mode`}
+                        accessibilityState={{ selected }}
+                        onPressWithOrigin={(ox, oy) => handleSelectSurface(opt.id, ox, oy)}
+                        style={[
+                          styles.themeCard,
+                          {
+                            backgroundColor: selected ? palette.surfaceElevated : palette.surface,
+                            borderColor: selected ? palette.inkPrimary : palette.hairline,
+                            borderTopColor: selected ? palette.inkPrimary : palette.bevelTop,
+                            borderWidth: selected ? 1.5 : 1,
+                            borderRadius: radii.md,
+                          },
+                        ]}
+                      >
+                        <ThemeModeIcon
+                          kind={opt.id}
+                          color={selected ? palette.inkPrimary : palette.inkSecondary}
+                        />
+                        <Text
+                          style={{
+                            color: selected ? palette.inkPrimary : palette.inkSecondary,
+                            fontFamily: selected ? fonts.sansSemiBold : fonts.sansMedium,
+                            fontSize: 12,
+                            textAlign: 'center',
+                            lineHeight: 15,
+                          }}
+                        >
+                          {opt.label}
+                        </Text>
+                      </Press>
+                    );
+                  })}
                 </View>
               </View>
 
@@ -455,6 +514,90 @@ export function OnboardingScreen({
                     {lbStepLabel}
                   </Text>
                 </View>
+              </View>
+
+              <View style={{ gap: spacing.xs }}>
+                <Text
+                  style={{
+                    color: palette.inkTertiary,
+                    fontFamily: fonts.monoMedium,
+                    fontSize: typeScale.monoMicro.fontSize,
+                  }}
+                >
+                  GYM SETUP
+                </Text>
+                <SlidingTrackSelector
+                  testID="onboarding-gym-setup-track"
+                  selectedValue={gymSetup}
+                  onChange={(val) => {
+                    haptic.tick();
+                    void setGymSetup(val as GymSetup);
+                  }}
+                  options={[
+                    { value: 'full_gym', label: 'Full Gym' },
+                    { value: 'barbell_db', label: 'Barbell & DB' },
+                    { value: 'home_db', label: 'Home DB' },
+                  ]}
+                />
+              </View>
+
+              <View style={{ gap: spacing.xs }}>
+                <Text
+                  style={{
+                    color: palette.inkTertiary,
+                    fontFamily: fonts.monoMedium,
+                    fontSize: typeScale.monoMicro.fontSize,
+                  }}
+                >
+                  TRAINING FOCUS &amp; EXPERIENCE
+                </Text>
+                <SlidingTrackSelector
+                  testID="onboarding-goal-track"
+                  selectedValue={profileGoal}
+                  onChange={(val) => {
+                    haptic.tick();
+                    void setProfileGoal(val as ProfileGoal);
+                  }}
+                  options={[
+                    { value: 'Strength', label: 'Strength' },
+                    { value: 'Hypertrophy', label: 'Muscle' },
+                    { value: 'Recomp', label: 'Recomp' },
+                    { value: 'General', label: 'General' },
+                  ]}
+                />
+                <SlidingTrackSelector
+                  testID="onboarding-exp-track"
+                  selectedValue={volumeLandmarkPreset}
+                  onChange={(val) => {
+                    haptic.tick();
+                    void setVolumeLandmarkPreset(val as VolumeLandmarkPreset);
+                  }}
+                  options={[
+                    { value: 'beginner', label: 'Beginner' },
+                    { value: 'intermediate', label: 'Intermediate' },
+                    { value: 'advanced', label: 'Advanced' },
+                  ]}
+                />
+              </View>
+
+              <View style={{ gap: spacing.xs }}>
+                <Text
+                  style={{
+                    color: palette.inkTertiary,
+                    fontFamily: fonts.monoMedium,
+                    fontSize: typeScale.monoMicro.fontSize,
+                  }}
+                >
+                  STARTING BODY WEIGHT (OPTIONAL)
+                </Text>
+                <MotionInput
+                  testID="onboarding-bw-input"
+                  keyboardType="decimal-pad"
+                  value={bodyweightDraft}
+                  onChangeText={setBodyweightDraft}
+                  placeholder={`Body weight in ${unit}`}
+                  inputStyle={{ fontFamily: fonts.monoRegular }}
+                />
               </View>
             </ScrollView>
 
@@ -520,7 +663,7 @@ export function OnboardingScreen({
                 gap: spacing.md,
               }}
             >
-              <View style={{ marginBottom: spacing.xs }}>
+              <View style={{ marginBottom: spacing.xxs }}>
                 <Text
                   style={{
                     color: palette.inkPrimary,
@@ -543,16 +686,89 @@ export function OnboardingScreen({
                 </Text>
               </View>
 
+              {/* Accurate Live M–S Week Preview Strip */}
+              {previewProgram ? (
+                <CardSurface
+                  testID="onboarding-week-preview"
+                  elevationLevel="well"
+                  radius={radii.md}
+                  padding={spacing.md}
+                  style={{ gap: spacing.xs }}
+                >
+                  <View style={styles.previewHead}>
+                    <Text
+                      style={{
+                        color: palette.inkPrimary,
+                        fontFamily: fonts.sansSemiBold,
+                        fontSize: typeScale.meta.fontSize,
+                      }}
+                    >
+                      Live Week Preview
+                    </Text>
+                    <Text
+                      style={[
+                        styles.tabnum,
+                        {
+                          color: palette.inkTertiary,
+                          fontFamily: fonts.monoRegular,
+                          fontSize: typeScale.monoMicro.fontSize,
+                        },
+                      ]}
+                    >
+                      {`${plural(previewSummary.trainingDays, 'lift day')}   ${previewSummary.totalSets} sets per week`}
+                    </Text>
+                  </View>
+                  <View style={styles.previewDaysRow}>
+                    {WEEKDAY_PREVIEW_KEYS.map(({ key, letter }) => {
+                      const slot = previewProgram.weekSchedule[key];
+                      const activeDay = Boolean(slot && !slot.rest && slot.dayId);
+                      return (
+                        <View
+                          key={key}
+                          style={[
+                            styles.previewDayCell,
+                            {
+                              backgroundColor: activeDay ? palette.surfaceElevated : 'transparent',
+                              borderColor: activeDay ? palette.hairlineStrong : palette.hairline,
+                              borderRadius: radii.sm,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              color: activeDay ? palette.inkPrimary : palette.inkTertiary,
+                              fontFamily: fonts.monoBold,
+                              fontSize: 10.5,
+                            }}
+                          >
+                            {letter}
+                          </Text>
+                          <View
+                            style={[
+                              styles.previewDayDot,
+                              {
+                                backgroundColor: activeDay ? palette.sage : palette.hairlineStrong,
+                              },
+                            ]}
+                          />
+                        </View>
+                      );
+                    })}
+                  </View>
+                </CardSurface>
+              ) : null}
+
               {STARTER_PLANS.map((plan) => {
                 const selected = selectedPlanId === plan.id;
                 return (
-                  <Press
+                  <CardSurface
                     key={plan.id}
                     testID={`onboarding-plan-${plan.id}`}
-                    depth={press.card}
-                    scaleOnTap="card"
-                    tilt={0}
-                    haptics={false}
+                    interactive
+                    inScrollList
+                    elevationLevel="surface"
+                    radius={radii.lg}
+                    padding={spacing.md}
                     accessibilityRole="radio"
                     accessibilityLabel={plan.title}
                     accessibilityState={{ selected }}
@@ -560,20 +776,16 @@ export function OnboardingScreen({
                       haptic.light();
                       setSelectedPlanId(plan.id);
                     }}
-                      style={[
-                        styles.planRow,
-                        elevation.surface,
-                        {
-                          minHeight: targets.primary * 1.5,
-                          backgroundColor: palette.surface,
-                          borderColor: selected ? palette.accent : palette.hairline,
-                          borderTopColor: selected ? palette.accent : palette.bevelTop,
-                          borderWidth: selected ? 1.5 : 1,
-                          borderRadius: radii.lg,
-                          padding: spacing.md,
-                          gap: spacing.md,
-                        },
-                      ]}
+                    style={[
+                      styles.planRow,
+                      {
+                        minHeight: targets.primary * 1.45,
+                        borderColor: selected ? palette.inkPrimary : palette.hairline,
+                        borderTopColor: selected ? palette.inkPrimary : palette.bevelTop,
+                        borderWidth: selected ? 1.5 : 1,
+                        gap: spacing.md,
+                      },
+                    ]}
                   >
                     <View style={styles.planCopy}>
                       <Text
@@ -596,43 +808,42 @@ export function OnboardingScreen({
                         {plan.subtitle}
                       </Text>
                     </View>
-                    {/* B2: Always render 20dp circular radio ring on every plan card */}
                     <View
                       testID={`onboarding-plan-radio-${plan.id}`}
                       style={[
                         styles.radioRing,
                         {
-                          borderColor: selected ? palette.accent : palette.hairlineStrong,
+                          borderColor: selected ? palette.inkPrimary : palette.hairlineStrong,
                         },
                       ]}
                     >
                       {selected ? (
-                        <View style={[styles.radioDot, { backgroundColor: palette.accent }]} />
+                        <View style={[styles.radioDot, { backgroundColor: palette.inkPrimary }]} />
                       ) : null}
                     </View>
-                  </Press>
+                  </CardSurface>
                 );
               })}
 
-              <Press
+              <CardSurface
                 testID="onboarding-import-btn"
-                depth={press.card}
-                scaleOnTap="card"
-                tilt={0}
-                accessibilityRole="button"
+                interactive
+                inScrollList
+                elevationLevel="well"
+                radius={radii.lg}
+                padding={spacing.md}
                 accessibilityLabel="Bring workouts from Notes or CSV"
                 onPress={() => {
+                  if (onOpenImport) {
+                    onOpenImport();
+                    return;
+                  }
                   setImportPickerOpen(true);
                 }}
                 style={[
                   styles.planRow,
                   {
-                    minHeight: targets.primary * 1.3,
-                    backgroundColor: palette.surfaceSubtle,
-                    borderColor: palette.hairlineStrong,
-                    borderWidth: 1,
-                    borderRadius: radii.lg,
-                    padding: spacing.md,
+                    minHeight: targets.primary * 1.25,
                     marginTop: spacing.xs,
                   },
                 ]}
@@ -659,7 +870,7 @@ export function OnboardingScreen({
                   </Text>
                 </View>
                 <Text style={{ color: palette.inkSecondary, fontFamily: fonts.monoMedium }}>›</Text>
-              </Press>
+              </CardSurface>
 
               {importedSummary ? (
                 <View
@@ -825,16 +1036,10 @@ export function OnboardingScreen({
         onDismiss={() => setImportPickerOpen(false)}
         detents={['auto', 0.5]}
         testID="onboarding-import-sheet"
+        title="Import Past Logs"
+        subtitle="Bring your training history straight into your offline SQLite log without leaving setup."
       >
-        <View style={{ gap: spacing.md }}>
-          <View>
-            <Text style={{ color: palette.inkPrimary, fontFamily: fonts.displayMedium, fontSize: typeScale.sheetTitle.fontSize }}>
-              Import Past Logs
-            </Text>
-            <Text style={{ color: palette.inkSecondary, fontFamily: fonts.sansRegular, fontSize: typeScale.meta.fontSize, marginTop: 2 }}>
-              Bring your training history straight into your offline SQLite log without leaving setup.
-            </Text>
-          </View>
+        <View style={{ gap: spacing.sm }}>
           <TactileButton
             testID="onboarding-import-notes-btn"
             label="Paste Workout Notes"
@@ -896,16 +1101,44 @@ const styles = StyleSheet.create({
   twoUp: {
     flexDirection: 'row',
   },
-  choiceCard: {
+  themeCardRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  themeCard: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 74,
+    paddingHorizontal: 8,
+    paddingTop: 12,
+    paddingBottom: 10,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    gap: 6,
+  },
+  previewHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  previewDaysRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  previewDayCell: {
     flex: 1,
     borderWidth: 1,
+    paddingVertical: 6,
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  swatchCircle: {
-    width: 24,
-    height: 24,
+  previewDayDot: {
+    width: 6,
+    height: 6,
     borderRadius: 99,
-    borderWidth: 2,
+    marginTop: 4,
   },
   planRow: {
     flexDirection: 'row',
@@ -957,5 +1190,8 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 99,
+  },
+  tabnum: {
+    fontVariant: ['tabular-nums'],
   },
 });

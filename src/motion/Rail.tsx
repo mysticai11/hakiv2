@@ -233,7 +233,9 @@ export function Rail({
       if (hasOrigin) {
         cb.onPressOrigin?.(originX, originY, i);
       }
-      cb.onChange(i, hasOrigin ? { x: originX, y: originY } : undefined);
+      React.startTransition(() => {
+        cb.onChange(i, hasOrigin ? { x: originX, y: originY } : undefined);
+      });
     } else if (hasOrigin && cb.onPressOrigin) {
       cb.onPressOrigin(originX, originY, i);
     }

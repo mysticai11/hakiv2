@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useColorScheme } from 'react-native';
 import { useFonts } from 'expo-font';
 import jetBrainsMonoBold from '../../assets/fonts/JetBrainsMono-Bold.ttf';
 import jetBrainsMonoMedium from '../../assets/fonts/JetBrainsMono-Medium.ttf';
@@ -10,6 +11,7 @@ import plusJakartaSansBold from '../../assets/fonts/PlusJakartaSans-Bold.ttf';
 import plusJakartaSansMedium from '../../assets/fonts/PlusJakartaSans-Medium.ttf';
 import plusJakartaSansRegular from '../../assets/fonts/PlusJakartaSans-Regular.ttf';
 import plusJakartaSansSemiBold from '../../assets/fonts/PlusJakartaSans-SemiBold.ttf';
+import { usePreferencesStore } from '../state/preferencesStore';
 import {
   FONT_FAMILIES,
   getThemeTokens,
@@ -71,6 +73,12 @@ export function ThemeProvider({
 }: ThemeProviderProps): React.JSX.Element {
   const [internalMode, setInternalMode] = useState<ThemeMode>(controlledMode ?? 'dark');
   const [wipeState, setWipeState] = useState<ThemeWipeState | null>(null);
+  const systemScheme = useColorScheme();
+  const syncSystemTheme = usePreferencesStore((s) => s.syncSystemTheme);
+
+  useEffect(() => {
+    syncSystemTheme(systemScheme === 'light' ? 'light' : 'dark');
+  }, [syncSystemTheme, systemScheme]);
 
   const [fontsLoaded] = useFonts({
     [FONT_FAMILIES.displayRegular]: newsreaderRegular,

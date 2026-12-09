@@ -175,7 +175,7 @@ describe('Day-1 progressive consistency grid builder', () => {
     expect(grid.elapsedDays).toBeLessThanOrEqual(7);
     expect(grid.totalSessionsInWindow).toBe(2);
     expect(grid.averageSessionsPerWeek).toBe(2);
-    expect(grid.subtitle).toBe('2 sessions · Day 1');
+    expect(grid.subtitle).toBe('2\u00A0sessions · Day 1');
     expect(grid.subtitle).not.toContain('112');
     expect(grid.subtitle).not.toContain('0.1/wk');
 
@@ -205,7 +205,7 @@ describe('Day-1 progressive consistency grid builder', () => {
       installedOrCreatedAt: '2026-12-03',
     });
     expect(week1Grid.elapsedDays).toBe(4);
-    expect(week1Grid.subtitle).toBe('2 sessions · Week 1');
+    expect(week1Grid.subtitle).toBe('2\u00A0sessions · Week 1');
 
     const twoWeekWorkouts = [
       '2026-11-23',
@@ -226,7 +226,7 @@ describe('Day-1 progressive consistency grid builder', () => {
     expect(twoWeekGrid.elapsedDays).toBe(14);
     expect(twoWeekGrid.windowWeeks).toBe(4);
     expect(twoWeekGrid.averageSessionsPerWeek).toBe(4);
-    expect(twoWeekGrid.subtitle).toBe('8 sessions · 4.0/wk · Since Nov 23');
+    expect(twoWeekGrid.subtitle).toBe('8\u00A0sessions · 4.0/wk · Since Nov\u00A023');
   });
 
   it('grows week-by-week after Week 4 and caps at a rolling 16-week window', () => {

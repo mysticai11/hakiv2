@@ -6,8 +6,11 @@ import type { LoadMode, SetContextTag } from './core/types';
 
 export type WeightUnit = 'kg' | 'lb';
 export type ThemeMode = 'dark' | 'light';
+export type ThemePreference = 'system' | 'light' | 'dark';
+export type SoundLevel = 'off' | 'subtle' | 'crisp';
 export type SetType = 'working' | 'warmup' | 'drop' | 'failure';
 export type ProfileGoal = 'Strength' | 'Hypertrophy' | 'Recomp' | 'General';
+export type GymSetup = 'full_gym' | 'barbell_db' | 'home_db';
 
 export type CanonicalMuscleId =
   | 'chest'
@@ -268,6 +271,8 @@ export interface VaultBundle {
   readonly version: string;
   readonly schemaVersion: number;
   readonly exportedAt: string;
+  readonly exportedAtMs?: number;
+  readonly checksum?: string;
   readonly theme: ThemeMode;
   readonly activeProfileId: string;
   readonly profiles: readonly UserProfile[];
@@ -281,6 +286,7 @@ export interface BackupDryRunSummary {
   readonly schemaVersion: number;
   readonly sourceApp: string;
   readonly exportedAt: string | null;
+  readonly checksumStatus?: 'verified' | 'legacy_unverified';
   readonly profilesCount: number;
   readonly workoutsAdded: number;
   readonly workoutsUpdated: number;

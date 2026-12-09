@@ -11,10 +11,10 @@ import { PosterStudioScreen } from '../../app/history/PosterStudioScreen';
 import { PlanCalibrationSheet } from '../../app/programs/PlanCalibrationSheet';
 import { SplitSimulatorScreen } from '../../app/programs/SplitSimulatorScreen';
 import { SettingsVaultScreen } from '../../app/settings/SettingsVaultScreen';
-import { TrainFreshSheet } from '../../app/train/TrainFreshSheet';
 import { TrainScreen } from '../../app/train/TrainScreen';
 import { ActiveWorkoutScreen } from '../../app/workout/ActiveWorkoutScreen';
 import { FinishWorkoutChainSheet } from '../../app/workout/FinishWorkoutChainSheet';
+import { PreWorkoutPreviewSheet } from '../../app/workout/PreWorkoutPreviewSheet';
 import type { VaultRepository } from '../../src/data/vaultRepository';
 import { passport } from '../../src/domain';
 import {
@@ -30,7 +30,6 @@ import { ArchivalPixelSeal, EarnedVfxBurst, ToastProvider } from '../../src/kit'
 import { AppNavigator } from '../../src/navigation/AppNavigator';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
-import { useReadinessStore } from '../../src/state/readinessStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
 import { ThemeProvider } from '../../src/theme';
 
@@ -108,7 +107,6 @@ describe('Phase 4: Reduce Motion, Stepper Coalescing, 30k-Set Scale & Dual Theme
       soundEnabled: false,
       onboardingCompleted: true,
     });
-    useReadinessStore.getState().hydrateMode('steady');
     useV3EnginesStore.getState().reset();
     useActiveSessionStore.setState({
       status: 'ready',
@@ -147,7 +145,6 @@ describe('Phase 4: Reduce Motion, Stepper Coalescing, 30k-Set Scale & Dual Theme
             <TrainScreen
               onStartWorkout={() => {}}
               onOpenSettings={() => {}}
-              onOpenFreshGuide={() => {}}
               onOpenLiftDossier={() => {}}
             />
             <ActiveWorkoutScreen onMinimize={() => {}} onWorkoutFinished={() => {}} />
@@ -269,7 +266,6 @@ describe('Phase 4: Reduce Motion, Stepper Coalescing, 30k-Set Scale & Dual Theme
             <TrainScreen
               onStartWorkout={onStartWorkout}
               onOpenSettings={() => {}}
-              onOpenFreshGuide={() => {}}
             />
           </NavigationContainer>
         </ThemeProvider>
@@ -565,7 +561,7 @@ describe('Phase 4: Reduce Motion, Stepper Coalescing, 30k-Set Scale & Dual Theme
     });
 
     await fireEvent.press(screen.getByTestId('finish-duration-plus-btn'));
-    expect(screen.getByTestId('finish-duration-value').props.children).toBe('25 min');
+    expect(screen.getByTestId('finish-duration-value').props.children).toBe('25\u00A0min');
 
     await act(async () => {
       await fireEvent.press(screen.getByTestId('finish-confirm-save-btn'));
@@ -573,10 +569,10 @@ describe('Phase 4: Reduce Motion, Stepper Coalescing, 30k-Set Scale & Dual Theme
 
     const saved = useActiveSessionStore.getState().lastCompletedSummary?.workout;
     expect(saved?.durationMinutes).toBe(25);
-    expect(screen.getByText('400 kg')).toBeTruthy();
+    expect(screen.getByText('400\u00A0kg')).toBeTruthy();
   });
 
-  it('starts empty fallback from Train when no program days exist and guards active session replace', async () => {
+  it('starts empty fallback from Train when no program days exist and launches PreWorkoutPreviewSheet cleanly', async () => {
     const emptyProgProfile = {
       ...makeStressProfile(1),
       program: {
@@ -591,39 +587,45 @@ describe('Phase 4: Reduce Motion, Stepper Coalescing, 30k-Set Scale & Dual Theme
     });
 
     const onStartSpy = jest.fn();
-    await render(
+    const firstRender = await render(
       <SafeAreaProvider>
         <ThemeProvider mode="dark">
           <NavigationContainer>
-            <TrainScreen onStartWorkout={onStartSpy} />
+            <TrainScreen onStartWorkout={onStartSpy} onOpenSettings={() => {}} />
           </NavigationContainer>
         </ThemeProvider>
       </SafeAreaProvider>
     );
 
-    await act(async () => {
-      await fireEvent.press(screen.getByTestId('train-start-workout-btn'));
-    });
+    await fireEvent.press(screen.getByTestId('train-start-workout-btn'));
     expect(useActiveSessionStore.getState().activeSession).not.toBeNull();
     expect(onStartSpy).toHaveBeenCalledTimes(1);
+    await firstRender.unmount();
 
-    // Quick Fresh Sheet requires explicit 2-tap confirmation when an active session is already running
-    const onStartedFresh = jest.fn();
+    // PreWorkoutPreviewSheet renders planned lifts and launches session on Begin Workout
+    const fullProfile = makeStressProfile(1);
+    useActiveSessionStore.setState({
+      status: 'ready',
+      profile: fullProfile,
+      activeSession: null,
+    });
+    const onStartedPreview = jest.fn();
     await render(
       <SafeAreaProvider>
         <ThemeProvider mode="dark">
-          <TrainFreshSheet visible onDismiss={() => {}} onStarted={onStartedFresh} />
+          <PreWorkoutPreviewSheet
+            visible
+            day={fullProfile.program.days[0]!}
+            dateKey={getLocalDateKey(Date.now())}
+            onDismiss={() => {}}
+            onBeganWorkout={onStartedPreview}
+          />
         </ThemeProvider>
       </SafeAreaProvider>
     );
     await act(async () => {});
-    await fireEvent.press(screen.getByTestId('fresh-start-btn'));
-    expect(screen.getByTestId('fresh-replace-warning')).toBeTruthy();
-    expect(onStartedFresh).toHaveBeenCalledTimes(0);
-
-    await act(async () => {
-      await fireEvent.press(screen.getByTestId('fresh-start-btn'));
-    });
-    expect(onStartedFresh).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByTestId('preview-begin-workout-btn'));
+    expect(onStartedPreview).toHaveBeenCalledTimes(1);
+    expect(useActiveSessionStore.getState().activeSession).not.toBeNull();
   });
 });

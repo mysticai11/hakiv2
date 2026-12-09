@@ -231,7 +231,6 @@ describe('UI/UX Fix List, Ghost-Touch Gate & Responsive Matrix', () => {
               <TrainScreen
                 onStartWorkout={() => {}}
                 onOpenSettings={() => {}}
-                onOpenFreshGuide={() => {}}
               />
               <ProgramsScreen
                 onOpenSplitSimulator={() => {}}
@@ -246,7 +245,7 @@ describe('UI/UX Fix List, Ghost-Touch Gate & Responsive Matrix', () => {
 
     expect(screen.queryByTestId('train-readiness-cycle-btn')).toBeNull();
     expect(screen.getByText('Body weight')).toBeTruthy();
-    expect(screen.getByText('3 planned workouts per cycle')).toBeTruthy();
+    expect(screen.getByText('3\u00A0training days   4\u00A0recovery days')).toBeTruthy();
   });
 
   it.each([
@@ -269,7 +268,6 @@ describe('UI/UX Fix List, Ghost-Touch Gate & Responsive Matrix', () => {
                 <TrainScreen
                   onStartWorkout={() => {}}
                   onOpenSettings={() => {}}
-                  onOpenFreshGuide={() => {}}
                 />
                 <HistoryScreen
                   onOpenWorkoutDetail={() => {}}

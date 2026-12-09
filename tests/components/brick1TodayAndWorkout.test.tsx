@@ -7,7 +7,6 @@ import { ActiveWorkoutScreen } from '../../app/workout/ActiveWorkoutScreen';
 import { createFullBody3DayProgram, getLocalDateKey } from '../../src/domain/program';
 import { useActiveSessionStore } from '../../src/state/activeSessionStore';
 import { usePreferencesStore } from '../../src/state/preferencesStore';
-import { useReadinessStore } from '../../src/state/readinessStore';
 import { useV3EnginesStore } from '../../src/state/v3EnginesStore';
 import { ToastProvider } from '../../src/kit';
 import { ThemeProvider } from '../../src/theme';
@@ -77,7 +76,6 @@ describe('Brick 1: Today telemetry, Weigh-In, Quick Fresh, LiftMenu & FinishWork
       onboardingCompleted: true,
       trainingInsightsEnabled: true,
     });
-    useReadinessStore.getState().hydrateMode('steady');
     useV3EnginesStore.setState({
       hydrated: true,
       strategyAssignments: {},
@@ -107,7 +105,7 @@ describe('Brick 1: Today telemetry, Weigh-In, Quick Fresh, LiftMenu & FinishWork
     jest.useRealTimers();
   });
 
-  it('renders 1-line telemetry strip, Weigh-In sheet stepper, and Quick Fresh builder on TrainScreen', async () => {
+  it('renders 1-line telemetry strip, Weigh-In sheet stepper, and Always-First Pre-Workout Preview on TrainScreen', async () => {
     const onStartWorkout = jest.fn();
     await render(
       <SafeAreaProvider>
@@ -116,7 +114,6 @@ describe('Brick 1: Today telemetry, Weigh-In, Quick Fresh, LiftMenu & FinishWork
             <TrainScreen
               onStartWorkout={onStartWorkout}
               onOpenSettings={() => {}}
-              onOpenFreshGuide={() => {}}
               onOpenLiftDossier={() => {}}
             />
           </NavigationContainer>
@@ -134,10 +131,12 @@ describe('Brick 1: Today telemetry, Weigh-In, Quick Fresh, LiftMenu & FinishWork
     await fireEvent.press(screen.getByTestId('weigh-in-save-btn'));
     expect(useActiveSessionStore.getState().profile?.weights.length).toBeGreaterThanOrEqual(2);
 
-    // Open Quick Fresh Workout sheet & build fresh workout
-    await fireEvent.press(screen.getByTestId('train-quick-fresh-btn'));
-    expect(screen.getByTestId('train-fresh-sheet')).toBeTruthy();
-    await fireEvent.press(screen.getByTestId('fresh-start-btn'));
+    // Open Always-First Pre-Workout Preview sheet & begin workout
+    await fireEvent.press(screen.getByTestId('train-start-workout-btn'));
+    expect(screen.getByTestId('preview-begin-workout-btn')).toBeTruthy();
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('preview-begin-workout-btn'));
+    });
     expect(useActiveSessionStore.getState().activeSession).not.toBeNull();
     expect(onStartWorkout).toHaveBeenCalledTimes(1);
   });

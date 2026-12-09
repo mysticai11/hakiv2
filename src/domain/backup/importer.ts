@@ -9,6 +9,7 @@
 
 import { LOAD_MODES, SET_CONTEXT_TAGS, type LoadMode, type SetContextTag } from '../core/types';
 import { createFullBody3DayProgram, deriveProgramTargets, programToSplitShape } from '../program';
+import { verifyVaultPayloadChecksum } from './sha256';
 import type {
   BackupDryRunSummary,
   ExerciseDefinition,
@@ -278,13 +279,26 @@ export function normalizeIncomingVaultPayload(raw: Record<string, unknown>): {
       ? (raw.settings as Record<string, unknown>)
       : undefined;
 
+  const exportedAt = asString(raw.exportedAt) || new Date(0).toISOString();
+  const parsedExportMs = Date.parse(exportedAt);
+  const exportedAtMs =
+    typeof raw.exportedAtMs === 'number' && Number.isFinite(raw.exportedAtMs)
+      ? raw.exportedAtMs
+      : Number.isFinite(parsedExportMs)
+        ? parsedExportMs
+        : 0;
+
   return {
     sourceApp,
     bundle: {
       app: 'haki',
-      version: asString(raw.version) || '3.0.0',
+      version: asString(raw.version) || '4.0.0',
       schemaVersion: asNumber(raw.schemaVersion, 3),
-      exportedAt: asString(raw.exportedAt) || new Date(0).toISOString(),
+      exportedAt,
+      exportedAtMs,
+      ...(typeof raw.checksum === 'string' && raw.checksum.trim()
+        ? { checksum: raw.checksum.trim().toLowerCase() }
+        : {}),
       theme: raw.theme === 'light' ? 'light' : 'dark',
       activeProfileId,
       profiles,
@@ -326,6 +340,13 @@ export function planVaultRestore(
   incomingRaw: Record<string, unknown>,
   mode: RestoreMode = 'merge'
 ): RestorePlan {
+  const checksumCheck = verifyVaultPayloadChecksum(incomingRaw);
+  if (checksumCheck.status === 'mismatch') {
+    throw new Error(
+      'Backup integrity check failed (SHA-256 checksum mismatch). Your saved workouts were not modified.'
+    );
+  }
+
   const { bundle: incoming, sourceApp } = normalizeIncomingVaultPayload(incomingRaw);
   const existingWorkoutsTotal = existingBundle.profiles.reduce((sum, p) => sum + p.workouts.length, 0);
 
@@ -343,6 +364,7 @@ export function planVaultRestore(
         schemaVersion: incoming.schemaVersion,
         sourceApp,
         exportedAt: incoming.exportedAt || null,
+        checksumStatus: checksumCheck.status,
         profilesCount: incoming.profiles.length,
         workoutsAdded: incomingWorkouts.length,
         workoutsUpdated: 0,
@@ -422,8 +444,20 @@ export function planVaultRestore(
     existingProfileMap.set(cur.id, {
       ...cur,
       workouts: Array.from(workoutMap.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey)),
-      weights: Array.from(weightMap.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey)),
-      measurements: Array.from(measMap.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey)),
+      weights: Array.from(weightMap.values()).sort((a, b) => {
+        const byDate = b.dateKey.localeCompare(a.dateKey);
+        if (byDate !== 0) return byDate;
+        const byCreated = (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+        if (byCreated !== 0) return byCreated;
+        return b.id.localeCompare(a.id);
+      }),
+      measurements: Array.from(measMap.values()).sort((a, b) => {
+        const byDate = b.dateKey.localeCompare(a.dateKey);
+        if (byDate !== 0) return byDate;
+        const byCreated = (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+        if (byCreated !== 0) return byCreated;
+        return b.id.localeCompare(a.id);
+      }),
       customExercises: Array.from(customMap.values()),
     });
   }
@@ -448,6 +482,7 @@ export function planVaultRestore(
       schemaVersion: incoming.schemaVersion,
       sourceApp,
       exportedAt: incoming.exportedAt || null,
+      checksumStatus: checksumCheck.status,
       profilesCount: incoming.profiles.length,
       workoutsAdded,
       workoutsUpdated,

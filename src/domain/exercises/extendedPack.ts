@@ -19,4 +19,16 @@ export const EXTENDED_EXERCISE_PACK: readonly ExerciseDefinition[] = [
   { id: 'db_rdl', legacyIds: [], name: 'Dumbbell Romanian Deadlift', primaryMuscle: 'hamstrings', secondaryMuscle: 'glutes', movementPattern: 'hinge', equipment: 'dumbbell', bilateralDumbbell: true, swapGroup: 'hinge', sets: 3, reps: '8-12', rest: 90, cue: 'Dumbbells slide down the thighs, hips travel back', aliases: ['db rdl', 'dumbbell rdl'] },
   { id: 'db_hip_thrust', legacyIds: [], name: 'Dumbbell Hip Thrust', primaryMuscle: 'glutes', secondaryMuscle: 'hamstrings', movementPattern: 'hinge', equipment: 'dumbbell', swapGroup: 'glute_drive', sets: 3, reps: '10-15', rest: 90, cue: 'Dumbbell across the hips, pause at lockout', aliases: ['db hip thrust'] },
   { id: 'db_calf_raise', legacyIds: [], name: 'Dumbbell Calf Raise', primaryMuscle: 'calves', movementPattern: 'isolation', equipment: 'dumbbell', bilateralDumbbell: true, swapGroup: 'calf_raise', sets: 3, reps: '12-20', rest: 45, cue: 'Hold dumbbells at your sides, deep stretch', aliases: ['db calf raise'] },
+  { id: 'barbell_shrug', legacyIds: [], name: 'Barbell Shrugs', primaryMuscle: 'back', secondaryMuscle: 'shoulders', movementPattern: 'pull_vertical', equipment: 'barbell', swapGroup: 'traps', sets: 3, reps: '10-15', rest: 75, cue: 'Elevate shoulders straight toward ears, pause 1 second at top', aliases: ['bb shrugs', 'shrugs', 'barbell shrugs', 'trap shrugs'] },
+  { id: 'db_shrug', legacyIds: [], name: 'Dumbbell Shrugs', primaryMuscle: 'back', secondaryMuscle: 'shoulders', movementPattern: 'pull_vertical', equipment: 'dumbbell', bilateralDumbbell: true, swapGroup: 'traps', sets: 3, reps: '12-15', rest: 60, cue: 'Hold dumbbells cleanly at sides, shrug straight up without rolling', aliases: ['db shrugs', 'dumbbell shrugs'] },
+  { id: 'upright_row', legacyIds: [], name: 'Barbell Upright Row', primaryMuscle: 'shoulders', secondaryMuscle: 'back', movementPattern: 'pull_vertical', equipment: 'barbell', swapGroup: 'traps', sets: 3, reps: '10-12', rest: 75, cue: 'Shoulder-width grip, lead elbows up to chest height', aliases: ['upright rows', 'bb upright row', 'cable upright row'] },
+  { id: 'barbell_high_pull', legacyIds: [], name: 'Barbell High Pull', primaryMuscle: 'back', secondaryMuscle: 'shoulders', movementPattern: 'pull_vertical', equipment: 'barbell', swapGroup: 'traps', sets: 3, reps: '6-10', rest: 120, cue: 'Explosive hip drive, pull bar high toward upper chest', aliases: ['high pulls', 'snatch grip high pull'] },
 ];
+
+export function isTrapTargetedExercise(def: Pick<ExerciseDefinition, 'id' | 'name' | 'swapGroup'>): boolean {
+  if (def.swapGroup === 'traps') return true;
+  if (def.id === 'face_pull' || def.id === 'barbell_shrug' || def.id === 'db_shrug' || def.id === 'upright_row' || def.id === 'barbell_high_pull') {
+    return true;
+  }
+  return /\b(?:shrugs?|upright\s+rows?|high\s+pulls?|face\s+pulls?|traps?)\b/i.test(def.name);
+}

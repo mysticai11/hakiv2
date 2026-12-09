@@ -131,12 +131,12 @@ function QueueLiftPill({
           {
             minHeight: 36,
             backgroundColor: isActive
-              ? palette.accent
+              ? palette.ctaFill
               : done
                 ? palette.sageSoft
                 : palette.surface,
             borderColor: isActive
-              ? palette.accentBorder
+              ? palette.ctaFill
               : done
                 ? palette.sage
                 : palette.hairline,
@@ -200,7 +200,7 @@ export function BottomMagneticQueueDeck({
   const { height: windowHeight } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
 
-  const tickerScrollRef = useRef<ScrollView | null>(null);
+  const tickerScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const stripWidthRef = useRef(0);
   const chipLayoutsRef = useRef<Record<number, { x: number; width: number }>>({});
 
@@ -739,6 +739,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     flexShrink: 0,
   },
+  counterCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   microGrabber: {
     width: 10,
     height: 3,
@@ -754,6 +758,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  tickerChipContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
   rightEdgeFade: {
     position: 'absolute',

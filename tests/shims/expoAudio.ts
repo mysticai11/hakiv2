@@ -4,6 +4,7 @@ export interface MockAudioPlayer {
   remove: () => void;
   release: () => void;
   seekTo: (seconds: number) => Promise<void>;
+  volume?: number;
 }
 
 let lastCreatedPlayer: MockAudioPlayer | null = null;
@@ -18,6 +19,7 @@ export function createAudioPlayer(_source?: unknown): MockAudioPlayer {
     remove: () => undefined,
     release: () => undefined,
     seekTo: async () => undefined,
+    volume: 1,
   };
   lastCreatedPlayer = player;
   return player;

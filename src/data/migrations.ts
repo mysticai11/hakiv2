@@ -124,7 +124,7 @@ function extractLegacySetDomainId(rowId: string, setNumber: number): string {
   return rowId;
 }
 
-export const LATEST_SCHEMA_VERSION = 4;
+export const LATEST_SCHEMA_VERSION = 5;
 
 export const MIGRATIONS: readonly SchemaMigration[] = [
   {
@@ -494,9 +494,38 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       await ensureColumnExists(tx, 'workout_sets', 'context_tags', 'TEXT');
     },
   },
+  {
+    version: 5,
+    name: 'add_year3_composite_indexes_and_total_ordering',
+    run: async (tx) => {
+      await execStatements(
+        tx,
+        `
+        CREATE INDEX IF NOT EXISTS idx_workouts_profile_date_end
+          ON workouts(profile_id, date_key DESC, end_time DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_workout_exercises_exid
+          ON workout_exercises(exercise_id, workout_id);
+        CREATE INDEX IF NOT EXISTS idx_workout_sets_completed
+          ON workout_sets(workout_exercise_id, completed_at_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_weight_entries_order
+          ON weight_entries(profile_id, date_key DESC, created_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_measurement_entries_order
+          ON measurement_entries(profile_id, date_key DESC, created_at DESC, id DESC);
+        `
+      );
+    },
+  },
 ];
 
-export async function runMigrations(db: DatabasePort): Promise<number> {
+export interface RunMigrationsOptions {
+  /** Optional pre-migration snapshot hook (e.g. copy haki.db -> haki.db.pre-v5.bak on native SQLite). */
+  readonly onBeforeMigration?: (fromVersion: number, toVersion: number) => Promise<void>;
+}
+
+export async function runMigrations(
+  db: DatabasePort,
+  options: RunMigrationsOptions = {}
+): Promise<number> {
   await execStatements(db, SQLITE_WAL_PRAGMAS);
   await db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -512,9 +541,14 @@ export async function runMigrations(db: DatabasePort): Promise<number> {
   const applied = new Set(appliedRows.map((r) => Number(r.version)));
 
   let latestVersion = appliedRows.length > 0 ? Number(appliedRows[appliedRows.length - 1]!.version) : 0;
+  const pending = MIGRATIONS.filter((m) => !applied.has(m.version));
 
-  for (const migration of MIGRATIONS) {
-    if (applied.has(migration.version)) continue;
+  if (pending.length > 0 && options.onBeforeMigration) {
+    const targetVersion = pending[pending.length - 1]!.version;
+    await options.onBeforeMigration(latestVersion, targetVersion);
+  }
+
+  for (const migration of pending) {
     await db.withTransaction(async (tx) => {
       await migration.run(tx);
       await tx.run(
@@ -523,6 +557,10 @@ export async function runMigrations(db: DatabasePort): Promise<number> {
       );
     });
     latestVersion = migration.version;
+  }
+
+  if (latestVersion > 0) {
+    await db.exec(`PRAGMA user_version = ${Math.floor(latestVersion)};`);
   }
 
   return latestVersion;

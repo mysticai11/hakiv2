@@ -56,9 +56,39 @@ export default function App(): React.JSX.Element {
   const setThemeMode = useActiveSessionStore((s) => s.setThemeMode);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [boundaryKey, setBoundaryKey] = useState(0);
+  const [emergencyBackupStatus, setEmergencyBackupStatus] = useState<string | null>(null);
+
+  const handleEmergencyBackup = useCallback(async () => {
+    setEmergencyBackupStatus('Preparing emergency backup…');
+    try {
+      const repo = await getPlatformVaultRepository();
+      const bundle = await repo.exportVaultBundle(new Date().toISOString());
+      const payload = JSON.stringify(bundle, null, 2);
+      if (Platform.OS === 'web') {
+        setEmergencyBackupStatus(`Emergency snapshot ready (${bundle.profiles.length} profile).`);
+        return;
+      }
+      const FileSystem = await import('expo-file-system/legacy');
+      const Sharing = await import('expo-sharing');
+      const targetUri = `${FileSystem.cacheDirectory ?? ''}haki_emergency_backup.json`;
+      await FileSystem.writeAsStringAsync(targetUri, payload, {
+        encoding: FileSystem.EncodingType.UTF8,
+      });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(targetUri, {
+          mimeType: 'application/json',
+          dialogTitle: 'Export HAKI Emergency Backup',
+        });
+      }
+      setEmergencyBackupStatus('Emergency backup exported.');
+    } catch {
+      setEmergencyBackupStatus('Could not read local storage for emergency export.');
+    }
+  }, []);
 
   const initAndHydrate = useCallback(async () => {
     setRenderError(null);
+    setEmergencyBackupStatus(null);
     useActiveSessionStore.setState({ status: 'loading', errorMessage: null });
     try {
       const repo = await getPlatformVaultRepository();
@@ -125,6 +155,8 @@ export default function App(): React.JSX.Element {
                       mode={theme}
                       vaultStatus={renderError ? 'error' : storeStatus}
                       errorMessage={renderError ?? errorMessage}
+                      onEmergencyBackup={() => void handleEmergencyBackup()}
+                      emergencyBackupStatus={emergencyBackupStatus}
                       onRetry={() => {
                         setRenderError(null);
                         setBoundaryKey((k) => k + 1);

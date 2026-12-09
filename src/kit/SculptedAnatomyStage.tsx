@@ -26,6 +26,7 @@ import backDarkImg from '../../assets/anatomy/back_dark.png';
 import backLightImg from '../../assets/anatomy/back_light.png';
 import frontDarkImg from '../../assets/anatomy/front_dark.png';
 import frontLightImg from '../../assets/anatomy/front_light.png';
+import type { FatigueRegionId, RegionRecoveryState } from '../domain/fatigue';
 import {
   ANATOMY_VIEWBOX_HEIGHT,
   ANATOMY_VIEWBOX_WIDTH,
@@ -54,6 +55,23 @@ interface SkiaAnatomyDeps {
     height: number;
     fit?: 'contain';
     children?: React.ReactNode;
+  }>;
+  readonly Mask?: React.ComponentType<{
+    mode?: 'alpha' | 'luminance';
+    mask: React.ReactNode;
+    children?: React.ReactNode;
+  }>;
+  readonly Group?: React.ComponentType<{
+    transform?: readonly object[];
+    blendMode?: string;
+    children?: React.ReactNode;
+  }>;
+  readonly Path?: React.ComponentType<{
+    path: string;
+    color?: string;
+    opacity?: number;
+    style?: 'fill' | 'stroke';
+    strokeWidth?: number;
   }>;
   readonly RuntimeShader: React.ComponentType<{
     source: unknown;
@@ -103,6 +121,14 @@ export function shouldAcceptAnatomyTap(params: {
   return dist < 6;
 }
 
+interface SkiaTintRegion {
+  readonly id: string;
+  readonly paths: readonly string[];
+  readonly color: string;
+  readonly opacity: number;
+  readonly selected: boolean;
+}
+
 function VolumetricSkiaFigure({
   deps,
   source,
@@ -112,6 +138,8 @@ function VolumetricSkiaFigure({
   rotationDeg,
   isDark,
   highlightYNorm,
+  tintRegions,
+  accentColor,
 }: {
   readonly deps: SkiaAnatomyDeps;
   readonly source: number;
@@ -121,6 +149,8 @@ function VolumetricSkiaFigure({
   readonly rotationDeg: SharedValue<number>;
   readonly isDark: boolean;
   readonly highlightYNorm: number;
+  readonly tintRegions: readonly SkiaTintRegion[];
+  readonly accentColor: string;
 }): React.JSX.Element | null {
   const skImage = deps.useImage(source);
   const uniforms = useDerivedValue(() => {
@@ -137,12 +167,45 @@ function VolumetricSkiaFigure({
   }, [width, height, isDark, highlightYNorm, rotationDeg]);
 
   if (!skImage) return null;
-  const { Canvas, Image: SkImageNode, RuntimeShader } = deps;
+  const { Canvas, Image: SkImageNode, RuntimeShader, Mask, Group, Path: SkPath } = deps;
+  const scaleX = width / ANATOMY_VIEWBOX_WIDTH;
+  const scaleY = height / ANATOMY_VIEWBOX_HEIGHT;
+
   return (
     <Canvas style={{ position: 'absolute', width, height }} pointerEvents="none">
       <SkImageNode image={skImage} x={0} y={0} width={width} height={height} fit="contain">
         <RuntimeShader source={effect} uniforms={uniforms} />
       </SkImageNode>
+      {Mask && Group && SkPath && tintRegions.length > 0 ? (
+        <Mask
+          mode="alpha"
+          mask={<SkImageNode image={skImage} x={0} y={0} width={width} height={height} fit="contain" />}
+        >
+          <Group
+            transform={[{ scaleX }, { scaleY }]}
+            blendMode={isDark ? 'screen' : 'multiply'}
+          >
+            {tintRegions.map((reg) =>
+              reg.paths.map((d, idx) => (
+                <React.Fragment key={`${reg.id}-${idx}`}>
+                  {reg.opacity > 0 ? (
+                    <SkPath path={d} color={reg.color} opacity={reg.opacity} style="fill" />
+                  ) : null}
+                  {reg.selected ? (
+                    <SkPath
+                      path={d}
+                      color={accentColor}
+                      opacity={0.72}
+                      style="stroke"
+                      strokeWidth={1.1}
+                    />
+                  ) : null}
+                </React.Fragment>
+              ))
+            )}
+          </Group>
+        </Mask>
+      ) : null}
     </Canvas>
   );
 }
@@ -154,6 +217,8 @@ const SCULPTED_FIGURES = {
   backLight: backLightImg,
 } as const;
 
+const decodedPlateCache = new Set<unknown>();
+
 export interface SculptedAnatomyStageProps {
   readonly side: AnatomySide;
   readonly onChangeSide: (nextSide: AnatomySide) => void;
@@ -161,6 +226,8 @@ export interface SculptedAnatomyStageProps {
   readonly focusSetsSummary: string;
   readonly focusRestSummary: string;
   readonly onInspectMuscle: (region: AnatomyRegionSpec) => void;
+  /** Optional 14-region recovery state map powering the 3-state studio recovery tint. */
+  readonly recoveryMap?: Readonly<Record<FatigueRegionId, RegionRecoveryState>>;
   /** Hides the built-in sub-header toggle (preferred for 3D turntable home stage). */
   readonly hideSubHeader?: boolean;
 }
@@ -211,6 +278,7 @@ export function SculptedAnatomyStage({
   focusSetsSummary,
   focusRestSummary,
   onInspectMuscle,
+  recoveryMap,
   hideSubHeader = false,
 }: SculptedAnatomyStageProps): React.JSX.Element {
   const { mode, palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
@@ -630,23 +698,101 @@ export function SculptedAnatomyStage({
               <Image
                 source={figureSource}
                 resizeMode="contain"
+                onLoad={() => {
+                  decodedPlateCache.add(figureSource);
+                }}
                 style={{
                   width: figWidth,
                   height: figHeight,
                 }}
               />
-              {skiaAnatomyDeps && volumetricEffect && !reducedMotion && typeof figureSource === 'number' ? (
-                <VolumetricSkiaFigure
-                  deps={skiaAnatomyDeps}
-                  source={figureSource}
-                  effect={volumetricEffect}
-                  width={figWidth}
-                  height={figHeight}
-                  rotationDeg={rotationDeg}
-                  isDark={mode === 'dark'}
-                  highlightYNorm={highlightYNorm}
-                />
-              ) : null}
+              {(() => {
+                const regionList = side === 'front' ? FRONT_ANATOMY_REGIONS : BACK_ANATOMY_REGIONS;
+                const tintRegions: SkiaTintRegion[] = [];
+                for (const region of regionList) {
+                  const rec = recoveryMap?.[region.id as FatigueRegionId];
+                  const freshness = rec?.freshnessPct ?? 100;
+                  const isSelected = region.id === activeRegion?.id;
+                  const color =
+                    freshness < 50
+                      ? palette.muscleFatigued
+                      : freshness < 85
+                        ? palette.muscleRecovering
+                        : 'none';
+                  const opacity =
+                    freshness < 50
+                      ? mode === 'dark'
+                        ? 0.56
+                        : 0.44
+                      : freshness < 85
+                        ? mode === 'dark'
+                          ? 0.44
+                          : 0.32
+                        : 0;
+                  if (color !== 'none' || isSelected) {
+                    tintRegions.push({
+                      id: region.id,
+                      paths: region.paths,
+                      color: color === 'none' ? palette.accent : color,
+                      opacity,
+                      selected: isSelected,
+                    });
+                  }
+                }
+
+                const useSkiaMasked = Boolean(
+                  skiaAnatomyDeps &&
+                    skiaAnatomyDeps.Mask &&
+                    skiaAnatomyDeps.Group &&
+                    skiaAnatomyDeps.Path &&
+                    volumetricEffect &&
+                    !reducedMotion &&
+                    typeof figureSource === 'number'
+                );
+
+                return (
+                  <>
+                    {skiaAnatomyDeps && volumetricEffect && !reducedMotion && typeof figureSource === 'number' ? (
+                      <VolumetricSkiaFigure
+                        deps={skiaAnatomyDeps}
+                        source={figureSource}
+                        effect={volumetricEffect}
+                        width={figWidth}
+                        height={figHeight}
+                        rotationDeg={rotationDeg}
+                        isDark={mode === 'dark'}
+                        highlightYNorm={highlightYNorm}
+                        tintRegions={tintRegions}
+                        accentColor={palette.accent}
+                      />
+                    ) : null}
+
+                    {!useSkiaMasked ? (
+                      <Svg
+                        pointerEvents="none"
+                        width={figWidth}
+                        height={figHeight}
+                        viewBox={side === 'front' ? '20 13 200 456' : '22 14 196 476'}
+                        style={StyleSheet.absoluteFill}
+                      >
+                        {tintRegions.map((reg) =>
+                          reg.paths.map((d, idx) => (
+                            <Path
+                              key={`${reg.id}-${idx}`}
+                              d={d}
+                              fill={reg.opacity > 0 ? reg.color : 'none'}
+                              fillOpacity={reg.opacity}
+                              stroke={reg.selected ? palette.accent : 'none'}
+                              strokeWidth={reg.selected ? 1.1 : 0}
+                              strokeOpacity={reg.selected ? 0.68 : 0}
+                            />
+                          ))
+                        )}
+                      </Svg>
+                    ) : null}
+                  </>
+                );
+              })()}
             </Animated.View>
 
             {/* Cosine-Faded Monochrome/Ink Elbow Leader & Focus Halo (fades smoothly during 3D spin) */}
@@ -726,10 +872,10 @@ export function SculptedAnatomyStage({
               </View>
             </Animated.View>
 
-            {/* Quiet Turntable Orientation Hint + Crimson/Sage Heat-Map Legend (`B7`) */}
+            {/* Quiet Turntable Orientation Hint + 3-State Studio Recovery Legend */}
             <View pointerEvents="none" style={[styles.hintCorner, { start: spacing.xl, bottom: spacing.sm, gap: 3 }]}>
               <View style={styles.legendPair}>
-                <View style={[styles.legendDotFilled, { backgroundColor: palette.muscleLoaded }]} />
+                <View style={[styles.legendDotOpen, { borderColor: palette.inkSecondary, marginStart: 0 }]} />
                 <Text
                   style={{
                     color: palette.inkSecondary,
@@ -737,12 +883,12 @@ export function SculptedAnatomyStage({
                     fontSize: typeScale.monoMicro.fontSize,
                   }}
                 >
-                  Loaded
+                  Fresh
                 </Text>
                 <View
                   style={[
                     styles.legendDotFilled,
-                    { backgroundColor: palette.muscleFresh, marginStart: 6 },
+                    { backgroundColor: palette.muscleRecovering, marginStart: 6 },
                   ]}
                 />
                 <Text
@@ -752,7 +898,22 @@ export function SculptedAnatomyStage({
                     fontSize: typeScale.monoMicro.fontSize,
                   }}
                 >
-                  Fresh
+                  Recovering
+                </Text>
+                <View
+                  style={[
+                    styles.legendDotFilled,
+                    { backgroundColor: palette.muscleFatigued, marginStart: 6 },
+                  ]}
+                />
+                <Text
+                  style={{
+                    color: palette.inkSecondary,
+                    fontFamily: fonts.monoRegular,
+                    fontSize: typeScale.monoMicro.fontSize,
+                  }}
+                >
+                  Worked
                 </Text>
               </View>
               <Text

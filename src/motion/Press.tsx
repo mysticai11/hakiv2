@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
+  AppState,
   Platform,
   Pressable,
   type AccessibilityRole,
@@ -13,20 +14,19 @@ import {
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  Easing,
+  cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withDelay,
-  withSequence,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { haptic } from './haptics';
 import { dur, press as pressTokens, spring } from './tokens';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const MAX_TILT_DEG = 1.4;
 
 export interface PressProps {
   readonly onPress?: () => void;
@@ -35,13 +35,15 @@ export interface PressProps {
   /** Touch down / touch up (also fires on cancel). Use with `useHoldRepeat` for steppers. */
   readonly onPressIn?: () => void;
   readonly onPressOut?: () => void;
-  /** Scale-down amount: buttons ~0.06, cards ~0.038 (use tokens). */
+  /** Scale-down amount: buttons ~0.045, cards ~0.022 (use tokens). */
   readonly depth?: number;
   /** Semantic shortcut that maps `'none' | 'button' | 'card'` when `depth` is omitted. */
   readonly scaleOnTap?: 'none' | 'button' | 'card';
-  /** Max 3D perspective tilt in degrees; 0 disables. Cards use `press.tiltCard`. */
+  /** Max 3D perspective tilt in degrees (strictly clamped <= 1.4deg; forced 0 inside scroll lists). */
   readonly tilt?: number;
-  /** Physical downward depression in dp on press; defaults automatically from `scaleOnTap`. */
+  /** Locks tilt to 0deg and applies a 35ms / 8dp scroll-intent guard for ScrollView/FlatList rows. */
+  readonly inScrollList?: boolean;
+  /** Physical downward Z-depression in dp on press (+1.5dp to +2.0dp). */
   readonly displaceY?: number;
   /** Minimum ms between accepted commits to protect against accidental double-taps (0 disables). */
   readonly debounceMs?: number;
@@ -61,12 +63,13 @@ export interface PressProps {
 }
 
 /**
- * Canonical 120Hz tactile pressable for HAKI:
- * - Volume-preserving squash (`sy = 1 - depth * d`, `sx = 1 + (1 - sy) * 0.44`) + physical depression (`translateY`).
- * - Subtle hover elevation on Web + 3D perspective corner tilt (`perspective: 800`, `rotateX`/`rotateY`).
- * - Stable ref-backed callbacks so parent re-renders (e.g., 1s workout clocks) NEVER drop taps.
- * - Uses native `Pressable` on Web (zero RNGH pointerCapture / Modal / ScrollView conflicts) and
- *   UI-thread RNGH `Gesture.Tap()` + Reanimated worklets on iOS/Android.
+ * Canonical 120Hz machined hardware tactile pressable for HAKI:
+ * - Physical Z-travel (+1.5dp..+2.0dp) + volume-preserving squash (`sy = 1 - depth * d`, `sx = 1 + (1 - sy) * 0.45`).
+ * - Asymmetric hold-aware springs: weighted `spring.pressDown` on press-in, velocity-preserving
+ *   `spring.pressRelease` on release (crisper on quick taps, heavier settle on deep holds).
+ * - Restrained touch-origin leverage tilt capped strictly at <= ±1.4deg (`perspective: 900`),
+ *   locked at 0deg inside ScrollViews/FlatLists with 35ms / 8dp scroll-intent cancel guard.
+ * - Cleanly releases held state on gesture cancel or AppState blur.
  */
 export function Press({
   onPress,
@@ -76,6 +79,7 @@ export function Press({
   depth,
   scaleOnTap = 'button',
   tilt = 0,
+  inScrollList = false,
   displaceY,
   debounceMs = 0,
   disabled = false,
@@ -110,12 +114,14 @@ export function Press({
           ? pressTokens.displacementCard
           : pressTokens.displacementButton;
 
+  const clampedTilt = inScrollList ? 0 : Math.min(MAX_TILT_DEG, Math.max(0, tilt));
+
   const d = useSharedValue(0);
-  const hover = useSharedValue(0);
   const rx = useSharedValue(0);
   const ry = useSharedValue(0);
   const w = useSharedValue(1);
   const h = useSharedValue(1);
+  const downAtMs = useSharedValue(0);
   const lastFireMsRef = React.useRef(0);
 
   const callbacksRef = React.useRef({
@@ -136,6 +142,19 @@ export function Press({
     debounceMs,
     haptics,
   };
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') {
+        cancelAnimation(d);
+        d.value = 0;
+        rx.value = 0;
+        ry.value = 0;
+        callbacksRef.current.onPressOut?.();
+      }
+    });
+    return () => sub.remove();
+  }, [d, rx, ry]);
 
   const fire = React.useCallback((absX?: number, absY?: number) => {
     const cb = callbacksRef.current;
@@ -162,7 +181,7 @@ export function Press({
     callbacksRef.current.onPressOut?.();
   }, []);
 
-  const isCardSurface = scaleOnTap === 'card';
+  const isScrollGuarded = scaleOnTap === 'card' || inScrollList;
 
   const gesture = React.useMemo(
     () =>
@@ -172,23 +191,27 @@ export function Press({
         .maxDuration(60000)
         .onBegin((e) => {
           'worklet';
-          if (tilt && !reducedMotion && w.value > 0 && h.value > 0) {
-            ry.value = (e.x / w.value - 0.5) * 2 * tilt;
-            rx.value = -(e.y / h.value - 0.5) * 2 * tilt;
+          downAtMs.value = Date.now();
+          if (clampedTilt > 0 && !reducedMotion && w.value > 0 && h.value > 0) {
+            ry.value = Math.max(-clampedTilt, Math.min(clampedTilt, (e.x / w.value - 0.5) * 2 * clampedTilt));
+            rx.value = Math.max(-clampedTilt, Math.min(clampedTilt, -(e.y / h.value - 0.5) * 2 * clampedTilt));
+          } else {
+            rx.value = 0;
+            ry.value = 0;
           }
           scheduleOnRN(begin);
           if (!reducedMotion && resolvedDepth > 0) {
-            const pressAnim = withSequence(
-              withSpring(0.72, spring.press),
-              withTiming(1, { duration: dur.pressCharge, easing: Easing.out(Easing.quad) })
-            );
-            d.value = isCardSurface ? withDelay(dur.cardHold, pressAnim) : pressAnim;
+            const pressAnim = withSpring(1, spring.pressDown);
+            d.value = isScrollGuarded ? withDelay(dur.cardHold, pressAnim) : pressAnim;
           }
         })
         .onFinalize((e, success) => {
           'worklet';
+          const holdMs = downAtMs.value > 0 ? Math.max(0, Date.now() - downAtMs.value) : 100;
+          downAtMs.value = 0;
           if (!reducedMotion && resolvedDepth > 0) {
-            d.value = withSpring(0, spring.press);
+            const releaseVel = success ? (holdMs < 110 ? -2.2 : -1.1) : 0;
+            d.value = withSpring(0, { ...spring.pressRelease, velocity: releaseVel });
           } else {
             d.value = 0;
           }
@@ -197,28 +220,36 @@ export function Press({
             scheduleOnRN(fire, e.absoluteX, e.absoluteY);
           }
         }),
-    [disabled, tilt, reducedMotion, resolvedDepth, isCardSurface, begin, end, fire, d, rx, ry, w, h]
+    [disabled, clampedTilt, reducedMotion, resolvedDepth, isScrollGuarded, begin, end, fire, d, rx, ry, w, h, downAtMs]
   );
 
   const animated = useAnimatedStyle(() => {
     if (reducedMotion || resolvedDepth === 0) {
       return {};
     }
-    const hoverLift = hover.value * (1 - d.value);
-    const sy = 1 - resolvedDepth * d.value + hoverLift * 0.012;
-    const sx = 1 + (1 - (1 - resolvedDepth * d.value)) * 0.44 + hoverLift * 0.012;
-    const ty = resolvedDisplaceY * d.value - hoverLift * 1.5;
+    const sy = 1 - resolvedDepth * d.value;
+    const sx = 1 + (1 - sy) * 0.45;
+    const ty = resolvedDisplaceY * d.value;
+    if (clampedTilt > 0) {
+      return {
+        transform: [
+          { perspective: 900 },
+          { translateY: ty },
+          { rotateX: `${rx.value * d.value}deg` },
+          { rotateY: `${ry.value * d.value}deg` },
+          { scaleX: sx },
+          { scaleY: sy },
+        ],
+      };
+    }
     return {
       transform: [
-        { perspective: 800 },
         { translateY: ty },
-        { rotateX: `${rx.value * d.value}deg` },
-        { rotateY: `${ry.value * d.value}deg` },
         { scaleX: sx },
         { scaleY: sy },
       ],
     };
-  }, [reducedMotion, resolvedDepth, resolvedDisplaceY]);
+  }, [reducedMotion, resolvedDepth, resolvedDisplaceY, clampedTilt]);
 
   const onLayout = (e: LayoutChangeEvent) => {
     const nextW = e.nativeEvent.layout.width;
@@ -235,25 +266,26 @@ export function Press({
   if (Platform.OS === 'web') {
     const handleWebPressIn = (e: GestureResponderEvent) => {
       if (disabled) return;
-      if (tilt && !reducedMotion && w.value > 0 && h.value > 0) {
+      downAtMs.value = Date.now();
+      if (clampedTilt > 0 && !reducedMotion && w.value > 0 && h.value > 0) {
         const lx = e.nativeEvent?.locationX ?? w.value * 0.5;
         const ly = e.nativeEvent?.locationY ?? h.value * 0.5;
-        ry.value = (lx / w.value - 0.5) * 2 * tilt;
-        rx.value = -(ly / h.value - 0.5) * 2 * tilt;
+        ry.value = Math.max(-clampedTilt, Math.min(clampedTilt, (lx / w.value - 0.5) * 2 * clampedTilt));
+        rx.value = Math.max(-clampedTilt, Math.min(clampedTilt, -(ly / h.value - 0.5) * 2 * clampedTilt));
+      } else {
+        rx.value = 0;
+        ry.value = 0;
       }
       begin();
       if (!reducedMotion && resolvedDepth > 0) {
-        const pressAnim = withSequence(
-          withSpring(0.72, spring.press),
-          withTiming(1, { duration: dur.pressCharge, easing: Easing.out(Easing.quad) })
-        );
-        d.value = isCardSurface ? withDelay(dur.cardHold, pressAnim) : pressAnim;
+        const pressAnim = withSpring(1, spring.pressDown);
+        d.value = isScrollGuarded ? withDelay(dur.cardHold, pressAnim) : pressAnim;
       }
     };
 
     const handleWebPressOut = () => {
       if (!reducedMotion && resolvedDepth > 0) {
-        d.value = withSpring(0, spring.press);
+        d.value = withSpring(0, spring.pressRelease);
       } else {
         d.value = 0;
       }
@@ -267,16 +299,6 @@ export function Press({
         typeof px === 'number' && Number.isFinite(px) ? px : undefined,
         typeof py === 'number' && Number.isFinite(py) ? py : undefined
       );
-    };
-
-    const handleWebHoverIn = () => {
-      if (disabled || reducedMotion || resolvedDepth === 0 || isCardSurface) return;
-      hover.value = withSpring(1, spring.press);
-    };
-
-    const handleWebHoverOut = () => {
-      if (reducedMotion || resolvedDepth === 0 || isCardSurface) return;
-      hover.value = withSpring(0, spring.press);
     };
 
     return (
@@ -293,10 +315,8 @@ export function Press({
         onPressIn={handleWebPressIn}
         onPressOut={handleWebPressOut}
         onPress={handleWebPress}
-        onHoverIn={handleWebHoverIn}
-        onHoverOut={handleWebHoverOut}
         onLayout={onLayout}
-        style={[style, animated, disabled ? { opacity: 0.48 } : null]}
+        style={[style, animated, disabled ? { opacity: 0.44 } : null]}
       >
         {children}
       </AnimatedPressable>
@@ -316,7 +336,7 @@ export function Press({
         accessibilityValue={accessibilityValue}
         onAccessibilityTap={disabled ? undefined : () => fire()}
         onLayout={onLayout}
-        style={[style, animated, disabled ? { opacity: 0.48 } : null]}
+        style={[style, animated, disabled ? { opacity: 0.44 } : null]}
       >
         {children}
       </Animated.View>

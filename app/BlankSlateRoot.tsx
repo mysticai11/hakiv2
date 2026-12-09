@@ -1,50 +1,55 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Press } from '../src/motion';
-import { BLANK_SLATE_SURFACE } from '../src/theme/blankSlatePalette';
-import { useTheme } from '../src/theme';
+import { DARK_PALETTE, LIGHT_PALETTE, useTheme } from '../src/theme';
 
 export interface BlankSlateRootProps {
   readonly mode: 'dark' | 'light';
   readonly vaultStatus: 'loading' | 'ready' | 'error';
   readonly errorMessage: string | null;
   readonly onRetry?: () => void;
+  readonly onEmergencyBackup?: () => void;
+  readonly emergencyBackupStatus?: string | null;
 }
 
 /**
- * Calm vault bootstrap & error recovery gate (`AGENTS.md` §6).
- * Displays clean loading status while SQLite hydrates and an explicit `>= 48 dp`
- * Retry control on storage failures.
+ * Architectural Boot Splash & Crash-Independent Vault Recovery Gate:
+ * - Zero flash: paints exact Dark Carbon (`#0D0E10`) or Daylight Paper (`#F1EDE4`) canvas.
+ * - Clean `Newsreader` HAKI wordmark + hairline divider while SQLite hydrates.
+ * - Explicit >=48dp Try Again & Export Emergency Backup controls on failures.
  */
 export function BlankSlateRoot({
   mode,
   vaultStatus,
   errorMessage,
   onRetry,
+  onEmergencyBackup,
+  emergencyBackupStatus,
 }: BlankSlateRootProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets } = useTheme();
-  const base = mode === 'dark' ? BLANK_SLATE_SURFACE.dark : BLANK_SLATE_SURFACE.light;
+  const canvasColor = mode === 'dark' ? DARK_PALETTE.ground : LIGHT_PALETTE.ground;
 
   return (
-    <View style={[styles.container, { backgroundColor: base.ground, paddingHorizontal: spacing.xl }]}>
+    <View style={[styles.container, { backgroundColor: canvasColor, paddingHorizontal: spacing.xl }]}>
       <Text
         style={[
           styles.title,
           {
             color: palette.inkPrimary,
-            fontFamily: fonts.sansSemiBold,
+            fontFamily: fonts.displayMedium,
           },
         ]}
       >
         HAKI
       </Text>
+      <View style={[styles.hairline, { backgroundColor: palette.hairlineStrong }]} />
       <Text
         style={[
           styles.subtitle,
           {
             color: vaultStatus === 'error' ? palette.danger : palette.inkSecondary,
             fontFamily: fonts.sansRegular,
-            fontSize: typeScale.body.fontSize,
+            fontSize: typeScale.meta.fontSize,
           },
         ]}
       >
@@ -81,6 +86,51 @@ export function BlankSlateRoot({
           </Text>
         </Press>
       ) : null}
+
+      {vaultStatus === 'error' && onEmergencyBackup ? (
+        <Press
+          testID="vault-emergency-backup-btn"
+          accessibilityRole="button"
+          accessibilityLabel="Export emergency training log backup"
+          onPress={onEmergencyBackup}
+          style={[
+            styles.retryBtn,
+            {
+              minHeight: targets.min,
+              paddingHorizontal: spacing.lg,
+              borderRadius: radii.pill,
+              borderWidth: 1,
+              borderColor: palette.hairlineStrong,
+              marginTop: spacing.xs,
+            },
+          ]}
+        >
+          <Text
+            style={{
+              color: palette.inkPrimary,
+              fontFamily: fonts.sansMedium,
+              fontSize: typeScale.meta.fontSize,
+            }}
+          >
+            Export Emergency Backup
+          </Text>
+        </Press>
+      ) : null}
+
+      {emergencyBackupStatus ? (
+        <Text
+          style={[
+            styles.subtitle,
+            {
+              color: palette.inkSecondary,
+              fontFamily: fonts.sansRegular,
+              fontSize: typeScale.meta.fontSize,
+            },
+          ]}
+        >
+          {emergencyBackupStatus}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -93,11 +143,17 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   title: {
-    fontSize: 22,
-    letterSpacing: 2.2,
+    fontSize: 34,
+    letterSpacing: 1.6,
+  },
+  hairline: {
+    width: 36,
+    height: 1.5,
+    borderRadius: 99,
   },
   subtitle: {
     textAlign: 'center',
+    maxWidth: 280,
   },
   retryBtn: {
     alignItems: 'center',

@@ -72,10 +72,10 @@ describe('UI/UX & Math Fix List Regression Invariants', () => {
   });
 
   it('B7: plural handles singular and plural grammar cleanly across 0, 1, and >1', () => {
-    expect(plural(0, 'set')).toBe('0 sets');
-    expect(plural(1, 'set')).toBe('1 set');
-    expect(plural(2, 'set')).toBe('2 sets');
-    expect(plural(1, 'session')).toBe('1 session');
+    expect(plural(0, 'set')).toBe('0\u00A0sets');
+    expect(plural(1, 'set')).toBe('1\u00A0set');
+    expect(plural(2, 'set')).toBe('2\u00A0sets');
+    expect(plural(1, 'session')).toBe('1\u00A0session');
     expect(formatWeekRange('2026-12-07', '2026-12-13')).toContain('Dec');
   });
 
