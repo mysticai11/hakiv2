@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -524,7 +523,7 @@ export function EffortlessLoggerStage({
   const weightWheelPan = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(Platform.OS !== 'web' && !weightFocused)
+        .enabled(!weightFocused)
         .activeOffsetY([-10, 10])
         .failOffsetX([-16, 16])
         .onBegin(() => {
@@ -553,7 +552,7 @@ export function EffortlessLoggerStage({
   const repsWheelPan = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(Platform.OS !== 'web' && !repsFocused)
+        .enabled(!repsFocused)
         .activeOffsetY([-10, 10])
         .failOffsetX([-16, 16])
         .onBegin(() => {
@@ -1377,11 +1376,7 @@ export function EffortlessLoggerStage({
                   </Text>
                 </View>
 
-                {Platform.OS === 'web' ? (
-                  weightWheelContent
-                ) : (
-                  <GestureDetector gesture={weightWheelPan}>{weightWheelContent}</GestureDetector>
-                )}
+                <GestureDetector gesture={weightWheelPan}>{weightWheelContent}</GestureDetector>
 
                 <View style={styles.dualKeycapRow}>
                   <Press
@@ -1472,11 +1467,7 @@ export function EffortlessLoggerStage({
                   </Text>
                 </View>
 
-                {Platform.OS === 'web' ? (
-                  repsWheelContent
-                ) : (
-                  <GestureDetector gesture={repsWheelPan}>{repsWheelContent}</GestureDetector>
-                )}
+                <GestureDetector gesture={repsWheelPan}>{repsWheelContent}</GestureDetector>
 
                 <View style={styles.dualKeycapRow}>
                   <Press

@@ -48,7 +48,6 @@ import {
   LineCurveChart,
   ScreenHeader,
   SculptedAnatomyStage,
-  SettingsIcon,
   SlidingTrackSelector,
   SwipeableRow,
   TactileButton,
@@ -134,7 +133,7 @@ export function HistoryScreen({
   onOpenWorkoutDetail,
   onOpenBodyTrend,
   onOpenIronPassport,
-  onOpenSettings,
+  onOpenSettings: _onOpenSettings,
   onOpenSmartImport,
   onOpenPosterStudio,
   onOpenLiftDossier,
@@ -412,63 +411,6 @@ export function HistoryScreen({
         title="History"
         subtitle="Sessions, weekly recaps, muscle balance, and records."
         scrollDividerStyle={scrollDepth.headerDividerStyle}
-        rightActions={
-          <View style={[styles.headerActions, { gap: spacing.xs }]}>
-            {onOpenPosterStudio ? (
-              <Press
-                testID="history-share-month-btn"
-                haptics={false}
-                inScrollList
-                accessibilityRole="button"
-                accessibilityLabel="Share monthly recap poster"
-                onPress={() => {
-                  haptic.light();
-                  onOpenPosterStudio({ scope: 'month', monthKey: calendarMonth });
-                }}
-                style={[
-                  styles.monthBtn,
-                  {
-                    minHeight: targets.min,
-                    borderRadius: radii.pill,
-                    backgroundColor: palette.surface,
-                    borderColor: palette.hairlineStrong,
-                    borderTopColor: palette.bevelTop,
-                    paddingHorizontal: spacing.md,
-                  },
-                ]}
-              >
-                <Text style={{ color: palette.inkPrimary, fontFamily: fonts.sansSemiBold, fontSize: typeScale.meta.fontSize }}>
-                  Recap
-                </Text>
-              </Press>
-            ) : null}
-
-            <Press
-              testID="history-settings-btn"
-              haptics={false}
-              inScrollList
-              accessibilityRole="button"
-              accessibilityLabel="Open preferences and vault settings"
-              onPress={() => {
-                haptic.tick();
-                onOpenSettings();
-              }}
-              style={[
-                styles.settingsBtn,
-                {
-                  minWidth: targets.min,
-                  minHeight: targets.min,
-                  borderRadius: radii.pill,
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairlineStrong,
-                  borderTopColor: palette.bevelTop,
-                },
-              ]}
-            >
-              <SettingsIcon size={18} color={palette.inkPrimary} />
-            </Press>
-          </View>
-        }
       />
 
       {/* Equal-Height Untruncated Two-Up Machined Hub Tiles */}
@@ -535,7 +477,7 @@ export function HistoryScreen({
                 fontSize: typeScale.rowTitle.fontSize,
               }}
             >
-              Strength Record
+              Strength Records
             </Text>
             <ChevronIcon direction="right" size={14} color={palette.inkTertiary} />
           </View>
@@ -975,17 +917,7 @@ export function HistoryScreen({
                         >
                           {`${prCount} PR${prCount === 1 ? '' : 'S'}`}
                         </Text>
-                      ) : (
-                        <Text
-                          style={{
-                            color: palette.inkTertiary,
-                            fontFamily: fonts.monoRegular,
-                            fontSize: typeScale.monoMicro.fontSize,
-                          }}
-                        >
-                          Swipe left to delete
-                        </Text>
-                      )}
+                      ) : null}
                     </View>
                     {onOpenPosterStudio ? (
                       <Press
