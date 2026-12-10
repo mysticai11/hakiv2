@@ -33,6 +33,10 @@ export interface EditorialPalette {
   readonly mode: ThemeMode;
   readonly well: string;
   readonly wellBorder: string;
+  /** Opaque ink used (with stop opacity) for the carved-in top shadow of recessed wells. */
+  readonly wellInnerShadow: string;
+  /** Subtle 1dp bottom inner catch highlight on recessed wells. */
+  readonly wellCatch: string;
   readonly ground: string;
   readonly surface: string;
   readonly surfaceElevated: string;
@@ -83,13 +87,15 @@ export const DARK_PALETTE: EditorialPalette = {
   mode: 'dark',
   well: '#090A0C',
   wellBorder: 'rgba(243, 241, 234, 0.07)',
+  wellInnerShadow: '#000000',
+  wellCatch: 'rgba(255, 255, 255, 0.05)',
   ground: '#0D0E10',
   surface: '#151619',
   surfaceElevated: '#1C1E22',
   surfaceSubtle: 'rgba(243, 241, 234, 0.04)',
   surfaceGradient: ['#18191D', '#151619'],
   elevatedGradient: ['#212328', '#1C1E22'],
-  specularRim: 'rgba(255, 255, 255, 0.08)',
+  specularRim: 'rgba(255, 255, 255, 0.085)',
   bevelTop: 'rgba(255, 255, 255, 0.08)',
   castShadow: '#000000',
   contactShadow: 'rgba(0, 0, 0, 0.56)',
@@ -139,13 +145,15 @@ export const LIGHT_PALETTE: EditorialPalette = {
   mode: 'light',
   well: '#E3DDD1',
   wellBorder: 'rgba(20, 21, 24, 0.09)',
+  wellInnerShadow: '#141518',
+  wellCatch: 'rgba(255, 255, 255, 0.70)',
   ground: '#F1EDE4',
   surface: '#FAF8F4',
   surfaceElevated: '#FFFFFF',
   surfaceSubtle: 'rgba(20, 21, 24, 0.04)',
   surfaceGradient: ['#FFFFFF', '#FAF8F4'],
   elevatedGradient: ['#FFFFFF', '#F6F3EC'],
-  specularRim: 'rgba(255, 255, 255, 0.94)',
+  specularRim: 'rgba(255, 255, 255, 0.90)',
   bevelTop: 'rgba(255, 255, 255, 0.96)',
   castShadow: '#BDB4A0',
   contactShadow: 'rgba(20, 21, 24, 0.10)',
@@ -232,7 +240,10 @@ export const RADII = {
   sm: 10,
   md: 16,
   lg: 20,
+  /** Machined hardware button geometry (Primary / Secondary / Danger CTAs). */
+  button: 15,
   sheet: 26,
+  /** Reserved strictly for tiny status badges and chips. */
   pill: 999,
 } as const;
 

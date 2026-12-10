@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { useColorScheme } from 'react-native';
+import { useColorScheme, View } from 'react-native';
 import { useFonts } from 'expo-font';
 import jetBrainsMonoBold from '../../assets/fonts/JetBrainsMono-Bold.ttf';
 import jetBrainsMonoMedium from '../../assets/fonts/JetBrainsMono-Medium.ttf';
@@ -80,7 +80,7 @@ export function ThemeProvider({
     syncSystemTheme(systemScheme === 'light' ? 'light' : 'dark');
   }, [syncSystemTheme, systemScheme]);
 
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     [FONT_FAMILIES.displayRegular]: newsreaderRegular,
     [FONT_FAMILIES.displayMedium]: newsreaderMedium,
     [FONT_FAMILIES.displaySemiBold]: newsreaderSemiBold,
@@ -129,6 +129,16 @@ export function ThemeProvider({
       clearWipe,
     };
   }, [activeMode, fontsLoaded, setMode, toggleThemeWithWipe, wipeState, clearWipe]);
+
+  // Zero-FOUT gate: hold the whole tree on a ground-coloured plate until the bundled fonts are
+  // ready (or failed, so a font error can never brick the app).
+  if (!fontsLoaded && !fontError) {
+    return (
+      <ThemeContext.Provider value={value}>
+        <View testID="theme-font-gate" style={{ flex: 1, backgroundColor: value.palette.ground }} />
+      </ThemeContext.Provider>
+    );
+  }
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

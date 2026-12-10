@@ -4,6 +4,7 @@ import {
   CommonActions,
   createNavigationContainerRef,
   NavigationContainer,
+  useIsFocused,
 } from '@react-navigation/native';
 import { createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -16,6 +17,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { PrototypeGallery } from '../../app/dev/PrototypeGallery';
 import { BodyTrendScreen } from '../../app/history/BodyTrendScreen';
 import { ExerciseLibraryScreen } from '../../app/history/ExerciseLibraryScreen';
@@ -57,6 +59,12 @@ export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 const MainTab = createBottomTabNavigator<MainTabParamList>();
+
+/** Sleek depth dock geometry (matches the reference recessed rail + raised gliding thumb). */
+const RAIL_PAD = 5;
+const RAIL_RADIUS = 20;
+const DOCK_GUTTER = 12;
+const DOCK_FADE_HEIGHT = 18;
 
 const TAB_LIGHT_ANCHORS: Readonly<Record<string, readonly [number, number]>> = {
   Train: [0.5, 0.36],
@@ -167,8 +175,7 @@ function MiniBarElapsedClock({
 function QuietTabBar({
   state,
   navigation,
-  onIndexChange,
-}: BottomTabBarProps & { readonly onIndexChange?: (index: number) => void }): React.JSX.Element {
+}: BottomTabBarProps): React.JSX.Element {
   const { palette, fonts, typeScale, radii, spacing, targets, motion, elevation } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
   const ambient = useAmbientSurface();
@@ -184,7 +191,6 @@ function QuietTabBar({
   const resumeProgress = useSharedValue(showResumeStrip ? 1 : 0);
 
   useEffect(() => {
-    onIndexChange?.(state.index);
     const routeName = state.routes[state.index]?.name ?? 'Train';
     const anchor = TAB_LIGHT_ANCHORS[routeName] ?? [0.5, 0.36];
     ambient.glideLightSpot(anchor[0], anchor[1]);
@@ -193,7 +199,7 @@ function QuietTabBar({
       return;
     }
     tabIndexValue.value = withSpring(state.index, motion.springs.tab);
-  }, [state.index, state.routes, reducedMotion, tabIndexValue, motion.springs.tab, ambient, onIndexChange]);
+  }, [state.index, state.routes, reducedMotion, tabIndexValue, motion.springs.tab, ambient]);
 
   useEffect(() => {
     if (!showResumeStrip) {
@@ -219,25 +225,23 @@ function QuietTabBar({
     };
   }, [reducedMotion]);
 
-  const horizontalPadding = 12;
-  const tabWidth = Math.max(80, (barWidth - horizontalPadding * 2) / Math.max(1, state.routes.length));
-  const pillInset = 4;
-  const thumbWidth = Math.max(64, tabWidth - pillInset * 2);
+  const railPad = RAIL_PAD;
+  const innerWidth = Math.max(180, barWidth - railPad * 2);
+  const tabWidth = innerWidth / Math.max(1, state.routes.length);
+  const thumbWidth = tabWidth;
 
   const thumbStyle = useAnimatedStyle(() => {
     const dist = Math.abs(tabIndexValue.value - Math.round(tabIndexValue.value));
-    const stretch = reducedMotion ? 0 : Math.min(0.18, dist * 0.36);
+    const stretch = reducedMotion ? 0 : Math.min(0.14, dist * 0.3);
     return {
       width: thumbWidth,
       transform: [
-        {
-          translateX: horizontalPadding + tabIndexValue.value * tabWidth + pillInset,
-        },
+        { translateX: railPad + tabIndexValue.value * tabWidth },
         { scaleX: 1 + stretch },
-        { scaleY: 1 - stretch * 0.36 },
+        { scaleY: 1 - stretch * 0.3 },
       ],
     };
-  }, [horizontalPadding, pillInset, reducedMotion, tabWidth, thumbWidth]);
+  }, [railPad, reducedMotion, tabWidth, thumbWidth]);
 
   const focusedEx =
     activeSession?.exercises[focusedExerciseIndex] ?? activeSession?.exercises[0];
@@ -318,20 +322,41 @@ function QuietTabBar({
       ) : null}
 
       <View
-        onLayout={(e) => {
-          if (e.nativeEvent.layout.width > 0) setBarWidth(e.nativeEvent.layout.width);
-        }}
         style={[
-          styles.tabRail,
+          styles.dock,
           {
-            backgroundColor: palette.tabBarBg,
-            borderTopColor: palette.hairline,
-            paddingHorizontal: horizontalPadding,
-            paddingTop: 6,
-            paddingBottom: Math.max(insets.bottom, spacing.xs),
+            backgroundColor: palette.ground,
+            paddingHorizontal: DOCK_GUTTER,
+            paddingTop: spacing.xxs,
+            paddingBottom: Math.max(insets.bottom, spacing.sm),
           },
         ]}
       >
+        {/* Soft fade so scrolling content dissolves into the dock instead of hard-cutting. */}
+        <Svg pointerEvents="none" width="100%" height={DOCK_FADE_HEIGHT} style={styles.dockFade}>
+          <Defs>
+            <SvgLinearGradient id="dockFade" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={palette.ground} stopOpacity={0} />
+              <Stop offset="1" stopColor={palette.ground} stopOpacity={1} />
+            </SvgLinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100%" height={DOCK_FADE_HEIGHT} fill="url(#dockFade)" />
+        </Svg>
+        <View
+          testID="main-tab-rail"
+          onLayout={(e) => {
+            if (e.nativeEvent.layout.width > 0) setBarWidth(e.nativeEvent.layout.width);
+          }}
+          style={[
+            styles.tabRail,
+            {
+              backgroundColor: palette.well,
+              borderColor: palette.wellBorder,
+              borderRadius: RAIL_RADIUS,
+              padding: RAIL_PAD,
+            },
+          ]}
+        >
         <Animated.View
           pointerEvents="none"
           style={[
@@ -342,7 +367,7 @@ function QuietTabBar({
               backgroundColor: palette.surfaceElevated,
               borderColor: palette.hairlineStrong,
               borderTopColor: palette.bevelTop,
-              borderRadius: radii.md,
+              borderRadius: RAIL_RADIUS - RAIL_PAD,
             },
           ]}
         />
@@ -397,6 +422,7 @@ function QuietTabBar({
             </Press>
           );
         })}
+        </View>
       </View>
     </View>
   );
@@ -404,70 +430,80 @@ function QuietTabBar({
 
 function TabSceneShell({
   tabIndex,
-  activeIndex,
+  lastTabRef,
   children,
 }: {
   readonly tabIndex: number;
-  readonly activeIndex: number;
+  readonly lastTabRef: React.MutableRefObject<number>;
   readonly children: React.ReactNode;
 }): React.JSX.Element {
   const { motion } = useTheme();
   const reducedMotion = Boolean(useReducedMotion());
-  const isFocused = activeIndex === tabIndex;
-  const prevIndexRef = React.useRef(activeIndex);
+  // Focus comes straight from navigation state (same commit as the tab change) so the outgoing
+  // scene is hidden in the SAME frame the incoming scene shows: zero bleed, zero blank flash.
+  const isFocused = useIsFocused();
   const progress = useSharedValue(isFocused ? 1 : 0);
   const dir = useSharedValue(0);
 
   useEffect(() => {
-    const delta = activeIndex - prevIndexRef.current;
-    prevIndexRef.current = activeIndex;
-    if (reducedMotion) {
-      progress.value = isFocused ? 1 : 0;
+    if (!isFocused) {
+      progress.value = 0;
+      return;
+    }
+    const delta = tabIndex - lastTabRef.current;
+    lastTabRef.current = tabIndex;
+    if (reducedMotion || delta === 0) {
+      progress.value = 1;
       dir.value = 0;
       return;
     }
-    if (isFocused) {
-      dir.value = delta >= 0 ? 1 : -1;
-      progress.value = 0;
-      progress.value = withTiming(1, {
-        duration: motion.durationMs.fast,
-        easing: Easing.out(Easing.cubic),
-      });
-    } else {
-      progress.value = 0;
-    }
-  }, [activeIndex, dir, isFocused, motion.durationMs.fast, progress, reducedMotion]);
+    dir.value = delta > 0 ? 1 : -1;
+    progress.value = 0;
+    progress.value = withTiming(1, {
+      duration: motion.durationMs.fast,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [dir, isFocused, lastTabRef, motion.durationMs.fast, progress, reducedMotion, tabIndex]);
 
   const sceneStyle = useAnimatedStyle(() => {
-    if (reducedMotion) return { flex: 1 };
-    const travel = (1 - progress.value) * 6 * dir.value;
+    if (!isFocused) return { flex: 1, opacity: 0 };
+    if (reducedMotion) return { flex: 1, opacity: 1 };
+    // Incoming scene is always fully opaque; only a few dp of lateral travel settles in.
     return {
       flex: 1,
-      opacity: 0.88 + progress.value * 0.12,
-      transform: [{ translateX: travel }],
+      opacity: 1,
+      transform: [{ translateX: (1 - progress.value) * 8 * dir.value }],
     };
-  }, [reducedMotion]);
+  }, [isFocused, reducedMotion]);
 
-  return <Animated.View style={sceneStyle}>{children}</Animated.View>;
+  return (
+    <Animated.View
+      pointerEvents={isFocused ? 'auto' : 'none'}
+      style={[sceneStyle, styles.sceneClip]}
+    >
+      {children}
+    </Animated.View>
+  );
 }
 
 function MainTabsNavigator(): React.JSX.Element {
-  const [activeTabIndex, setActiveTabIndex] = useState(0);
+  const lastTabRef = React.useRef(0);
 
   return (
     <AmbientSurfaceProvider initialSpotX={0.5} initialSpotY={0.36}>
       <EditorialSurface spotX={0.5} spotY={0.36}>
         <MainTab.Navigator
-          tabBar={(props) => <QuietTabBar {...props} onIndexChange={setActiveTabIndex} />}
+          tabBar={(props) => <QuietTabBar {...props} />}
           screenOptions={{
             headerShown: false,
             animation: 'none',
+            freezeOnBlur: true,
             sceneStyle: { backgroundColor: 'transparent' },
           }}
         >
           <MainTab.Screen name="Train">
             {({ navigation }) => (
-              <TabSceneShell tabIndex={0} activeIndex={activeTabIndex}>
+              <TabSceneShell tabIndex={0} lastTabRef={lastTabRef}>
                 <TrainScreen
                   onStartWorkout={() => navigation.getParent()?.navigate('ActiveWorkoutModal')}
                   onOpenSettings={() => navigation.getParent()?.navigate('SettingsVault')}
@@ -484,7 +520,7 @@ function MainTabsNavigator(): React.JSX.Element {
 
           <MainTab.Screen name="Programs">
             {({ navigation }) => (
-              <TabSceneShell tabIndex={1} activeIndex={activeTabIndex}>
+              <TabSceneShell tabIndex={1} lastTabRef={lastTabRef}>
                 <ProgramsScreen
                   onOpenSplitSimulator={() => navigation.getParent()?.navigate('SplitSimulator')}
                   onOpenMesocyclePlanner={() => navigation.getParent()?.navigate('MesocyclePlanner')}
@@ -498,7 +534,7 @@ function MainTabsNavigator(): React.JSX.Element {
 
           <MainTab.Screen name="History">
             {({ navigation }) => (
-              <TabSceneShell tabIndex={2} activeIndex={activeTabIndex}>
+              <TabSceneShell tabIndex={2} lastTabRef={lastTabRef}>
                 <HistoryScreen
                   onOpenWorkoutDetail={(workoutId) =>
                     navigation.getParent()?.navigate('WorkoutDetail', { workoutId })
@@ -733,13 +769,25 @@ const styles = StyleSheet.create({
   },
   tabRail: {
     flexDirection: 'row',
-    borderTopWidth: 1,
+    borderWidth: 1,
     position: 'relative',
+  },
+  dock: {
+    position: 'relative',
+  },
+  dockFade: {
+    position: 'absolute',
+    top: -18,
+    start: 0,
+    end: 0,
+  },
+  sceneClip: {
+    overflow: 'hidden',
   },
   tabCapsuleThumb: {
     position: 'absolute',
-    top: 6,
-    bottom: 8,
+    top: 5,
+    bottom: 5,
     start: 0,
     borderWidth: 1,
   },

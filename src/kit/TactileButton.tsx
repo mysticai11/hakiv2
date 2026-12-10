@@ -17,6 +17,8 @@ import { useTheme } from '../theme';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const CHECK_PATH_LENGTH = 26;
+/** Machined hardware CTA height (46-50dp band; secondary/danger use the 48dp stepper target). */
+const PRIMARY_HEIGHT = 50;
 
 export type TactileButtonVariant = 'primary' | 'secondary' | 'stepper' | 'danger';
 
@@ -186,8 +188,8 @@ export function TactileButton({
           borderColor: resolvedBorderColor,
           borderTopColor: topBevelColor,
           borderWidth: 1,
-          borderRadius: variant === 'stepper' ? radii.sm : radii.pill,
-          minHeight: variant === 'primary' ? targets.primary : targets.stepper,
+          borderRadius: variant === 'stepper' ? radii.sm : radii.button,
+          minHeight: variant === 'primary' ? PRIMARY_HEIGHT : targets.stepper,
           minWidth: variant === 'stepper' ? targets.stepper : undefined,
           paddingHorizontal:
             variant === 'stepper' ? (isMultiCharStepper ? spacing.sm : 0) : spacing.lg,
