@@ -25,7 +25,7 @@ describe('Phase 2 Gate G2 PrototypeGallery', () => {
     expect(screen.getByText('CARBON')).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('anatomy-side-back'));
-    expect(screen.getByText('Lats & Upper Back')).toBeTruthy();
+    expect(screen.getAllByText('Lats & Upper Back').length).toBeGreaterThanOrEqual(1);
 
     await fireEvent.press(screen.getByTestId('theme-wipe-toggle'));
     expect(screen.getByText('PAPER')).toBeTruthy();

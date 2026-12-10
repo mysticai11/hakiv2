@@ -49,13 +49,13 @@ type OnboardingStep = 1 | 2 | 3;
 type WeekScheduleKey = keyof TrainingProgram['weekSchedule'];
 
 const WEEKDAY_PREVIEW_KEYS: readonly { readonly key: WeekScheduleKey; readonly letter: string }[] = [
-  { key: 'mon', letter: 'M' },
-  { key: 'tue', letter: 'T' },
-  { key: 'wed', letter: 'W' },
-  { key: 'thu', letter: 'T' },
-  { key: 'fri', letter: 'F' },
-  { key: 'sat', letter: 'S' },
-  { key: 'sun', letter: 'S' },
+  { key: '1', letter: 'M' },
+  { key: '2', letter: 'T' },
+  { key: '3', letter: 'W' },
+  { key: '4', letter: 'T' },
+  { key: '5', letter: 'F' },
+  { key: '6', letter: 'S' },
+  { key: '0', letter: 'S' },
 ];
 
 const STARTER_PLANS = [

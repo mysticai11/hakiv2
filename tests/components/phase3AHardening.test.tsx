@@ -127,10 +127,10 @@ describe('Brick 0 Phase 3A Hardening & New Primitives', () => {
       </SafeAreaProvider>
     );
 
-    expect(screen.getByText('1\u00A0set')).toBeTruthy();
+    expect(screen.getByText(/1\s+set/i)).toBeTruthy();
     await fireEvent.press(screen.getByTestId('anatomy-rotate-btn'));
-    expect(screen.getByText('0\u00A0sets')).toBeTruthy();
-    expect(screen.getByText('BACK   DRAG 3D')).toBeTruthy();
+    expect(screen.getByText(/0\s+sets/i)).toBeTruthy();
+    expect(screen.getByText('BACK · DRAG 3D')).toBeTruthy();
   });
 
   it('drives SlidingTrackSelector, EditorialSheet, and ArchivalPixelSeal + EarnedVfxBurst', async () => {

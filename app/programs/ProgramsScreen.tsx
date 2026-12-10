@@ -43,16 +43,20 @@ export interface ProgramsScreenProps {
   readonly onStartWorkout?: () => void;
 }
 
-type WeekScheduleKey = keyof TrainingProgram['weekSchedule'];
+/**
+ * `TrainingProgram.weekSchedule` is keyed by JS weekday number as a string
+ * ('1'..'6' for Mon..Sat, '0' for Sun) — see `WEEKDAY_LABELS` in `src/domain/program`.
+ */
+type WeekScheduleKey = string;
 
 const WEEKDAY_ORDER: readonly { readonly key: WeekScheduleKey; readonly short: string }[] = [
-  { key: 'mon', short: 'M' },
-  { key: 'tue', short: 'T' },
-  { key: 'wed', short: 'W' },
-  { key: 'thu', short: 'T' },
-  { key: 'fri', short: 'F' },
-  { key: 'sat', short: 'S' },
-  { key: 'sun', short: 'S' },
+  { key: '1', short: 'M' },
+  { key: '2', short: 'T' },
+  { key: '3', short: 'W' },
+  { key: '4', short: 'T' },
+  { key: '5', short: 'F' },
+  { key: '6', short: 'S' },
+  { key: '0', short: 'S' },
 ];
 
 function compactDayChipLabel(title: string): string {
@@ -674,6 +678,7 @@ const styles = StyleSheet.create({
   },
   flexCol: {
     flex: 1,
+    minWidth: 0,
   },
   weekTray: {
     flexDirection: 'row',

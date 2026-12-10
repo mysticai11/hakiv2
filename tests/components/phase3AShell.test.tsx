@@ -118,9 +118,9 @@ describe('Phase 3A Navigation Shell & Onboarding Calibration', () => {
     );
 
     expect(screen.getByTestId('anatomy-rotate-btn')).toBeTruthy();
-    expect(screen.getByText('FRONT   DRAG 3D')).toBeTruthy();
+    expect(screen.getByText('FRONT · DRAG 3D')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('anatomy-rotate-btn'));
-    expect(screen.getByText('BACK   DRAG 3D')).toBeTruthy();
+    expect(screen.getByText('BACK · DRAG 3D')).toBeTruthy();
     expect(screen.queryByTestId('train-readiness-cycle-btn')).toBeNull();
 
     // Launch ActiveWorkoutModal from Train Atlas via Always-First Pre-Workout Preview

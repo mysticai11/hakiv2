@@ -672,7 +672,7 @@ export function TrainScreen({
                 fontSize: 12,
               }}
             >
-              Tap any muscle to inspect lifts or drag to rotate
+              Tap any muscle to inspect exercises or drag to rotate
             </Text>
           </View>
           <View

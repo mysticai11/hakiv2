@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
+  Platform,
   Pressable, // motion-ignore: coordinate hit-test stage requires nativeEvent.locationX/Y
   StyleSheet,
   Text,
@@ -20,7 +21,7 @@ import {
   type SharedValue,
 } from 'react-native-reanimated';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 import backDarkImg from '../../assets/anatomy/back_dark.png';
 import backLightImg from '../../assets/anatomy/back_light.png';
@@ -512,25 +513,6 @@ export function SculptedAnatomyStage({
     ]
   );
 
-  const anchorNormX = activeRegion
-    ? Math.max(activeRegion.centroid.x, ANATOMY_VIEWBOX_WIDTH - activeRegion.centroid.x)
-    : 146;
-  const anchorNormY = activeRegion?.centroid.y ?? 126;
-  const dotX = figOriginX + (anchorNormX / ANATOMY_VIEWBOX_WIDTH) * figWidth;
-  const dotY = figOriginY + (anchorNormY / ANATOMY_VIEWBOX_HEIGHT) * figHeight;
-  // B5: Clamp elbow connector & callout box strictly inside >= 24dp (spacing.xl) horizontal margins;
-  // flip left when the anchor sits in the right half of the stage so labels never clip.
-  const safeEdge = spacing.xl;
-  const calloutMaxWidth = Math.min(126, Math.max(88, stageSize.width * 0.36));
-  const flipLeft = dotX > stageSize.width * 0.52;
-  const elbowY = Math.max(44, Math.min(stageSize.height - 84, dotY - 36));
-  const elbowX = flipLeft
-    ? Math.max(safeEdge + 40, Math.min(dotX - 24, stageSize.width - safeEdge - 40))
-    : Math.min(stageSize.width - safeEdge - 40, Math.max(safeEdge + 40, dotX + 26));
-  const lineEndX = flipLeft
-    ? Math.max(safeEdge, elbowX - 44)
-    : Math.min(stageSize.width - safeEdge, elbowX + 44);
-
   const pillWidth = Math.max(54, (segWidth - 4) * 0.5);
   const segSliderStyle = useAnimatedStyle(() => ({
     width: pillWidth,
@@ -563,13 +545,6 @@ export function SculptedAnatomyStage({
     return {
       transform: [{ scaleX: sx }],
     };
-  });
-
-  const leaderFadeStyle = useAnimatedStyle(() => {
-    if (reducedMotion) return { opacity: 1 };
-    const rad = (rotationDeg.value * Math.PI) / 180;
-    const fade = Math.pow(Math.abs(Math.cos(rad)), 3);
-    return { opacity: fade };
   });
 
   const volumetricEffect = useMemo(() => {
@@ -773,7 +748,22 @@ export function SculptedAnatomyStage({
                         width={figWidth}
                         height={figHeight}
                         viewBox={side === 'front' ? '20 13 200 456' : '22 14 196 476'}
-                        style={StyleSheet.absoluteFill}
+                        style={[
+                          StyleSheet.absoluteFill,
+                          Platform.OS === 'web' && typeof figureSource === 'string'
+                            ? ({
+                                maskImage: `url(${figureSource})`,
+                                WebkitMaskImage: `url(${figureSource})`,
+                                maskSize: 'contain',
+                                WebkitMaskSize: 'contain',
+                                maskRepeat: 'no-repeat',
+                                WebkitMaskRepeat: 'no-repeat',
+                                maskPosition: 'center',
+                                WebkitMaskPosition: 'center',
+                                mixBlendMode: mode === 'dark' ? 'color' : 'multiply',
+                              } as unknown as object)
+                            : undefined,
+                        ]}
                       >
                         {tintRegions.map((reg) =>
                           reg.paths.map((d, idx) => (
@@ -795,85 +785,8 @@ export function SculptedAnatomyStage({
               })()}
             </Animated.View>
 
-            {/* Cosine-Faded Monochrome/Ink Elbow Leader & Focus Halo (fades smoothly during 3D spin) */}
-            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, leaderFadeStyle]}>
-              <Svg
-                pointerEvents="none"
-                width={stageSize.width}
-                height={stageSize.height}
-                style={StyleSheet.absoluteFill}
-              >
-                <Circle cx={dotX} cy={dotY} r="3.6" fill={palette.accent} />
-                <Path
-                  d={`M ${dotX} ${dotY} L ${elbowX} ${elbowY} L ${lineEndX} ${elbowY}`}
-                  stroke={palette.accent}
-                  strokeWidth="1.25"
-                  fill="none"
-                />
-              </Svg>
-
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.pulseHalo,
-                  {
-                    start: dotX - 8,
-                    top: dotY - 8,
-                    borderColor: palette.accent,
-                    opacity: 0.36,
-                  },
-                ]}
-              />
-
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.calloutBox,
-                  {
-                    top: Math.max(8, elbowY - 36),
-                    maxWidth: calloutMaxWidth,
-                    ...(flipLeft
-                      ? { start: safeEdge, alignItems: 'flex-start' }
-                      : { end: safeEdge, alignItems: 'flex-end' }),
-                  },
-                ]}
-              >
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
-                  style={[
-                    styles.calloutSets,
-                    {
-                      color: palette.accent,
-                      fontFamily: fonts.monoMedium,
-                      fontSize: typeScale.monoMeta.fontSize,
-                    },
-                  ]}
-                >
-                  {focusSetsSummary}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
-                  style={[
-                    styles.calloutRest,
-                    {
-                      color: palette.inkSecondary,
-                      fontFamily: fonts.monoRegular,
-                      fontSize: typeScale.monoMicro.fontSize,
-                      marginTop: 2,
-                    },
-                  ]}
-                >
-                  {focusRestSummary}
-                </Text>
-              </View>
-            </Animated.View>
-
             {/* Quiet Turntable Orientation Hint + 3-State Studio Recovery Legend */}
-            <View pointerEvents="none" style={[styles.hintCorner, { start: spacing.xl, bottom: spacing.sm, gap: 3 }]}>
+            <View pointerEvents="none" style={[styles.hintCorner, { start: spacing.md, end: spacing.md, bottom: spacing.xs, gap: 3 }]}>
               <View style={styles.legendPair}>
                 <View style={[styles.legendDotOpen, { borderColor: palette.inkSecondary, marginStart: 0 }]} />
                 <Text
@@ -888,7 +801,7 @@ export function SculptedAnatomyStage({
                 <View
                   style={[
                     styles.legendDotFilled,
-                    { backgroundColor: palette.muscleRecovering, marginStart: 6 },
+                    { backgroundColor: palette.muscleRecovering, marginStart: 4 },
                   ]}
                 />
                 <Text
@@ -903,7 +816,7 @@ export function SculptedAnatomyStage({
                 <View
                   style={[
                     styles.legendDotFilled,
-                    { backgroundColor: palette.muscleFatigued, marginStart: 6 },
+                    { backgroundColor: palette.muscleFatigued, marginStart: 4 },
                   ]}
                 />
                 <Text
@@ -913,7 +826,7 @@ export function SculptedAnatomyStage({
                     fontSize: typeScale.monoMicro.fontSize,
                   }}
                 >
-                  Worked
+                  Fatigued
                 </Text>
               </View>
               <Text
@@ -923,7 +836,7 @@ export function SculptedAnatomyStage({
                   fontSize: typeScale.monoMicro.fontSize,
                 }}
               >
-                {side === 'front' ? 'FRONT   DRAG 3D' : 'BACK   DRAG 3D'}
+                {side === 'front' ? 'FRONT · DRAG 3D' : 'BACK · DRAG 3D'}
               </Text>
             </View>
           </Pressable>
@@ -942,8 +855,8 @@ export function SculptedAnatomyStage({
             styles.rotateBtn,
             elevation.raised,
             {
-              end: spacing.xl,
-              bottom: spacing.sm,
+              end: spacing.md,
+              bottom: spacing.xs,
               minWidth: targets.stepper,
               minHeight: targets.stepper,
               borderRadius: radii.pill,
@@ -981,6 +894,67 @@ export function SculptedAnatomyStage({
           </Text>
         </Press>
       </View>
+
+      {/* Clean 2-Line Selected Muscle Bar Below Figure */}
+      {activeRegion ? (
+        <Press
+          testID="anatomy-selected-muscle-bar"
+          haptics={false}
+          accessibilityRole="button"
+          accessibilityLabel={`Inspect ${activeRegion.label}: ${focusSetsSummary}, ${focusRestSummary}`}
+          onPress={() => {
+            haptic.tick();
+            onInspectMuscle(activeRegion);
+          }}
+          style={[
+            styles.selectedBar,
+            {
+              backgroundColor: palette.well,
+              borderColor: palette.wellBorder,
+              borderRadius: radii.md,
+              paddingHorizontal: spacing.md,
+              paddingVertical: spacing.sm,
+              marginTop: spacing.xs,
+            },
+          ]}
+        >
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text
+              numberOfLines={1}
+              style={{
+                color: palette.inkPrimary,
+                fontFamily: fonts.sansSemiBold,
+                fontSize: typeScale.meta.fontSize,
+              }}
+            >
+              {activeRegion.label}
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.calloutSets,
+                {
+                  color: palette.inkSecondary,
+                  fontFamily: fonts.monoRegular,
+                  fontSize: typeScale.monoMicro.fontSize,
+                },
+              ]}
+            >
+              {`${focusSetsSummary}\u00A0·\u00A0${focusRestSummary}`}
+            </Text>
+          </View>
+          <Text
+            style={{
+              color: palette.inkTertiary,
+              fontFamily: fonts.monoMedium,
+              fontSize: typeScale.meta.fontSize,
+              marginStart: spacing.sm,
+            }}
+          >
+            ›
+          </Text>
+        </Press>
+      ) : null}
     </View>
   );
 }
@@ -1052,8 +1026,15 @@ const styles = StyleSheet.create({
   },
   legendPair: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 5,
+  },
+  selectedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    minHeight: 52,
   },
   legendDotFilled: {
     width: 6,
